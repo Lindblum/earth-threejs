@@ -78,6 +78,13 @@ export const IMAGERY = {
 };
 export const IMAGERY_IDS = Object.keys(IMAGERY);
 
+/** Map → Night Lights: NASA's Black Marble 2016 (VIIRS, cloud-free, 500 m), glowing on the night side over any imagery (see tileMaterial.js). */
+export const NIGHT_LIGHTS = {
+  url: gibs('VIIRS_Black_Marble', '2016-01-01', 'GoogleMapsCompatible_Level8', 'png'),
+  maxZoom: 8,
+  credit: 'Night lights: NASA Black Marble 2016',
+};
+
 export const ELEVATION = {
   url: (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`,
   maxZoom: 15,
@@ -94,8 +101,8 @@ export const CLOUDS = {
 };
 
 /** Who to credit for what's showing. */
-export function credits(imagery, terrain, clouds = false) {
-  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, clouds ? CLOUDS.credit : null].filter(Boolean).join(' · ');
+export function credits(imagery, terrain, clouds = false, nightLights = false) {
+  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, clouds ? CLOUDS.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

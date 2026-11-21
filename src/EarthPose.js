@@ -60,6 +60,7 @@ export class EarthPose {
     this.height = 0; // the ground's height at p, m
     this.q = new THREE.Quaternion();
     this.scale = 1e-3;
+    this.realScale = false; // Location → Scale: 1:1: kept at real size (scaling moves you instead: see approach)
     this.anchor = new THREE.Vector3();
     this.matrix = new THREE.Matrix4();
     this.inverse = new THREE.Matrix4();
@@ -168,6 +169,26 @@ export class EarthPose {
     this.update();
   }
 
+  /**
+   * Scaling's stand-in at Scale 1:1: the viewer (`head`, world) moved along
+   * the line to world point `pivot` (the ground looked at) so its distance
+   * becomes 1/`factor` of what it was (toward it for a factor over 1), as
+   * far as scaling by `factor` about `pivot` would seem to take you.
+   */
+  approach(pivot, head, factor) {
+    const k = 1 - 1 / factor;
+    this.anchor.addScaledVector(_v.copy(head).sub(pivot), k);
+    this.regrounded = true; // (the height you're at now kept: see follow)
+    this.update();
+  }
+
+  /** The viewer's head put `h` m (real) above the ground beneath the anchor. */
+  liftTo(h) {
+    this.anchor.y = this.head.y - h * this.scale;
+    this.regrounded = true;
+    this.update();
+  }
+
   /** The world's centre, in the world, into `out`. */
   centre(out = new THREE.Vector3()) {
     return out.set(0, 0, 0).applyMatrix4(this.matrix);
@@ -175,6 +196,7 @@ export class EarthPose {
 
   /** The world scaled by `factor` about world point `pivot` (within SCALE); returns the factor applied. */
   scaleAbout(pivot, factor) {
+    if (this.realScale) return 1;
     const scale = THREE.MathUtils.clamp(this.scale * factor, SCALE.min, SCALE.max);
     factor = scale / this.scale;
     this.scale = scale;
@@ -199,7 +221,7 @@ export class EarthPose {
     this.lat = start.lat;
     this.lon = start.lon;
     this.height = start.height;
-    this.scale = THREE.MathUtils.clamp(start.scale * factor, SCALE.min, SCALE.max);
+    this.scale = this.realScale ? start.scale : THREE.MathUtils.clamp(start.scale * factor, SCALE.min, SCALE.max); // (1:1: turned and dragged, not scaled)
     factor = this.scale / start.scale;
     _q.setFromAxisAngle(_y, angle);
     this.q.copy(start.q).premultiply(_q);
@@ -286,8 +308,8 @@ export class EarthPose {
     return top;
   }
 
-  /** What's kept between visits:{ lat, lon (beneath the viewer), heading, scale } (degrees). */
+  /** What's kept between visits: { lat, lon (beneath the viewer), heading (degrees), scale, height (the head's above the ground, m) }. */
   toJSON() {
-    return { lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), scale: this.scale };
+    return { lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), scale: this.scale, height: this.clearance / this.scale };
   }
 }

@@ -36,14 +36,23 @@ import {
   pickedChoice,
   possibleLabels,
   possibleSliderNames,
+  possibleHalves,
   settingItems,
   slideEndId,
   slideId,
   menuPointer,
+  menuNav,
   snapToSlider,
   splitLabel,
   viewPanel,
+  SEARCH_FINDING,
+  SEARCH_NONE,
+  SEARCH_SUBMIT,
+  parseSearchText,
+  searchTextId,
 } from './menu.js';
+import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
+import { Flight, heightFor } from './flight.js';
 
 // How the display settings work:
 //   Background (Solid / Skybox / Passthrough): what is behind the globe. Changes live.
@@ -102,8 +111,10 @@ const ACCESSIBILITY_KEY = 'earth.accessibility';
 const XR_RESOLUTION_KEY = 'earth.xrResolution';
 const VSYNC_KEY = 'earth.vsync';
 const STATS_KEY = 'earth.stats';
+const TILE_STATUS_KEY = 'earth.tileStatus';
+const SCALE_KEY = 'earth.realScale'; // Location → Scale: 1:1 (true) or Variable
 
-/** Map settings: { imagery, terrain, colorMatch, clouds, constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, terrain, colorMatch, clouds, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -113,6 +124,7 @@ function loadMap() {
     colorMatch: saved.version >= MAP_VERSION ? saved.colorMatch === true : false,
     version: MAP_VERSION,
     clouds: saved.clouds === true,
+    nightLights: saved.nightLights === true,
     constellations: saved.constellations === true,
     detail: snapToSlider(DETAIL, saved.detail),
     tileMemory: snapToSlider(TILE_MEMORY, saved.tileMemory ?? (isHeadsetBrowser() ? 350 : TILE_MEMORY.default)),
@@ -131,6 +143,16 @@ function loadAccessibility() {
 
 /** Where you start, and at what scale: 1:1,000 (a city in a room, standing a giant over it). */
 const START_SCALE = 1e-3;
+const LOOK_DOWN = 0.55; // rad: how far below the horizon a view's middle is (the window's starting pitch: see Earth.jsx)
+
+/** The point `m` metres back from (lat, lon) (rad), against `heading` (rad, clockwise from north): { lat, lon }. */
+function behind(lat, lon, heading, m) {
+  const d = m / 6371000;
+  const b = heading + Math.PI;
+  const lat2 = Math.asin(Math.sin(lat) * Math.cos(d) + Math.cos(lat) * Math.sin(d) * Math.cos(b));
+  const lon2 = lon + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(lat), Math.cos(d) - Math.sin(lat) * Math.sin(lat2));
+  return { lat: lat2, lon: lon2 };
+}
 
 function useViewerState() {
   const [background, setBackground] = useState('skybox');
@@ -147,10 +169,12 @@ function useViewerState() {
   useEffect(() => setVolume(accessibility.volume), [accessibility.volume]);
   const [vsync, setVSync] = useKept(VSYNC_KEY, loadSetting(VSYNC_KEY, true) !== false);
   const [stats, setStats] = useKept(STATS_KEY, loadSetting(STATS_KEY, false) === true);
+  const [tileStatus, setTileStatus] = useKept(TILE_STATUS_KEY, loadSetting(TILE_STATUS_KEY, false) === true);
   const [xrResolution, setXRResolution] = useKept(XR_RESOLUTION_KEY, snapToSlider(XR_RESOLUTION, loadSetting(XR_RESOLUTION_KEY, null)));
   const [xrResolutionActive, setXRResolutionActive] = useState(null);
   useEffect(() => setXRViewportScale(xrResolution, xrResolutionActive), [xrResolution, xrResolutionActive]);
   const [scale, setScale] = useState(START_SCALE);
+  const [realScale, setRealScale] = useKept(SCALE_KEY, loadSetting(SCALE_KEY, false) === true);
   const [locating, setLocating] = useState(null); // 'network' | 'device' while finding where you are
   const [cacheCleared, setCacheCleared] = useState(false);
   // Text Size being dragged: only its label shows the new size, until it's let go
@@ -183,9 +207,11 @@ function useViewerState() {
       setVolume: (v) => setAccessibility((a) => ({ ...a, volume: snapToSlider(VOLUME, v) })),
       setMap: (change) => setMap((m) => ({ ...m, ...change })),
       setScale,
+      toggleRealScale: () => setRealScale((v) => !v),
       setLocating,
       setCacheCleared,
       toggleStats: () => setStats((v) => !v),
+      toggleTileStatus: () => setTileStatus((v) => !v),
       setBackground,
       setScreenView,
       setPhoneStereo,
@@ -212,7 +238,9 @@ function useViewerState() {
   const state = {
     ...map,
     stats,
+    tileStatus,
     scale,
+    realScale,
     locating,
     cacheCleared,
     background,
@@ -268,7 +296,7 @@ const MENU_KEYS = {
   Space: 'press',
   Backspace: 'back',
 };
-const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"]';
+const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"], .hud input[type="search"]';
 
 /** The keys that move you work the panel under the mouse instead (see above); `selectRef`: ref to onSelect. */
 function useMenuKeys(selectRef) {
@@ -281,7 +309,8 @@ function useMenuKeys(selectRef) {
       const c = el?.closest?.('button, label.menu-slider');
       return c?.matches('label') ? c.querySelector('input') : c;
     };
-    const controls = () => [...(stack ?? document).querySelectorAll(MENU_CONTROLS)].filter((c) => !c.disabled && !c.closest('.menu-sizer'));
+    // (the gamepad's: no mouse over a panel, so the first panel stack's, the left eye's in 3D: SBS)
+    const controls = () => [...(stack ?? document.querySelector('.hud-stack') ?? document).querySelectorAll(MENU_CONTROLS)].filter((c) => !c.disabled && !c.closest('.menu-sizer'));
     const onMove = (e) => {
       const over = Boolean(e.target.closest?.('.hud'));
       menuPointer.over = over;
@@ -295,14 +324,21 @@ function useMenuKeys(selectRef) {
     const onKey = (e) => {
       const action = MENU_KEYS[e.code];
       if (!action || !menuPointer.over) return;
-      if (e.type === 'keyup') {
+      // typing in the search field: the keys are its, but up and down still move through the panel
+      if (e.target.matches?.('input[type="search"]') && action !== 'up' && action !== 'down') return;
+      if (e.type === 'keyup') return void act(action, { release: true });
+      e.preventDefault(); // (no scrolling, no native presses or slider steps, and the world doesn't move: see DesktopControls)
+      act(action, { repeat: e.repeat });
+    };
+    /** A step through the panel: 'up' | 'down' | 'left' | 'right' | 'press' | 'back' (`release`: let go; `repeat`: held). The keys' and the gamepad's (see menuNav). */
+    const act = (action, { repeat = false, release = false } = {}) => {
+      if (release) {
         if (sliding && (action === 'left' || action === 'right')) {
           selectRef.current?.(slideEndId(sliding));
           sliding = null;
         }
         return;
       }
-      e.preventDefault(); // (no scrolling, no native presses or slider steps, and the world doesn't move: see DesktopControls)
       const list = controls();
       if (!list.length) return;
       let at = list.indexOf(document.activeElement);
@@ -341,7 +377,7 @@ function useMenuKeys(selectRef) {
         sliding = control.dataset.id;
         selectRef.current?.(slideId(sliding, value));
       } else if (action === 'press') {
-        if (e.repeat || control.type === 'range') return;
+        if (repeat || control.type === 'range') return;
         control.focus({ focusVisible: true });
         control.click();
       } else if (action === 'back') {
@@ -351,6 +387,8 @@ function useMenuKeys(selectRef) {
         parent.focus({ focusVisible: true });
       }
     };
+    menuNav.act = act;
+    menuNav.select = (id) => selectRef.current?.(id);
     window.addEventListener('pointermove', onMove, true);
     document.documentElement.addEventListener('pointerleave', onLeave);
     window.addEventListener('keydown', onKey, true);
@@ -361,6 +399,8 @@ function useMenuKeys(selectRef) {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onKey, true);
       menuPointer.over = false;
+      menuNav.act = null;
+      menuNav.select = null;
     };
   }, [selectRef]);
 }
@@ -388,7 +428,7 @@ function Label({ text }) {
   );
 }
 
-function MenuButtons({ items, labels, sliderNames = [], onSelect }) {
+function MenuButtons({ items, labels, sliderNames = [], halves = [], onSelect }) {
   return (
     <div className="menu-items">
       <MenuList items={items} onSelect={onSelect} />
@@ -410,9 +450,20 @@ function MenuButtons({ items, labels, sliderNames = [], onSelect }) {
             </div>
           ),
         )}
+        {/* (two side by side: Location's My Location and Approximate Location) */}
+        {halves.map((label) => (
+          <div key={`half:${label}`} className="menu-row">
+            {[0, 1].map((i) => (
+              <div key={i} className="menu-btn">
+                <Icon name="layers" />
+                <Label text={label} />
+              </div>
+            ))}
+          </div>
+        ))}
         <div className="menu-options">
           {settingItems(items).flatMap((item) =>
-            (item.dropdown?.options ?? []).map((option) => (
+            (item.dropdown?.wide ? [] : item.dropdown?.options ?? []).map((option) => ( // (a wide dropdown's, the places found, are cut to the panel)
               <div key={option.id} className="menu-option">
                 {option.icon && <Icon name={option.icon} />}
                 <span className="option-label">{option.label}</span>
@@ -430,6 +481,60 @@ function MenuButtons({ items, labels, sliderNames = [], onSelect }) {
 function MenuList({ items, onSelect }) {
   return items.map((item) => {
     const open = (item.group ?? item.dropdown)?.open;
+    if (item.row) {
+      // settings side by side, sharing the row
+      return (
+        <div key={item.id} className="menu-row">
+          <MenuList items={item.row} onSelect={onSelect} />
+        </div>
+      );
+    }
+    if (item.well) {
+      // read-only: names dimmed, values beside them
+      return (
+        <div key={item.id} className="menu-well">
+          {item.well.map(([name, value]) => (
+            <Fragment key={name}>
+              <span className="well-name">{name}</span>
+              <span className="well-value">{value}</span>
+            </Fragment>
+          ))}
+        </div>
+      );
+    }
+    if (item.search) {
+      const open = item.dropdown?.open;
+      const status = splitLabel(item.label).value;
+      return (
+        <Fragment key={item.id}>
+          <label className="menu-btn menu-search" title={item.title}>
+            <Icon name={item.icon} />
+            <input
+              type="search"
+              value={item.search.text}
+              placeholder={item.search.placeholder}
+              aria-label={item.search.placeholder}
+              enterKeyHint="search"
+              onChange={(e) => onSelect(searchTextId(e.target.value))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') onSelect(SEARCH_SUBMIT);
+              }}
+            />
+            {status === SEARCH_FINDING || status === SEARCH_NONE ? <span className="value">{status}</span> : null}
+          </label>
+          {open && (
+            <div className="menu-options wide" role="listbox">
+              {item.dropdown.options.map((option) => (
+                <button key={option.id} className="menu-option" role="option" title={option.label} onClick={() => onSelect(option.id)}>
+                  {option.icon && <Icon name={option.icon} />}
+                  <span className="option-label">{option.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Fragment>
+      );
+    }
     if (item.slider) {
       const { min, max, step, value } = item.slider;
       return (
@@ -653,7 +758,7 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
             {line}
           </p>
         ))}
-        <MenuButtons items={panel.items} labels={panel.labels} sliderNames={panel.sliderNames} onSelect={onSelect} />
+        <MenuButtons items={panel.items} labels={panel.labels} sliderNames={panel.sliderNames} halves={panel.halves} onSelect={onSelect} />
         {error && (
           <p className="note error" role="alert">
             {error}
@@ -665,13 +770,13 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
   );
 }
 
-/** "3.2 km up", "450 m up", "1.7 m up": the viewer's height over the ground, in real metres. */
+/** "3.2 km above the ground", "450 m...", "1.7 m...": the viewer's height over the ground, in real metres. */
 function heightLabel(clearance, scale) {
   const m = clearance / scale;
   if (!Number.isFinite(m)) return '';
-  if (m >= 1e6) return `${Math.round(m / 1000).toLocaleString('en-US')} km up`;
-  if (m >= 1000) return `${(m / 1000).toFixed(m >= 1e4 ? 0 : 1)} km up`;
-  return `${m >= 10 ? Math.round(m) : m.toFixed(1)} m up`;
+  if (m >= 1e6) return `${Math.round(m / 1000).toLocaleString('en-US')} km`;
+  if (m >= 1000) return `${(m / 1000).toFixed(m >= 1e4 ? 0 : 1)} km`;
+  return `${m >= 10 ? Math.round(m) : m.toFixed(1)} m`;
 }
 
 /** Frames a second, measured over the last second. */
@@ -753,28 +858,43 @@ export default function App() {
   }, [pose]);
   useEffect(() => setDataDate(null), [state.imagery]);
 
-  /** To (lat, lon) in degrees, at `scale` (or as you are), facing `heading` (rad; north). */
+  /**
+   * To (lat, lon) in degrees, at `scale` (or as you are), facing `heading`
+   * (rad; north), standing on the ground. At Scale 1:1 the world stays at real
+   * size and you're raised to the height `scale` would have shown you from.
+   */
   const goTo = (lat, lon, scale = pose.scale, heading = 0) => {
-    pose.scale = scale;
+    pose.flight = null;
+    const h = Math.max(0, pose.head.y) / scale; // (m: how high your eyes would seem)
+    pose.scale = pose.realScale ? 1 : scale;
     // (the place beneath the head: in XR you may have walked off the origin)
     pose.setLocation(lat * DEG, lon * DEG, heading, pose.anchor.set(pose.head.x, 0, pose.head.z), globeRef.current?.heightAt(lat * DEG, lon * DEG) ?? 0);
+    if (pose.realScale) pose.liftTo(h);
     actions.setScale(pose.scale);
   };
+  // Location → Scale: 1:1 keeps the world at real size, the view as it was (you're raised to the height you seemed to be at)
+  const scaleModeSeen = useRef(false);
+  useEffect(() => {
+    if (!scaleModeSeen.current) return void (scaleModeSeen.current = true); // (the start: see below)
+    if (pose.realScale === state.realScale) return;
+    pose.realScale = state.realScale;
+    if (!state.realScale || Math.abs(pose.scale - 1) < 1e-9) return;
+    const h = pose.clearance / pose.scale;
+    pose.flight = null;
+    pose.scale = 1;
+    pose.setLocation(pose.beneath.lat, pose.beneath.lon, pose.heading, pose.anchor.set(pose.head.x, 0, pose.head.z), globeRef.current?.heightAt(pose.beneath.lat, pose.beneath.lon) ?? 0);
+    pose.liftTo(h);
+    actions.setScale(1);
+  }, [state.realScale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the start: roughly where you are (from your network address); else where you last were; else the whole globe
   useEffect(() => {
     let gone = false;
     const last = lastView();
-    if (last) {
-      pose.scale = last.scale;
-      pose.setLocation(last.lat * DEG, last.lon * DEG, last.heading * DEG);
-      actions.setScale(pose.scale);
-    } else {
-      // (the whole globe while you're found)
-      pose.scale = 2e-7;
-      pose.setLocation(20 * DEG, 0);
-      actions.setScale(pose.scale);
-    }
+    pose.realScale = state.realScale;
+    // (at 1:1, as high as you were: the scale that would have shown you from there)
+    if (last) goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG);
+    else goTo(20, 0, 2e-7); // (the whole globe while you're found)
     actions.setLocating('network');
     approximateLocation().then((found) => {
       if (gone) return;
@@ -805,7 +925,8 @@ export default function App() {
       actions.setLocating(null);
       if (found) {
         setError(null);
-        goTo(found.lat, found.lon, Math.max(pose.scale, START_SCALE));
+        // (at least as near as the start; at 1:1, the scale your height would seem to be)
+        goTo(found.lat, found.lon, Math.max(pose.realScale ? Math.max(0.1, pose.head.y) / Math.max(1, pose.clearance) : pose.scale, START_SCALE));
       } else setError("Couldn't get this device's location (permission refused, or none to be had).");
     });
   };
@@ -822,6 +943,66 @@ export default function App() {
       });
     }
   };
+  // Location → Search: places found by name (see geocode.js), and flying to one (see flight.js)
+  const [search, setSearch] = useState({ text: '', status: null, results: [] });
+  const searchField = useRef(null); // (the hidden field the headset's keyboard types into, in XR)
+  const searching = useRef(null);
+  const runSearch = (text) => {
+    const query = text.trim();
+    if (!query) return;
+    searching.current?.abort();
+    const abort = (searching.current = new AbortController());
+    setSearch((s) => ({ ...s, status: SEARCH_FINDING, results: [] }));
+    searchPlaces(query, abort.signal).then(
+      (results) => !abort.signal.aborted && setSearch((s) => ({ ...s, status: results.length ? null : SEARCH_NONE, results })),
+      (e) => {
+        if (abort.signal.aborted) return;
+        setSearch((s) => ({ ...s, status: SEARCH_NONE, results: [] }));
+        setError(`Couldn't search for places: ${describe(e)}`);
+      },
+    );
+  };
+  /** Flies to a place found ({ lat, lon (degrees), km across }): high enough to see it whole. */
+  const flyToFound = (found) => {
+    if (!found) return;
+    setSearch((s) => ({ ...s, results: [] }));
+    searchField.current?.blur();
+    const h0 = pose.clearance / pose.scale;
+    const h1 = heightFor(found.km);
+    // (ending a little short of it, so looking ahead and down as you do, it's in the middle of the view)
+    const to = behind(found.lat * DEG, found.lon * DEG, pose.heading, h1 / Math.tan(LOOK_DOWN));
+    pose.flight = new Flight(pose.beneath, h0, to, h1, pose.heading, Math.max(0.3, pose.head.y));
+  };
+  // the address beneath you (Location's well), asked again when you've moved far enough for it to change
+  const [address, setAddress] = useState(undefined); // (undefined: not known yet; null: none here)
+  useEffect(() => {
+    let asked = '';
+    let abort = null;
+    const look = () => {
+      if (pose.flight) return;
+      const h = pose.clearance / pose.scale;
+      const zoom = addressZoom(h);
+      const step = Math.max(0.0005, h / 111000 / 3); // (degrees: a third of the height, along the ground)
+      const lat = pose.beneath.lat / DEG;
+      const lon = pose.beneath.lon / DEG;
+      const key = `${zoom}/${Math.round(lat / step)}/${Math.round(lon / step)}`;
+      if (key === asked || !Number.isFinite(h)) return;
+      asked = key;
+      abort?.abort();
+      abort = new AbortController();
+      const signal = abort.signal;
+      addressAt(lat, lon, zoom, signal).then(
+        (found) => !signal.aborted && setAddress(found),
+        () => !signal.aborted && setAddress(null),
+      );
+    };
+    const timer = setInterval(look, 2500);
+    return () => {
+      clearInterval(timer);
+      abort?.abort();
+    };
+  }, [pose]);
+
   /** 1:1 scale, standing on the ground beneath you (not the anchor: that may be elsewhere), facing as you were. */
   const realSize = () => goTo(pose.beneath.lat / DEG, pose.beneath.lon / DEG, 1, pose.heading);
 
@@ -922,22 +1103,33 @@ export default function App() {
 
   // the status lines: where you are; the stats; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
+  // (where you are: in Location's well)
   const status = [
-    where ? `${formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4)} · ${heightLabel(where.clearance, where.scale)}` : state.locating ? 'Finding where you are…' : null,
-    // (the place found at the start, while you're still over it)
-    dataDate ? `${IMAGERY[state.imagery].group === 'photo' ? 'Imagery' : 'Map data'}: ${dataDate}` : null,
-    place && !inXR && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : null,
+    !where && state.locating ? 'Finding where you are…' : null,
     state.stats && where ? `${fps ?? '–'} fps · ${where.stats.drawn} tiles drawn · ${where.stats.ready} loaded · ${where.stats.loading} loading · zoom ${where.stats.deepest}` : null,
     xrStatus,
-    inXR ? credits(state.imagery, state.terrain, state.clouds) : null,
+    inXR ? `${credits(state.imagery, state.terrain, state.clouds, state.nightLights)} · ${GEOCODE_CREDIT}` : null,
+  ];
+  // Location's well: where you are, how high, the address there, the imagery's date
+  const locationInfo = [
+    ['Coordinate', where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'],
+    ['Altitude', where ? heightLabel(where.clearance, where.scale) : '–'],
+    // (two lines in XR: addresses are long)
+    ['Address', address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2],
+    ['Imagery', dataDate ?? IMAGERY[state.imagery].label],
   ];
 
-  const items = menuItems(state.textSizeDragged != null ? { ...state, textSize: state.textSizeDragged } : state, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone });
+  const menuState = { ...state, search, locationInfo, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
+  const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone });
   const onSelect = (id) => {
     const slide = parseSlide(id);
-    // (the menu tick, as in grid-game-threejs: every press, but not every step of a slider's drag)
-    if (!slide && !parseSlideEnd(id)) playTick();
-    if (slide) slideTo(slide.id, slide.value);
+    const typed = parseSearchText(id);
+    // (the menu tick, as in grid-game-threejs: every press, but not every step of a slider's drag, nor a key typed)
+    if (!slide && !parseSlideEnd(id) && typed == null) playTick();
+    if (typed != null) setSearch((s) => ({ ...s, text: typed, status: null }));
+    else if (id === SEARCH_SUBMIT) runSearch(search.text);
+    else if (id === 'search') searchField.current?.focus(); // (in XR: the headset's keyboard types into the hidden field)
+    else if (slide) slideTo(slide.id, slide.value);
     else if (parseSlideEnd(id) === 'textSize') actions.commitTextSize();
     else if (parseSlideEnd(id) === 'xrResolution') setRestartWanted(true);
     else if (id.startsWith(PICK_PREFIX)) {
@@ -953,10 +1145,12 @@ export default function App() {
     else if (settingItems(items).find((item) => item.id === id)?.dropdown) actions.toggleDropdown(id);
     else if (id === 'myLocation') findMe();
     else if (id === 'approximate') goBack();
-    else if (id === 'realSize' || id === SCALE_RESET) realSize();
+    else if (id === SCALE_RESET) realSize();
+    else if (id === 'scaleMode') actions.toggleRealScale();
     else if (id === 'terrain') actions.setMap({ terrain: !state.terrain });
     else if (id === 'colorMatch') actions.setMap({ colorMatch: !state.colorMatch });
     else if (id === 'clouds') actions.setMap({ clouds: !state.clouds });
+    else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
     else if (id === 'clearCache')
       clearTileCache().then(
@@ -964,10 +1158,12 @@ export default function App() {
         (e) => setError(`Couldn't clear the tile cache: ${describe(e)}`),
       );
     else if (id === 'stats') actions.toggleStats();
+    else if (id === 'tileStatus') actions.toggleTileStatus();
     else if (id === 'controllerGuide') actions.toggleControllerGuide();
     else if (id === 'vsync') actions.toggleVSync();
   };
   selectRef.current = onSelect;
+  menuNav.open = state.menuOpen && !inXR; // (the gamepad steps through Options while it's open: see gamepad.js)
   const slideTo = (id, value) => {
     if (id === 'textSize') actions.dragTextSize(value);
     else if (id === 'vibration') actions.setVibration(value);
@@ -977,7 +1173,8 @@ export default function App() {
     else if (id === 'xrResolution') actions.setXRResolution(value);
   };
   const choose = (id, value) => {
-    if (id === 'imagery') actions.setMap({ imagery: value });
+    if (id === 'search') flyToFound(search.results[value]);
+    else if (id === 'imagery') actions.setMap({ imagery: value });
     else if (id === 'background') actions.setBackground(value);
     else if (id === 'view') selectView(value);
   };
@@ -995,14 +1192,15 @@ export default function App() {
   };
   const labels = useMemo(() => possibleLabels({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const sliderNames = useMemo(() => possibleSliderNames({ passthroughAvailable, views }), [passthroughAvailable, views]);
+  const halves = useMemo(() => possibleHalves({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const panels = {
-    options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, scale: state.scale }),
+    options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves, scale: state.scale, realScale: state.realScale }),
     view: views.includes('hmd') ? viewPanel(inXR) : null,
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, terrain: state.terrain, clouds: state.clouds, colorMatch: state.colorMatch, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.terrain, state.clouds, state.colorMatch, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, terrain: state.terrain, clouds: state.clouds, nightLights: state.nightLights, tileStatus: state.tileStatus, colorMatch: state.colorMatch, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.terrain, state.clouds, state.nightLights, state.tileStatus, state.colorMatch, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);
@@ -1041,7 +1239,21 @@ export default function App() {
           </Suspense>
         </XR>
       </Canvas>
-      {!inXR && <p className="credits">{credits(state.imagery, state.terrain, state.clouds)}</p>}
+      {!inXR && <p className="credits">{`${credits(state.imagery, state.terrain, state.clouds, state.nightLights)} · ${GEOCODE_CREDIT}`}</p>}
+      {/* in XR, Location → Search's text: the headset's keyboard types here (pressing the search row focuses it) */}
+      <input
+        ref={searchField}
+        className="xr-keyboard-field"
+        type="text"
+        tabIndex={-1}
+        aria-hidden="true"
+        enterKeyHint="search"
+        value={search.text}
+        onChange={(e) => setSearch((s) => ({ ...s, text: e.target.value, status: null }))}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') runSearch(e.currentTarget.value);
+        }}
+      />
       {state.handheld ? (
         <>
           <CardboardOverlay split={state.stereo} onExit={exitXR} />

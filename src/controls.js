@@ -4,6 +4,7 @@
 /** XR controllers: what each part does, by hand; the XR Control Guides' labels too. */
 const GRIP = `Both held: hold the world
 Apart / together: scale it
+(Scale: Variable)
 Turn / move them: turn, drag it
 On a menu: take it
 Tap twice: dock / undock
@@ -40,12 +41,13 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\nCtrl-drag: turn, tilt',
+      left: 'Drag: move over the Earth\nClick: mouse look on / off',
       wheel: 'Scale, about the mouse',
-      right: 'Drag: turn; up / down: tilt',
+      move: 'Mouse look on: turn; up / down: tilt',
     },
     keys: [
       { keys: ['W', 'A', 'S', 'D', '/', '↑', '←', '↓', '→'], action: 'Move' },
+      { keys: ['Shift'], action: 'Held: move faster' },
       { keys: ['Q', '/', 'E'], action: 'Turn' },
       { keys: ['R', '/', 'F'], action: 'Scale up / down' },
       { keys: ['Enter', '/', 'Esc'], action: 'Options' },
@@ -55,6 +57,30 @@ export const CONTROLS = {
       { keys: ['Backspace'], action: 'Mouse over a menu: back a level' },
     ],
   },
-  pad: null,
+  pad: {
+    L: `Fly the way you look
+(look down: come down)`,
+    R: 'Turn; up / down: tilt',
+    LT: 'Pull: faster',
+    start: 'Options',
+    dpad: `In Options: step;
+← / →: set a slider`,
+    A: 'In Options: press',
+    B: 'In Options: back a level',
+  },
   xr: XR_CONTROLS,
 };
+
+/** The controls at Location → Scale: 1:1 (the world kept at real size: what scaled moves you instead), else CONTROLS. */
+export function controlsFor(realScale) {
+  if (!realScale) return CONTROLS;
+  const { mk } = CONTROLS;
+  return {
+    ...CONTROLS,
+    mk: {
+      mouse: { ...mk.mouse, wheel: `Toward / away from the ground
+in the middle of the view` },
+      keys: mk.keys.map((k) => (k.action === 'Scale up / down' ? { ...k, action: 'Toward / away from the middle' } : k)),
+    },
+  };
+}

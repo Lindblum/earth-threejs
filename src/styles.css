@@ -132,6 +132,10 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
 .menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: #5aa0ff; cursor: pointer; }
 .menu-sizer .menu-slider input[type='range'] { visibility: hidden; }
 
+/* settings side by side (Location's My Location and Approximate Location), halves of the row */
+.menu-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); }
+.menu-row .menu-btn .name { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+
 /* a group's settings beneath its button, indented like a dropdown's choices */
 .menu-group {
   display: flex;
@@ -142,6 +146,43 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
 .menu-sizer.menu-group { margin-top: calc(-1 * var(--ui-gap)); }
 .menu-sizer .menu-options { contain: none; }
 .menu-sizer .menu-option { border: 1px solid transparent; }
+
+/* Location's well: where you are, read-only (darkened and framed, as grid-game-threejs's Debug → Performance); names dimmed, values beside them, wrapping */
+.menu-well {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: calc(var(--ui-pad-x) * 2);
+  row-gap: 2px;
+  contain: inline-size; /* (a long address wraps; it doesn't widen the panel) */
+  padding: var(--ui-pad-y) var(--ui-pad-x);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--ui-radius);
+  background: rgba(0, 0, 0, 0.22);
+  font-size: calc(13px * var(--text-scale));
+  line-height: 1.4;
+}
+.menu-well .well-name { color: var(--muted); font-weight: 600; }
+.menu-well .well-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Location → Search: a text field in a field's row */
+.menu-search { cursor: text; }
+.menu-search input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+.menu-search input::placeholder { color: rgba(255, 255, 255, 0.6); }
+.menu-search .value { flex: none; color: var(--muted); }
+.menu-btn.menu-search:has(input:focus) { border-color: rgba(255, 255, 255, 0.4); }
+/* the places found: one to a row (long names) */
+.menu-options.wide { grid-template-columns: minmax(0, 1fr); }
+/* the hidden field the headset's keyboard types into, in XR: focusable, but out of sight */
+.xr-keyboard-field { position: fixed; left: 0; top: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
 
 /* a dropdown's choices, two to a row beneath its button; long ones are cut
    short rather than widening the panel */

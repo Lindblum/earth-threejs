@@ -76,6 +76,13 @@ const OPTION_INDENT = 54;
 const CHECK = 30;
 const OPTION_ICON = 32;
 const OPTION_ICON_GAP = 14;
+// a well (Location's: where you are): a dark framed box (as grid-game-threejs's Debug readouts), its
+// padding, a row's height (a row [name, value, lines] may take more than one), names dimmed, values beside them
+const WELL_PAD = 18;
+const KV_ROW = 42;
+const KV_FONT = `600 28px ${FONT}`;
+const KV_VALUE_FONT = `400 28px ${FONT}`;
+const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + (row[2] ?? 1), 0) * KV_ROW;
 
 let measureCtx;
 function textWidth(text, font) {
@@ -103,7 +110,7 @@ function sliderValueAt(item, r, px) {
   return snapToSlider(item.slider, min + clamp((px - x0) / (x1 - x0), 0, 1) * (max - min));
 }
 
-function panelWidth(title, labels, choices, sliderLabels, corner) {
+function panelWidth(title, labels, choices, sliderLabels, corner, halves = []) {
   // the settings sit indented in their groups, and their choices further, two to a row
   const button = OPTION_INDENT + INSET + ICON + ICON_GAP + Math.max(0, ...labels.map(labelWidth)) + ICON_GAP + TRAILING + INSET;
   // a slider: its label, then its track
@@ -111,8 +118,11 @@ function panelWidth(title, labels, choices, sliderLabels, corner) {
   const choiceWidth = ({ label, icon }) => textWidth(label, OPTION_FONT) + (icon ? OPTION_ICON + OPTION_ICON_GAP : 0);
   const choice = 2 * INSET + CHECK + 10 + Math.max(0, ...choices.map(choiceWidth));
   const choiceRow = 2 * OPTION_INDENT + 2 * choice + OPTION_GAP;
+  // two buttons side by side (Location's My Location and Approximate Location), no chevrons
+  const half = INSET + ICON + ICON_GAP + Math.max(0, ...halves.map(labelWidth)) + INSET;
+  const halfRow = halves.length ? OPTION_INDENT + 2 * half + GAP : 0;
   const titleRow = TOGGLE + 24 + textWidth(title, TITLE_FONT) + (corner ? 24 + cornerWidth(corner) : 0);
-  return Math.ceil(2 * PAD + Math.max(button, slider, choiceRow, titleRow));
+  return Math.ceil(2 * PAD + Math.max(button, slider, choiceRow, halfRow, titleRow));
 }
 
 /** Where the settings start, beneath the title and status line. */
@@ -133,6 +143,20 @@ function layout(toggleId, open, items, lines, panelW, lists = true) {
   const place = (list, x) => {
     const w = panelW - PAD - x;
     for (const item of list) {
+      if (item.row) {
+        // settings side by side, halves of the row
+        const n = item.row.length;
+        const bw = (w - (n - 1) * GAP) / n;
+        item.row.forEach((setting, i) => rects.push({ id: setting.id, item: setting, x: x + i * (bw + GAP), y, w: bw, h: BUTTON_H }));
+        y += BUTTON_H + GAP;
+        continue;
+      }
+      if (item.well) {
+        const h = wellHeight(item.well);
+        rects.push({ id: item.id, well: item.well, x, y, w, h });
+        y += h + GAP;
+        continue;
+      }
       rects.push({ id: item.id, item, x, y, w, h: BUTTON_H });
       y += BUTTON_H + GAP;
       if (!lists) continue;
@@ -146,18 +170,20 @@ function layout(toggleId, open, items, lines, panelW, lists = true) {
         y += gh + GAP;
       }
       if (!item.dropdown?.open) continue;
-      const optionW = (w - OPTION_INDENT - OPTION_GAP) / 2;
+      // (two to a row; a wide dropdown's, such as the places found, one)
+      const cols = item.dropdown.wide ? 1 : 2;
+      const optionW = (w - OPTION_INDENT - (cols - 1) * OPTION_GAP) / cols;
       item.dropdown.options.forEach((option, i) => {
         rects.push({
           id: option.id,
           option,
-          x: x + OPTION_INDENT + (i % 2) * (optionW + OPTION_GAP),
-          y: y + Math.floor(i / 2) * (OPTION_H + OPTION_GAP),
+          x: x + OPTION_INDENT + (i % cols) * (optionW + OPTION_GAP),
+          y: y + Math.floor(i / cols) * (OPTION_H + OPTION_GAP),
           w: optionW,
           h: OPTION_H,
         });
       });
-      y += Math.ceil(item.dropdown.options.length / 2) * (OPTION_H + OPTION_GAP) + GAP - OPTION_GAP;
+      y += Math.ceil(item.dropdown.options.length / cols) * (OPTION_H + OPTION_GAP) + GAP - OPTION_GAP;
     }
   };
   place(items, PAD);
@@ -183,6 +209,50 @@ function centredText(ctx, text, x, cy) {
   ctx.textBaseline = 'alphabetic';
   const m = ctx.measureText(text);
   ctx.fillText(text, x, cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+}
+
+/** A well (rect `r`, its rows [name, value, lines?]): names dimmed on the left, values beside them, wrapped onto their lines. */
+function drawWell(ctx, r) {
+  roundRect(ctx, r.x, r.y, r.w, r.h, 18);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.font = KV_FONT;
+  const nameW = Math.min(r.w * 0.4, Math.max(0, ...r.well.map(([name]) => ctx.measureText(name).width)));
+  const vx = r.x + WELL_PAD + nameW + 28;
+  const room = r.x + r.w - WELL_PAD - vx;
+  let line = 0;
+  for (const [name, value, lines = 1] of r.well) {
+    const cy = (i) => r.y + WELL_PAD + (line + i + 0.5) * KV_ROW;
+    ctx.font = KV_FONT;
+    ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
+    centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy(0));
+    ctx.font = KV_VALUE_FONT;
+    ctx.fillStyle = '#e8ecf6';
+    wrap(ctx, String(value), room, lines).forEach((text, i) => centredText(ctx, text, vx, cy(i)));
+    line += lines;
+  }
+}
+
+/** `text` in lines no wider than `maxWidth`, at most `count` of them (the last cut short with an ellipsis). */
+function wrap(ctx, text, maxWidth, count) {
+  const words = text.split(' ');
+  const out = [];
+  let current = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = current ? `${current} ${words[i]}` : words[i];
+    if (ctx.measureText(next).width <= maxWidth || !current) {
+      current = next;
+      continue;
+    }
+    if (out.length === count - 1) return [...out, fit(ctx, [current, ...words.slice(i)].join(' '), maxWidth)];
+    out.push(current);
+    current = words[i];
+  }
+  return [...out, fit(ctx, current, maxWidth)];
 }
 
 function drawButtonFrame(ctx, r, { hot, disabled }) {
@@ -247,7 +317,7 @@ function PanelSlab({ w, h }) {
  * docking and stacking it (see Grab.jsx), which also places the group.
  */
 export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
-  const { toggle, title, status, items, labels, open, corner } = panel;
+  const { toggle, title, status, items, labels, open, corner, halves } = panel;
   const mesh = useRef(null);
   const [pointerKey, setPointerKey] = useState(null);
   const [gazeKey, setGazeKey] = useState(null);
@@ -258,10 +328,10 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
   const lines = statusLines.length;
   const panelW = useMemo(() => {
     const settings = settingItems(items);
-    const choices = settings.flatMap((item) => item.dropdown?.options ?? []);
+    const choices = settings.flatMap((item) => (item.dropdown?.wide ? [] : item.dropdown?.options ?? [])); // (a wide dropdown's are cut to the panel)
     const sliderLabels = (labels ?? []).filter((l) => settings.some((i) => i.slider && splitLabel(i.label).name === splitLabel(l).name));
-    return panelWidth(title, labels ?? settings.map((i) => i.label), choices, sliderLabels, corner);
-  }, [title, labels, items, corner?.widest]); // eslint-disable-line react-hooks/exhaustive-deps
+    return panelWidth(title, labels ?? settings.filter((i) => i.label && !i.half).map((i) => i.label), choices, sliderLabels, corner, halves ?? settings.filter((i) => i.half).map((i) => i.label));
+  }, [title, labels, halves, items, corner?.widest]); // eslint-disable-line react-hooks/exhaustive-deps
   // { w, h } in canvas px, dragged to with the grip: the width, and the height it may grow to
   const [size, setSize] = useState(null);
   const maxH = size?.h ?? MAX_VIEW_H;
@@ -365,6 +435,10 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
     ctx.translate(0, -scrollTop);
     for (const r of rects.slice(1)) {
       if (r.y + r.h < viewTop + scrollTop || r.y > viewBottom + scrollTop) continue;
+      if (r.well) {
+        drawWell(ctx, r);
+        continue;
+      }
       if (r.guide) {
         const img = guideImage(r.guide, r.w, redraw);
         if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x, r.y, r.w, r.h);
@@ -438,9 +512,10 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
         ctx.beginPath();
         ctx.arc(kx, ty, KNOB, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = '#ffffff'; // (back to the label's white after the knob's blue)
         right = x0 - 24;
       }
-      const list = item.group ?? item.dropdown;
+      const list = item.group ?? (item.search ? null : item.dropdown); // (the search row: no chevron; its places show beneath it)
       if (list) {
         const icon = iconImage(list.open ? 'dropdownOpen' : 'dropdown', redraw);
         if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, right - TRAILING, r.y + (r.h - TRAILING) / 2, TRAILING, TRAILING);
@@ -508,7 +583,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
     if (bar) for (const q of [bar.up, bar.down, bar.track]) if (inside(q)) return q.id;
     if (py < viewTop || py > viewBottom) return null;
     const r = rects.slice(1).find((q) => inside(q, q.y - scrollTop));
-    if (!r || r.guide || r.item?.disabled || r.option?.disabled) return null;
+    if (!r || r.guide || r.well || r.item?.disabled || r.option?.disabled) return null;
     // a slider's track (or a little left of it): the value there
     if (r.item?.slider && px >= sliderTrack(r).x0 - 2 * KNOB) return slideId(r.id, sliderValueAt(r.item, r, px));
     return r.id;

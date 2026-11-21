@@ -21,6 +21,11 @@ import { EARTH_DEPTH, EARTH_DEPTH_PARS, earthDepthUniforms } from './earthDepth.
 
 // Lit by the Sun and seen through the air: see atmosphere.js (worked out at
 // each vertex: the light, the air's haze between the eye and the ground).
+//
+// Night Lights (Map → Night Lights): `lights`, the night-lights image over this
+// tile (NASA's Black Marble; `lightsTransform` its part of it), glowing where
+// the Sun has set (`vNight`, from a little after sunset), unlit by it, and seen
+// through the air as the ground is. `lightsOn`: 0 (none yet, or off) to 1.
 
 export const FADE_S = 0.35; // how long a tile takes to fade in
 export const GAIN_POINTS = 9; // (8 cells a side: its outer points on the tile's edges, shared with its neighbours')
@@ -35,11 +40,14 @@ varying vec2 vUv;
 varying vec3 vLight;
 varying vec3 vInscatter;
 varying vec3 vTransmit;
+varying float vNight;
 void main() {
   vUv = uv;
   vec3 up = normalize(tileCenter + position);
   vec3 p = position + up * heightDelta * (1.0 - fade);
-  vLight = sunlightAt(atmoStretch(tileCenter + p), 0.0);
+  vec3 stretched = atmoStretch(tileCenter + p);
+  vLight = sunlightAt(stretched, 0.0);
+  vNight = 1.0 - smoothstep(-0.1, 0.0, dot(normalize(stretched), atmoSun())); // (on as the Sun goes 0 to 6 degrees below the horizon)
   // the air between the eye and here
   vec3 toHere = mat3(ecefFromWorld) * ((modelMatrix * vec4(p, 1.0)).xyz - cameraPosition) * (STRETCH / 1000.0);
   float distance = length(toHere);
@@ -58,6 +66,11 @@ uniform float fade; // 0: all what it replaced; 1: all its own
 varying vec3 vLight;
 varying vec3 vInscatter;
 varying vec3 vTransmit;
+varying float vNight;
+uniform sampler2D lights;
+uniform mat3 lightsTransform;
+uniform float lightsOn;
+const float LIGHTS_GAIN = 0.85; // (more and the cities wash out white close up)
 uniform int fromCount; // 1: a coarser tile's image; 4: its children's, by quadrant
 uniform sampler2D from0;
 uniform sampler2D from1;
@@ -103,10 +116,25 @@ void main() {
     }
     color = mix(before, color, fade);
   }
-  gl_FragColor = vec4(atmoOver(color * vLight, vInscatter, vTransmit), 1.0);
+  vec3 lit = color * vLight;
+  if (lightsOn > 0.0 && vNight > 0.0) lit += texture2D(lights, (lightsTransform * vec3(vUv, 1.0)).xy).rgb * (LIGHTS_GAIN * lightsOn * vNight);
+  gl_FragColor = vec4(atmoOver(lit, vInscatter, vTransmit), 1.0);
   #include <colorspace_fragment>
 }
 `;
+
+/** No night lights (a black texel): a tile's until its own load. */
+const NO_LIGHTS = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+NO_LIGHTS.needsUpdate = true;
+
+/** `material` showing night-lights texture `texture` (null: none), the image at zoom `lz` over tile (z, x, y): just its part of it. */
+export function setLights(material, texture, lz, z, x, y) {
+  const u = material.uniforms;
+  u.lights.value = texture ?? NO_LIGHTS;
+  u.lightsOn.value = texture ? 1 : 0;
+  const sub = 2 ** (z - lz);
+  u.lightsTransform.value.setUvTransform((x % sub) / sub, (y % sub) / sub, 1 / sub, 1 / sub, 0, 0, 0);
+}
 
 /** A GAIN_POINTS² gain texture, all 1 (stored as log2 in a byte: 128 + 32 log2(gain), ×1/16 to ×16). */
 export function gainTexture() {
@@ -138,6 +166,9 @@ export function tileMaterial(map, gainMap, center) {
     tileCenter: { value: center.clone() },
     fade: { value: 1 },
     fromCount: { value: 1 },
+    lights: { value: NO_LIGHTS },
+    lightsTransform: { value: new THREE.Matrix3() },
+    lightsOn: { value: 0 },
     ...atmosphereUniforms, // (shared: one value for every tile)
     ...earthDepthUniforms,
   };

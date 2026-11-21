@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { DEG, MERCATOR_MAX_LAT, WGS84_A, WGS84_B, angleDiff, edgeLoop, ecefToGeodetic, geodeticToEcef, mercatorX, mercatorY, surfaceNormal, tileBounds, tileLat, tileLon } from './geo.js';
-import { ELEVATION, IMAGERY } from './sources.js';
+import { ELEVATION, IMAGERY, NIGHT_LIGHTS } from './sources.js';
 import { fetchTile } from './tileCache.js';
 import { makeClouds } from './clouds.js';
-import { FADE_S, GAIN_POINTS, endFade, fadeFrom, gainTexture, setGains, tileMaterial } from './tileMaterial.js';
+import { TileStatus } from './tileStatus.js';
+import { FADE_S, GAIN_POINTS, endFade, fadeFrom, gainTexture, setGains, setLights, tileMaterial } from './tileMaterial.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
@@ -383,6 +384,7 @@ export class Globe {
     this.swaps = new Set(); // tiles loading a new source's image
     this.pendingSwaps = []; // ...and loaded, awaiting upload
     this.levels = new Map(); // zoom -> { samples (key -> { x, y, log }), version }: colour matching's samples (see sample)
+    this.lights = new Map(); // Night Lights: "z/x/y" -> { refs, abort, texture (when loaded), ready (a promise) }, shared by the tiles over it
     this.makeRoots();
   }
 
@@ -404,6 +406,75 @@ export class Globe {
     else if (was.imagery !== this.options.imagery) this.switchImagery();
     if (blends(was) !== blends(this.options)) this.recolour();
     if (Boolean(this.options.clouds) !== Boolean(this.clouds)) this.showClouds(this.options.clouds);
+    if (Boolean(this.options.tileStatus) !== Boolean(this.tileStatus)) this.showTileStatus(this.options.tileStatus);
+    if (Boolean(was.nightLights) !== Boolean(this.options.nightLights)) this.forEachNode((node) => (this.options.nightLights ? this.attachLights(node) : this.releaseLights(node)));
+  }
+
+  /**
+   * Map → Night Lights: the night-lights image over `node` (a tile with a
+   * mesh), at its zoom or the finest there is (NASA_LIGHTS.maxZoom), one
+   * texture shared by every tile over it, set on the tile's material once loaded.
+   */
+  attachLights(node) {
+    if (!node.mesh || node.lightsKey) return;
+    const lz = Math.min(node.z, NIGHT_LIGHTS.maxZoom);
+    const shift = node.z - lz;
+    const lx = node.x >> shift;
+    const ly = node.y >> shift;
+    const key = `${lz}/${lx}/${ly}`;
+    let entry = this.lights.get(key);
+    if (!entry) {
+      const abort = new AbortController();
+      entry = { refs: 0, abort, texture: null };
+      entry.ready = fetchTile(NIGHT_LIGHTS.url(lz, lx, ly), abort.signal)
+        .then((blob) => (blob ? createImageBitmap(blob) : null))
+        .then((bitmap) => {
+          if (!bitmap) return null;
+          if (abort.signal.aborted) return void bitmap.close?.();
+          const texture = new THREE.Texture(bitmap);
+          texture.flipY = false;
+          texture.colorSpace = THREE.SRGBColorSpace;
+          texture.generateMipmaps = true;
+          texture.minFilter = THREE.LinearMipmapLinearFilter;
+          texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+          texture.needsUpdate = true;
+          entry.texture = texture;
+          return texture;
+        })
+        .catch(() => null);
+      this.lights.set(key, entry);
+    }
+    entry.refs++;
+    node.lightsKey = key;
+    entry.ready.then((texture) => {
+      if (texture && node.lightsKey === key && node.mesh) setLights(node.mesh.material, texture, lz, node.z, node.x, node.y);
+    });
+  }
+
+  /** The tile's night lights let go (the image freed once no tile shows it). */
+  releaseLights(node) {
+    const key = node.lightsKey;
+    if (!key) return;
+    node.lightsKey = null;
+    if (node.mesh) setLights(node.mesh.material, null, 0, 0, 0, 0);
+    const entry = this.lights.get(key);
+    if (!entry || --entry.refs > 0) return;
+    this.lights.delete(key);
+    entry.abort.abort();
+    entry.texture?.image?.close?.();
+    entry.texture?.dispose();
+  }
+
+  /** Display → Show Tile Status: a square on each tile drawn (see tileStatus.js), shown or taken away. */
+  showTileStatus(on) {
+    if (on && !this.tileStatus) {
+      this.tileStatus = new TileStatus();
+      this.root.add(this.tileStatus.mesh);
+    } else if (!on && this.tileStatus) {
+      this.root.remove(this.tileStatus.mesh);
+      this.tileStatus.dispose();
+      this.tileStatus = null;
+    }
   }
 
   /** Map → Clouds: the cloud shell shown or taken away. */
@@ -603,6 +674,7 @@ export class Globe {
 
   dispose() {
     this.showClouds(false);
+    this.showTileStatus(false);
     this.reset();
     this.worker.terminate();
     this.base.geometry.dispose();
@@ -627,6 +699,7 @@ export class Globe {
       node.loaded.bitmap?.close?.();
       node.loaded = null;
     }
+    this.releaseLights(node);
     if (node.mesh) {
       this.root.remove(node.mesh);
       // (the uvs and triangles are every tile's: taken off first, or disposing this one frees them for all)
@@ -749,6 +822,7 @@ export class Globe {
     mesh.renderOrder = EARTH_ORDER.tiles;
     mesh.userData.tile = node;
     node.mesh = mesh;
+    if (this.options.nightLights) this.attachLights(node);
     node.heights = ground.heights;
     node.minH = ground.minH;
     node.maxH = ground.maxH;
@@ -1121,6 +1195,7 @@ export class Globe {
         return;
       }
       // not all there yet: this tile shows meanwhile, and the levels beneath it are all asked for at once
+      node.refining = this.frame; // (shown while finer tiles load to replace it: see Show Tile Status)
       for (const c of children) this.lookAhead(c, v, LOOK_AHEAD);
     }
     this.draw(node, v);
@@ -1173,6 +1248,10 @@ export class Globe {
     this.wanted = [];
     for (const root of this.roots) this.visit(root, v);
     this.fade(before);
+    if (this.tileStatus) {
+      const source = IMAGERY[this.options.imagery] ?? IMAGERY.esri;
+      this.tileStatus.update(this.drawn, this.frame, ROOT_ZOOM, Math.max(source.maxZoom, TERRAIN_ZOOM), (node) => (node.heights ? heightIn(node, 0.5, 0.5) : 0), v.ecef);
+    }
     // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds
     let nearest = Math.min(clouds, Math.max(1, v.h));
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);

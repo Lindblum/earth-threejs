@@ -11,9 +11,11 @@ import palette from 'lineicons/assets/svgs/regular/colour-palette-3.svg?raw';
 import trash from 'lineicons/assets/svgs/regular/trash-3.svg?raw';
 import layers from 'lineicons/assets/svgs/regular/layers-1.svg?raw';
 import cloud from 'lineicons/assets/svgs/regular/cloud-2.svg?raw';
+import bulb from 'lineicons/assets/svgs/regular/bulb-2.svg?raw';
 import mapMarker from 'lineicons/assets/svgs/regular/map-marker-1.svg?raw';
 import locationArrow from 'lineicons/assets/svgs/regular/location-arrow-right.svg?raw';
 import searchPlus from 'lineicons/assets/svgs/regular/search-plus.svg?raw';
+import search from 'lineicons/assets/svgs/regular/search-1.svg?raw';
 import mountains from 'lineicons/assets/svgs/regular/mountains-2.svg?raw';
 import ruler from 'lineicons/assets/svgs/regular/ruler-1.svg?raw';
 import database from 'lineicons/assets/svgs/regular/database-2.svg?raw';
@@ -135,6 +137,8 @@ const satellite = drawn('M9.5 9.5l5 5M12 7l5 5-2.5 2.5-5-5ZM4.25 9.25 7.75 5.75l
 const map = drawn('M3.75 6.25 9 4.25l6 2 5.25-2v13.5L15 19.75l-6-2-5.25 2ZM9 4.25v13.5M15 6.25v13.5');
 
 // Approximate (a place from the network, not the device): a spot within a dashed circle
+// Show Tile Status: four tiles, a square in the middle of each (two solid, two with holes)
+const tileStatus = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect x="3.75" y="3.75" width="16.5" height="16.5" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 3.75v16.5M3.75 12h16.5" stroke="currentColor" stroke-width="1.5"/><rect x="6.3" y="6.3" width="3.2" height="3.2" fill="currentColor"/><rect x="14.5" y="14.5" width="3.2" height="3.2" fill="currentColor"/><rect x="14.8" y="6.6" width="2.6" height="2.6" stroke="currentColor" stroke-width="1"/><rect x="6.6" y="14.8" width="2.6" height="2.6" stroke="currentColor" stroke-width="1"/></svg>`;
 const approximate = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.6 2.75" stroke-linecap="round"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>`;
 
 // Vibration (xr-music-threejs's; the same in every project): a controller between buzz marks; off, the marks gone and a slash through it
@@ -151,6 +155,7 @@ ${vibrationBody}
 const ICONS = {
   location: recolour(mapMarker),
   myLocation: recolour(locationArrow),
+  search: recolour(search),
   approximate,
   layers: recolour(layers),
   satellite,
@@ -158,6 +163,8 @@ const ICONS = {
   terrainOn: recolour(mountains),
   terrainOff: struck(recolour(mountains)),
   cloudsOn: recolour(cloud),
+  nightLightsOn: recolour(bulb),
+  nightLightsOff: struck(recolour(bulb)),
   cloudsOff: struck(recolour(cloud)),
   constellationsOn: constellation,
   constellationsOff: struck(constellation),
@@ -168,6 +175,8 @@ const ICONS = {
   memory: recolour(database),
   statsOn: recolour(barChart),
   statsOff: struck(recolour(barChart)),
+  tileStatusOn: tileStatus,
+  tileStatusOff: struck(tileStatus),
   delete: recolour(trash),
   vr: headset,
   solid,

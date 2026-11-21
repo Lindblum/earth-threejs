@@ -7,7 +7,7 @@
 import { XR_RESOLUTION } from './xrResolution.js';
 import { IMAGERY, IMAGERY_IDS } from './sources.js';
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
-import { CONTROLS } from './controls.js';
+import { controlsFor } from './controls.js';
 
 export const MENU_TITLE = 'Earth';
 
@@ -37,7 +37,7 @@ export function scaleLabel(scale) {
  * Options: the gear, the title, the world's scale, the status lines (where
  * you are; in XR, which XR), the menu. `menu`: { open, status, items, labels, scale }.
  */
-export function optionsPanel({ scale, ...menu }) {
+export function optionsPanel({ scale, realScale, ...menu }) {
   return {
     id: 'options',
     toggle: { id: MENU_TOGGLE, icon: 'gear', label: menu.open ? 'Hide options' : 'Show options' },
@@ -45,7 +45,11 @@ export function optionsPanel({ scale, ...menu }) {
     corner: {
       id: SCALE_RESET,
       label: scaleLabel(scale),
-      title: Math.abs(scale - 1) < 1e-3 ? "The world's scale: real size. Scroll, or in XR hold both grips and move your hands apart or together, to scale it" : "The world's scale. Press for real size, where you are",
+      title: realScale
+        ? "The world's scale: kept at real size (Location → Scale: 1:1). Press to stand on the ground, where you are"
+        : Math.abs(scale - 1) < 1e-3
+          ? "The world's scale: real size. Scroll, or in XR hold both grips and move your hands apart or together, to scale it"
+          : "The world's scale. Press for real size, where you are",
       widest: '1:20,000,000',
     },
     ...menu,
@@ -107,6 +111,13 @@ export function splitLabel(label) {
 }
 
 export const PICK_PREFIX = 'pick:';
+export const SEARCH_FINDING = 'Finding…';
+export const SEARCH_NONE = 'Nothing Found';
+// the search field: its text as typed ("searchText:<text>"), and Enter
+const SEARCH_TEXT_PREFIX = 'searchText:';
+export const searchTextId = (text) => `${SEARCH_TEXT_PREFIX}${text}`;
+export const parseSearchText = (id) => (id?.startsWith(SEARCH_TEXT_PREFIX) ? id.slice(SEARCH_TEXT_PREFIX.length) : null);
+export const SEARCH_SUBMIT = 'search:submit';
 
 /** Map → Detail: how fine the tiles are drawn (a texel at most 1.5 px at 100%); less is faster. */
 export const DETAIL = Object.freeze({ min: 0.25, max: 2, step: 0.25, default: 1 });
@@ -158,6 +169,12 @@ function dropdown(state, id, choices, current) {
 
 /** Whether the mouse is over a windowed panel: the keys that move you work the panel instead (see useMenuKeys in App.jsx, DesktopControls). */
 export const menuPointer = { over: false };
+/**
+ * The windowed panel, for the gamepad (gamepad.js): `open` (Options is), `act(action, { repeat,
+ * release })` steps through it as the keys do ('up' | 'down' | 'left' | 'right' | 'press' |
+ * 'back'), `select(id)` presses a control by id (MENU_TOGGLE: Start). Set by App.jsx.
+ */
+export const menuNav = { open: false, act: null, select: null };
 
 /**
  * What can be focused in `panel` (for the thumbsticks: see Grab.jsx), top to
@@ -170,7 +187,11 @@ export function focusables(panel) {
   if (!panel.open) return out;
   const walk = (items, parent) => {
     for (const item of items) {
-      if (item.disabled) continue;
+      if (item.row) {
+        walk(item.row, parent); // (side by side: left, then right)
+        continue;
+      }
+      if (item.disabled || item.well) continue; // (a well's for reading, not pressing)
       out.push({ id: item.id, parent, slider: item.slider });
       if (item.dropdown?.open) for (const option of item.dropdown.options) if (!option.disabled) out.push({ id: option.id, parent: item.id });
       if (item.group?.open) walk(item.group.items, item.id);
@@ -180,9 +201,9 @@ export function focusables(panel) {
   return out;
 }
 
-/** Every setting in `items`, the ones inside groups included. */
+/** Every setting in `items`, the ones inside groups (and side by side in a row) included. */
 export function settingItems(items) {
-  return items.flatMap((item) => (item.group ? item.group.items : [item]));
+  return items.flatMap((item) => (item.group ? settingItems(item.group.items) : item.row ?? [item]));
 }
 
 /** The dropdown choice a "pick:<id>:<index>" id names, from `items`: { id, value } or null. */
@@ -203,11 +224,12 @@ export function pickedChoice(items, pickId) {
  */
 export function menuItems(state, env) {
   const settings = settingsById(state, env);
+  // (an array among `ids`: those settings side by side, in a row)
   const group = (id, label, icon, ids) => ({
     id,
     label,
     icon,
-    group: { open: state.groups.includes(id), items: ids.map((setting) => settings[setting]) },
+    group: { open: state.groups.includes(id), items: ids.map((setting) => (Array.isArray(setting) ? { id: setting.join('+'), row: setting.map((s) => settings[s]) } : settings[setting])) },
   });
   // Controls: no settings, but a drawing of what the input last touched does (controlsGuide.js)
   const input = env.input ?? 'mk';
@@ -216,13 +238,13 @@ export function menuItems(state, env) {
     id: 'controls',
     label: `Controls: ${INPUT_NAMES[input]}`,
     icon: 'controls',
-    group: { open: controlsOpen, items: [], guide: controlsOpen ? controlsGuide(input, CONTROLS) : null },
+    group: { open: controlsOpen, items: [], guide: controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null },
   };
   return [
-    group('location', 'Location', 'location', ['myLocation', 'approximate', 'realSize']),
-    group('map', 'Map', 'layers', ['imagery', 'terrain', 'clouds', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+    group('location', 'Location', 'location', ['locationInfo', 'search', ['myLocation', 'approximate'], 'scaleMode']),
+    group('map', 'Map', 'layers', ['imagery', 'terrain', 'clouds', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
     controls,
-    group('display', 'Display', 'display', ['view', 'background', 'colorMatch', 'stats', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'background', 'colorMatch', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
   ];
 }
@@ -231,20 +253,43 @@ const imageryIcon = (id) => (IMAGERY[id].group === 'photo' ? 'satellite' : 'map'
 
 function settingsById(state, env) {
   const xrMissing = !env.views.some((view) => XR_VIEWS.includes(view));
+  const search = state.search ?? { text: '', status: null, results: [] };
   const items = [
+    // where you are: read-only, in a well (as grid-game-threejs's Debug → Performance)
+    { id: 'locationInfo', well: state.locationInfo ?? [] },
+    {
+      id: 'search',
+      label: search.status ? `Search: ${search.status}` : search.text ? `Search: ${search.text}` : 'Search for a Place',
+      icon: 'search',
+      search: { text: search.text, placeholder: 'Search for a Place' },
+      // the places found: one to a row (their names are long); choosing one flies there
+      dropdown: search.results.length
+        ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
+        : undefined,
+      title: 'Type a place and press Enter; choose one found to fly there',
+    },
     {
       id: 'myLocation',
-      label: state.locating === 'device' ? 'My Location: Finding…' : 'My Location',
+      label: state.locating === 'device' ? 'Finding…' : 'My Location', // (half a row: no room for both)
       icon: 'myLocation',
+      half: true, // (beside Approximate Location)
       title: 'Go to where this device is (it asks for permission to use its location)',
     },
     {
       id: 'approximate',
-      label: state.locating === 'network' ? 'Approximate Location: Finding…' : 'Approximate Location',
+      label: state.locating === 'network' ? 'Finding…' : 'Approximate Location',
       icon: 'approximate',
+      half: true,
       title: 'Go back to where you started: roughly where you are, from your network address',
     },
-    { id: 'realSize', label: '1:1 Scale', icon: 'realSize', title: 'The world at real size, standing on the ground where you are' },
+    {
+      id: 'scaleMode',
+      label: `Scale: ${state.realScale ? '1:1' : 'Variable'}`,
+      icon: 'realSize',
+      title: state.realScale
+        ? "1:1: the world kept at real size. The wheel (or in XR, the right stick) takes you toward or away from the ground you're looking at"
+        : "Variable: scale the world with the wheel, or in XR both grips (the corner's scale, pressed: back to real size)",
+    },
     {
       id: 'imagery',
       label: `Imagery: ${IMAGERY[state.imagery].label}`,
@@ -274,6 +319,12 @@ function settingsById(state, env) {
       label: `Clouds: ${state.clouds ? 'On' : 'Off'}`,
       icon: state.clouds ? 'cloudsOn' : 'cloudsOff',
       title: "The world's clouds as they are now (NOAA's geostationary satellites' infrared, hourly), each at its height",
+    },
+    {
+      id: 'nightLights',
+      label: `Night Lights: ${state.nightLights ? 'On' : 'Off'}`,
+      icon: state.nightLights ? 'nightLightsOn' : 'nightLightsOff',
+      title: "Cities' lights glowing on the night side, over any imagery (NASA's Black Marble 2016)",
     },
     {
       id: 'constellations',
@@ -344,6 +395,12 @@ function settingsById(state, env) {
       title: 'Frame rate and tiles drawn, loaded and loading, under the title',
     },
     {
+      id: 'tileStatus',
+      label: `Show Tile Status: ${state.tileStatus ? 'On' : 'Off'}`,
+      icon: state.tileStatus ? 'tileStatusOn' : 'tileStatusOff',
+      title: "A square on each tile drawn, flat on the ground: red for the coarsest zoom to green for the finest; with a hole while finer tiles load, solid once they're in",
+    },
+    {
       id: 'vsync',
       label: `VSync: ${state.vsync ? 'On' : 'Off'}`,
       icon: state.vsync ? 'vsyncOn' : 'vsyncOff',
@@ -403,25 +460,35 @@ function viewUnavailableReason(view, env) {
 function labelSets(env) {
   const labels = new Set();
   const sliderNames = new Set(); // (a slider's row is its label and a track)
+  const halves = new Set(); // (a button half a row wide)
   const backgrounds = BACKGROUNDS.filter((b) => b !== 'passthrough' || env.passthroughAvailable);
   for (const flag of [false, true])
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, clouds: flag, constellations: flag, colorMatch: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, clouds: flag, nightLights: flag, constellations: flag, colorMatch: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
           for (const item of Object.values(settingsById(state, env))) {
+            if (!item.label) continue; // (the location well: it wraps to the panel's width)
+            if (item.half) {
+              halves.add(item.label);
+              continue;
+            }
             labels.add(item.label);
             if (item.slider) sliderNames.add(splitLabel(item.label).name);
           }
         }
+  labels.add(`Search: ${SEARCH_FINDING}`);
+  labels.add(`Search: ${SEARCH_NONE}`);
   labels.add(`Text Size: ${percent(TEXT_SIZE.max)}`);
   labels.add(`Vibration: ${percent(VIBRATION.max)}`);
   labels.add(`Volume: ${percent(VOLUME.max)}`);
   labels.add(`XR Resolution: ${percent(XR_RESOLUTION.max)} (on release)`);
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
-  return { labels: [...labels], sliderNames: [...sliderNames] };
+  return { labels: [...labels], sliderNames: [...sliderNames], halves: [...halves] };
 }
 
 export const possibleLabels = (env) => labelSets(env).labels;
 /** The names of the sliders among possibleLabels: the windowed panel sizes their rows with a track. */
 export const possibleSliderNames = (env) => labelSets(env).sliderNames;
+/** The labels of the buttons two to a row (My Location, Approximate Location): the panels fit two of the widest side by side. */
+export const possibleHalves = (env) => labelSets(env).halves;

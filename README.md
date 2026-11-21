@@ -21,12 +21,14 @@ npm run preview    # the build, on http://localhost:5277
 | Photos | Esri World Imagery and Clarity (to zoom 19), USGS NAIP (US), EOX Sentinel-2 cloudless, NASA GIBS (daily VIIRS / MODIS, Blue Marble, Black Marble) |
 | Maps | OpenStreetMap, Esri Streets / Topo / Ocean / Physical, National Geographic, OpenTopoMap, USGS Topo |
 | Imagery dates | Esri's citations service, shown under the location |
+| Night Lights | NASA [Black Marble](https://earthobservatory.nasa.gov/features/NightLights) 2016 (VIIRS, cloud-free annual composite, 500 m) via [GIBS](https://gibs.earthdata.nasa.gov), to zoom 8: on each tile, lit from just after sunset |
 | Clouds | NOAA GMGSI infrared mosaic via [nowCOAST](https://nowcoast.noaa.gov), hourly; cloud-top heights from infrared temperature, drawn as stacked shells |
 | Stars | `public/img/skybox.jpg`, a galactic panorama of the Milky Way |
 | Constellations | [d3-celestial](https://github.com/ofrohn/d3-celestial) (Olaf Frohn, BSD-3-Clause) |
 | Moon | [NASA SVS CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (public domain) |
 | Elevation | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium, to zoom 15; oceans drawn at sea level) |
 | Start location | [GeoJS](https://www.geojs.io), then [ipapi.co](https://ipapi.co), from your IP address; My Location uses the device's GPS |
+| Search, Address | OpenStreetMap's [Nominatim](https://nominatim.org) (© OpenStreetMap contributors): a search on Enter, an address at most every 2.5 s |
 
 Credits for what's on show are at the bottom right (in XR, under the Options title).
 
@@ -46,24 +48,24 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 
 ## Controls
 
-| | Desktop | XR |
-| --- | --- | --- |
-| Scale | Wheel; R / F | Both grips: hands apart or together |
-| Move | Drag; WASD / arrows | Left stick, the way the controller points; faster when higher up, and with a trigger |
-| Up / down | R / F | Right stick up / down |
-| Turn | Right-drag or Ctrl-drag; Q / E | Right stick left / right; or both grips |
-| Tilt | Right-drag up / down | Your head |
-| Real size | The scale in Options' corner, or Location → 1:1 Scale | The same |
-| Menus | `Enter` / `Esc` toggles Options. With the mouse over a panel, WASD / arrows step and set sliders, `Enter` / `Space` press, `Backspace` goes back | Options docks on the left controller. While you point at a panel, that controller's stick scrolls it and the other stick steps through it; A / X press, B / Y go back. Grip a panel to move it; tap twice to dock or undock it |
+| | Desktop | Gamepad | XR |
+| --- | --- | --- | --- |
+| Scale | Wheel; R / F (at Scale 1:1: toward / away from the ground in the middle of the view) | — | Both grips: hands apart or together (not at Scale 1:1) |
+| Move | Drag; WASD / arrows; Shift: faster | Left stick: fly the way you look (up and down too); LT: faster | Left stick, the way the controller points; faster when higher up, and with a trigger |
+| Up / down | R / F | Left stick, looking up or down | Right stick up / down |
+| Turn | Mouse look (click the scene to turn it on; click again, or Esc, to turn it off); Q / E | Right stick left / right | Right stick left / right; or both grips |
+| Tilt | Mouse look, up / down | Right stick up / down | Your head |
+| Real size | The scale in Options' corner (stands you on the ground), or Location → Scale: 1:1 (keeps it real size, the view as it was) | — | The same |
+| Menus | `Enter` / `Esc` toggles Options. With the mouse over a panel, WASD / arrows step and set sliders, `Enter` / `Space` press, `Backspace` goes back | Start toggles Options. While it's open, the D-pad or either stick steps through it (← / → set sliders), A presses, B goes back a level | Options docks on the left controller. While you point at a panel, that controller's stick scrolls it and the other stick steps through it; A / X press, B / Y go back. Grip a panel to move it; tap twice to dock or undock it |
 
 ## Options
 
 | Group | Settings |
 | --- | --- |
-| Location | My Location, Approximate Location, 1:1 Scale |
-| Map | Imagery, Terrain, Clouds, Constellations, Detail, Tile Memory, Clear Tile Cache |
+| Location | Where you are (Coordinate, Altitude, Address, Imagery, read-only), Search (choose a place found to fly there), My Location and Approximate Location (side by side), Scale (1:1: kept at real size, the wheel moving you instead; or Variable) |
+| Map | Imagery, Terrain, Clouds, Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
 | Controls | What the input last touched does: the mouse and keys, a gamepad or the XR controllers, drawn and labelled |
-| Display | View Mode, Background, Color Blending, Show Stats, VSync, XR Resolution |
+| Display | View Mode, Background, Color Blending, Show Stats, Show Tile Status (a square flat on each tile drawn: red at the coarsest zoom to green at the finest; a square hole while finer tiles load, solid once settled), VSync, XR Resolution |
 | Accessibility | Volume, Vibration, Text Size, XR Control Guides |
 
 ## Layout
@@ -79,9 +81,11 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - `src/clouds.js`, `src/groundCapture.js`: the clouds
 - `src/earthDepth.js`: the Earth's own depth range
 - `src/location.js`: finding where you are
+- `src/gamepad.js`: the gamepad, windowed (read each frame): Options, and flying
+- `src/geocode.js`, `src/flight.js`: search and addresses, and flying to a place (along the great circle, rising and coming down: van Wijk and Nuij's smooth zoom-and-pan path, eased under 100 km and timed at an even apparent speed)
 - `src/Scene.jsx`, `src/App.jsx`, `src/menu.js`, `src/XRMenuPanel.jsx`: the scene, app state and panels
 - `src/SideBySide.jsx`, `src/PhoneStereo.jsx`, `src/Cardboard.jsx`, `src/CardboardLens.js`, `src/Gaze.jsx`: the stereo and phone views
 
 ## Next
 
-City lights on the night side, a time control, place search, and buildings.
+City lights on the night side, a time control, and buildings.
