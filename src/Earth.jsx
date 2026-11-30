@@ -103,7 +103,9 @@ export function Earth({ pose, globeRef, options, onStatus }) {
 const EYE = 1.6; // m: the window's camera stands this high over the floor
 const PITCH = { min: -1.55, max: 0.35 }; // rad: looking down / up (the start: EarthPose's START_PITCH)
 const ZOOM_RATE = 0.0015; // per wheel unit
-const LOOK_RATE = 0.0025; // rad per px of the mouse, in mouse look
+const LOOK_RATE = 0.0025; // rad per px of the mouse, in mouse look, and dragged with the middle button
+const ORBIT_RATE = 0.005; // rad per px, dragged with the right button (or Ctrl and the left): round the point taken
+const ORBIT_ELEVATION = { min: 0.03, max: 1.55 }; // rad: how high over the point taken the view can be swung (to straight overhead)
 const CLICK_PX = 5; // a press that moves less than this and...
 const CLICK_S = 0.4; // ...is let go within this is a click (mouse look on / off), not a drag
 const KEY_SPEED = 1.5; // world m/s, standing; and...
@@ -135,10 +137,14 @@ function intersectSphere(o, d, radius) {
 /**
  * The window's controls (not in XR), as in Google Earth: drag to pan (the
  * point taken follows the mouse round the globe), the wheel zooms toward the
- * point under the mouse. A click on the scene turns mouse look on (the
- * pointer locked: moving the mouse turns the view where the camera stands, as
- * turning your head, and tilts it) and another, or Esc, off. WASD / arrows
- * move, Q / E turn, R / F (or + / -) zoom in and out.
+ * point under the mouse. As in 3D maps (Mapbox, ArcGIS; Google Maps' Ctrl and
+ * drag), the right button (or Ctrl and the left) dragged swings the view round
+ * the point taken: across, turned round it; up / down, lower toward the
+ * horizon / higher over it, still looking at it. The middle button dragged
+ * looks round where the camera stands (as mouse look). A click on the scene
+ * turns mouse look on (the pointer locked: moving the mouse turns the view
+ * where the camera stands, as turning your head, and tilts it) and another,
+ * or Esc, off. WASD / arrows move, Q / E turn, R / F (or + / -) zoom in and out.
  *
  * Touch: one finger drags as the mouse does. Two fingers, as in Google Maps:
  * pinched apart / together they scale about the point between them, twisted
@@ -179,14 +185,24 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       // (no ground in the middle of the view: straight up or down)
       pose.approach(pivot ?? new THREE.Vector3(head.x, pose.anchor.y, head.z), head, factor);
     };
-    let drag = null; // { mode: 'pan', point (ECEF), radius }
+    let drag = null; // { mode: 'pan' | 'orbit' | 'look', id, point (ECEF: pan, the direction; orbit, the point), radius, x, y (the last) }
     let press = null; // a left press on the scene, until let go: { id, x, y, t, menu (Options was open) }
     const looking = () => document.pointerLockElement === canvas;
     const onDown = (e) => {
-      if (gl.xr.isPresenting || e.button !== 0) return;
+      if (gl.xr.isPresenting) return;
+      const orbit = e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && e.ctrlKey));
+      if ((orbit || e.button === 1) && !drag && !looking()) {
+        // swung round the point taken (none: looked round, on the spot), or looked round with the middle button
+        const hit = orbit ? (hitAt(e) ?? centreHit()) : null;
+        drag = hit ? { mode: 'orbit', id: e.pointerId, point: hit.ecef.clone(), x: e.clientX, y: e.clientY } : { mode: 'look', id: e.pointerId, x: e.clientX, y: e.clientY };
+        canvas.setPointerCapture(e.pointerId);
+        canvas.style.cursor = hit ? 'grabbing' : 'move';
+        if (e.button !== 0) return;
+      }
+      if (e.button !== 0) return;
       // (with Options open, a click on the scene only closes it: see useClickOutside in App.jsx)
       press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), menu: menuNav.open, mouse: e.pointerType === 'mouse' };
-      if (looking()) return; // (in mouse look the pointer's hidden: nothing to take hold of)
+      if (looking() || drag) return; // (in mouse look the pointer's hidden: nothing to take hold of)
       const hit = hitAt(e);
       if (!hit) return;
       drag = { mode: 'pan', id: e.pointerId, point: hit.ecef.clone().normalize(), radius: hit.ecef.length() };
@@ -206,7 +222,46 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         if (pinch) return void onPinch();
       }
       if (!drag || e.pointerId !== drag.id) return;
-      if (drag.mode === 'pan') panTo(e, drag.point, drag.radius);
+      if (drag.mode === 'pan') return void panTo(e, drag.point, drag.radius);
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      if (!dx && !dy) return;
+      pose.flight = null;
+      if (drag.mode === 'look') {
+        // (as mouse look: moved right, turned right; up, looking up)
+        pose.turnAbout(camera.position, dx * LOOK_RATE);
+        pitch.current = THREE.MathUtils.clamp(pitch.current - dy * LOOK_RATE, PITCH.min, PITCH.max);
+      } else orbitBy(drag.point, dx * ORBIT_RATE, dy * ORBIT_RATE);
+    };
+    /**
+     * The view swung round ECEF point `point`: turned `turn` rad about the upright through it (the
+     * near side carried the way the mouse went), and raised `lift` rad over it (less: lower), still at
+     * the same distance and tilted to look at it as before.
+     */
+    const orbitBy = (point, turn, lift) => {
+      const pivot = pose.toWorld(point, new THREE.Vector3());
+      if (turn) pose.turnAbout(pivot, turn);
+      if (!lift) return;
+      pose.toWorld(point, pivot); // (the pose has moved)
+      camera.updateMatrixWorld();
+      const eye = camera.getWorldPosition(new THREE.Vector3());
+      const v = eye.sub(pivot);
+      const across = Math.hypot(v.x, v.z);
+      const distance = v.length();
+      if (across < 1e-6 || distance < 1e-6) return;
+      const elevation = Math.atan2(v.y, across);
+      const to = THREE.MathUtils.clamp(elevation + lift, ORBIT_ELEVATION.min, ORBIT_ELEVATION.max);
+      const pitchTo = THREE.MathUtils.clamp(pitch.current - (to - elevation), PITCH.min, PITCH.max);
+      const turned = pitchTo - pitch.current; // (held at the tilt's limits: swung only as far as the view still turns to follow)
+      const swing = -turned;
+      if (Math.abs(swing) < 1e-9) return;
+      const next = elevation + swing;
+      const k = (distance * Math.cos(next) - across) / across; // (along the ground, away from the point)
+      pose.travel(new THREE.Vector3(v.x * k, 0, v.z * k));
+      pose.rise(distance * Math.sin(next) - v.y);
+      pitch.current = pitchTo;
     };
     /** The Earth turned about its centre so ECEF direction `point` (on the sphere of `radius`) comes under screen point `at`. */
     const panTo = (at, point, radius) => {
@@ -314,6 +369,10 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       drag = null;
       canvas.style.cursor = '';
     };
+    // (the middle button's own scrolling, which a press would start, kept off)
+    const onMouseDown = (e) => {
+      if (e.button === 1) e.preventDefault();
+    };
     const onWheel = (e) => {
       if (gl.xr.isPresenting) return;
       e.preventDefault();
@@ -347,6 +406,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     canvas.addEventListener('pointercancel', onUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     canvas.addEventListener('contextmenu', onContext);
+    canvas.addEventListener('mousedown', onMouseDown);
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKey);
     window.addEventListener('blur', onBlur);
@@ -360,6 +420,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       canvas.removeEventListener('pointercancel', onUp);
       canvas.removeEventListener('wheel', onWheel);
       canvas.removeEventListener('contextmenu', onContext);
+      canvas.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);
       window.removeEventListener('blur', onBlur);

@@ -41,7 +41,9 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\nClick: mouse look on / off',
+      left: 'Drag: move over the Earth\nCtrl + drag: as the right button\nClick: mouse look on / off',
+      middle: 'Drag: look round, on the spot',
+      right: 'Drag: swing round the point\n(across: turn; up / down: tilt)',
       wheel: 'Scale, about the mouse',
       move: 'Mouse look on: turn; up / down: tilt',
     },

@@ -10,7 +10,7 @@
 // Message out: { id, positions, heights, center, radius, minH, maxH } | { id, error }
 //
 // Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
-//   → { id, mesh: { positions, normals, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
+//   → { id, mesh: { positions, normals, uvs, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
 import { fetchTile } from './tileCache.js';
 import { edgeLoop, geodeticToEcef, tileLat, tileLon } from './geo.js';
@@ -319,7 +319,7 @@ async function buildings({ id, z, x, y, url, elevationUrl }) {
   const groundAt = heights ? (u, v) => Math.max(0, sample(heights, u * SIZE - 0.5, v * SIZE - 0.5)) : () => 0;
   const mesh = bytes ? buildBuildings(bytes, z, x, y, groundAt) : null;
   if (cancelled.delete(id)) return;
-  self.postMessage({ id, mesh }, mesh ? [mesh.positions.buffer, mesh.normals.buffer, mesh.index.buffer] : []);
+  self.postMessage({ id, mesh }, mesh ? [mesh.positions.buffer, mesh.normals.buffer, mesh.uvs.buffer, mesh.index.buffer] : []);
 }
 
 self.onmessage = async ({ data }) => {

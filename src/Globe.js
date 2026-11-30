@@ -482,7 +482,7 @@ export class Globe {
   /** Map → Buildings: OpenStreetMap's buildings near the viewer (see buildings.js), shown or taken away. */
   showBuildings(on) {
     if (on && !this.buildings) {
-      this.buildings = new Buildings((message) => this.ask(message), (id) => this.cancelJob(id));
+      this.buildings = new Buildings((message) => this.ask(message), (id) => this.cancelJob(id), (z, x, y) => this.imagesOver(z, x, y), this.renderer);
       this.root.add(this.buildings.group);
     } else if (!on && this.buildings) {
       this.root.remove(this.buildings.group);
@@ -1014,6 +1014,35 @@ export class Globe {
     }
   }
 
+  /**
+   * The ground's images over tile (z, x, y), for Map → Buildings' colours: `base`, the finest
+   * loaded tile with an image covering the whole of it (that one or one coarser), or null; and
+   * `parts`, the finer tiles inside it drawn this frame (each over its own part of it). Nodes:
+   * their texture, gainMap, gainVersion, z, x, y.
+   */
+  imagesOver(z, x, y) {
+    const shows = (node) => node.state === 'ready' && node.texture && node.texture !== NO_IMAGE && node.gainMap;
+    const n = 2 ** ROOT_ZOOM;
+    if (z < ROOT_ZOOM) return { base: null, parts: [] };
+    const k = 2 ** (z - ROOT_ZOOM);
+    let node = this.roots[Math.floor(y / k) * n + Math.floor(x / k)];
+    let base = null;
+    while (node) {
+      if (shows(node)) base = node;
+      if (node.z >= z || !node.children) break;
+      const s = 2 ** (z - node.z - 1);
+      node = node.children[(Math.floor(y / s) - node.y * 2) * 2 + (Math.floor(x / s) - node.x * 2)];
+    }
+    const parts = [];
+    // (the drawn tiles under the tile itself: the drawn set's leaves, so they never overlap)
+    const walk = (node) => {
+      if (node.drawnFrame === this.frame && shows(node)) return void parts.push(node);
+      node.children?.forEach(walk);
+    };
+    if (node && node.z === z) node.children?.forEach(walk);
+    return { base, parts };
+  }
+
   /** The drawn tile (in `drawn`) covering Web Mercator point (mx, my), or null. */
   drawnAt(mx, my, drawn) {
     mx -= Math.floor(mx);
@@ -1207,6 +1236,7 @@ export class Globe {
     node.lastUsed = this.frame;
     if (node.state === 'ready') {
       node.mesh.visible = true;
+      node.drawnFrame = this.frame;
       this.drawn.push(node);
       return;
     }

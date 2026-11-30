@@ -12,7 +12,11 @@
 // same zoom, as the terrain is drawn from), its walls carried SINK_M lower
 // so slopes, and coarser ground drawn further off, don't show a gap beneath.
 //
-// Vertices are relative to the tile's centre (ECEF), with flat normals.
+// Vertices are relative to the tile's centre (ECEF), with flat normals, and
+// a uv: where in the tile (Web Mercator, 0-1 from the north-west corner) the
+// footprint point under it lies, so the ground's own image can be looked up
+// there (the roof shows the photo from above; each wall, its footprint edge's
+// colours run up it, in stripes: see buildings.js).
 
 import { Earcut } from 'three/src/extras/Earcut.js';
 import { geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.js';
@@ -208,8 +212,8 @@ function clipRing(ring, e) {
 /**
  * The buildings of vector tile `bytes` (Uint8Array) at tile (z, x, y), stood
  * on `groundAt(u, v)` (the ground's height, m, at tile fraction u, v; 0 with
- * Terrain off): { positions, normals (Int8, ×127), index, center, radius,
- * minH, maxH, count } or null if none.
+ * Terrain off): { positions, normals (Int8, ×127), uvs, index, center,
+ * radius, minH, maxH, count } or null if none.
  */
 export function buildBuildings(bytes, z, x, y, groundAt) {
   const layer = buildingLayer(bytes);
@@ -218,6 +222,7 @@ export function buildBuildings(bytes, z, x, y, groundAt) {
   const pos = [];
   const nor = [];
   const index = [];
+  const uv = [];
   const p = [0, 0, 0];
   let minH = Infinity;
   let maxH = -Infinity;
@@ -226,9 +231,10 @@ export function buildBuildings(bytes, z, x, y, groundAt) {
   const latAt = (ty) => tileLat(y + ty / e, z);
   const centerLat = tileLat(y + 0.5, z);
   const centerLon = tileLon(x + 0.5, z);
-  const vertex = (lat, lon, h, n) => {
+  const vertex = (lat, lon, h, n, tx, ty) => {
     geodeticToEcef(lat, lon, h, p);
     pos.push(p[0], p[1], p[2]);
+    uv.push(tx / e, ty / e);
     nor.push(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127), 0);
     return pos.length / 3 - 1;
   };
@@ -266,7 +272,7 @@ export function buildBuildings(bytes, z, x, y, groundAt) {
         for (let i = 0; i < flat.length; i += 2) {
           const lat = latAt(flat[i + 1]);
           const lon = lonAt(flat[i]);
-          vertex(lat, lon, top, surfaceNormal(lat, lon));
+          vertex(lat, lon, top, surfaceNormal(lat, lon), flat[i], flat[i + 1]);
         }
         for (const t of tris) index.push(first + t);
       }
@@ -301,10 +307,10 @@ export function buildBuildings(bytes, z, x, y, groundAt) {
           ny /= len;
           nz /= len;
           const wn = [nx, ny, nz];
-          const i0 = vertex(latA, lonA, bottom, wn);
-          vertex(latB, lonB, bottom, wn);
-          vertex(latB, lonB, top, wn);
-          vertex(latA, lonA, top, wn);
+          const i0 = vertex(latA, lonA, bottom, wn, ax, ay);
+          vertex(latB, lonB, bottom, wn, bx, by);
+          vertex(latB, lonB, top, wn, bx, by);
+          vertex(latA, lonA, top, wn, ax, ay);
           index.push(i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3);
         }
       }
@@ -328,6 +334,7 @@ export function buildBuildings(bytes, z, x, y, groundAt) {
   return {
     positions,
     normals: new Int8Array(nor),
+    uvs: new Float32Array(uv),
     index: vertices > 65535 ? new Uint32Array(index) : new Uint16Array(index),
     center,
     radius: Math.sqrt(radius),
