@@ -114,12 +114,13 @@ const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Location → Scale: 1:1 (true) or Variable
 
-/** Map settings: { imagery, terrain, colorMatch, clouds, nightLights, constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, terrain, buildings, colorMatch, clouds, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
     imagery: IMAGERY[saved.imagery] ? saved.imagery : 'esri',
     terrain: saved.terrain !== false,
+    buildings: saved.buildings !== false,
     // (Display → Color Blending: off unless chosen; saved before version 2, it was only the old default, On)
     colorMatch: saved.version >= MAP_VERSION ? saved.colorMatch === true : false,
     version: MAP_VERSION,
@@ -324,8 +325,8 @@ function useMenuKeys(selectRef) {
     const onKey = (e) => {
       const action = MENU_KEYS[e.code];
       if (!action || !menuPointer.over) return;
-      // typing in the search field: the keys are its, but up and down still move through the panel
-      if (e.target.matches?.('input[type="search"]') && action !== 'up' && action !== 'down') return;
+      // typing in the search field: the keys are its (W and S letters too), but the arrows up and down still move through the panel
+      if (e.target.matches?.('input[type="search"]') && e.code !== 'ArrowUp' && e.code !== 'ArrowDown') return;
       if (e.type === 'keyup') return void act(action, { release: true });
       e.preventDefault(); // (no scrolling, no native presses or slider steps, and the world doesn't move: see DesktopControls)
       act(action, { repeat: e.repeat });
@@ -887,27 +888,30 @@ export default function App() {
     actions.setScale(1);
   }, [state.realScale]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the start: roughly where you are (from your network address); else where you last were; else the whole globe
+  // the start: where you last were (a reload keeps your place); the first time, roughly where you
+  // are (from your network address); else the whole globe. (Location → Approximate Location looks
+  // you up then, if it wasn't done at the start: see goBack.)
   useEffect(() => {
     let gone = false;
     const last = lastView();
     pose.realScale = state.realScale;
     // (at 1:1, as high as you were: the scale that would have shown you from there)
-    if (last) goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG);
-    else goTo(20, 0, 2e-7); // (the whole globe while you're found)
-    actions.setLocating('network');
-    approximateLocation().then((found) => {
-      if (gone) return;
-      actions.setLocating(null);
-      if (found) {
-        start.current = found;
-        setPlace(found.place || null);
-        goTo(found.lat, found.lon, START_SCALE);
-      } else if (!last) {
-        goTo(20, 0, 2e-7);
-        setError("Couldn't find your location: showing the whole globe. Location → My Location asks the device instead.");
-      }
-    });
+    if (last) {
+      goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG);
+      if (Number.isFinite(last.pitch)) pose.pitch = Math.min(0.35, Math.max(-1.55, last.pitch * DEG)); // (the window's tilt; DesktopControls' limits)
+    } else {
+      goTo(20, 0, 2e-7); // (the whole globe while you're found)
+      actions.setLocating('network');
+      approximateLocation().then((found) => {
+        if (gone) return;
+        actions.setLocating(null);
+        if (found) {
+          start.current = found;
+          setPlace(found.place || null);
+          goTo(found.lat, found.lon, START_SCALE);
+        } else setError("Couldn't find your location: showing the whole globe. Location → My Location asks the device instead.");
+      });
+    }
     // where you are, kept for next time (and if no location's found then)
     const keep = () => keepView(pose.toJSON());
     const timer = setInterval(keep, 5000);
@@ -926,12 +930,12 @@ export default function App() {
       if (found) {
         setError(null);
         // (at least as near as the start; at 1:1, the scale your height would seem to be)
-        goTo(found.lat, found.lon, Math.max(pose.realScale ? Math.max(0.1, pose.head.y) / Math.max(1, pose.clearance) : pose.scale, START_SCALE));
+        flyTo(found.lat, found.lon, Math.max(pose.realScale ? Math.max(0.1, pose.head.y) / Math.max(1, pose.clearance) : pose.scale, START_SCALE));
       } else setError("Couldn't get this device's location (permission refused, or none to be had).");
     });
   };
   const goBack = () => {
-    if (start.current) goTo(start.current.lat, start.current.lon, START_SCALE);
+    if (start.current) flyTo(start.current.lat, start.current.lon, START_SCALE);
     else {
       actions.setLocating('network');
       approximateLocation().then((found) => {
@@ -939,7 +943,7 @@ export default function App() {
         if (!found) return setError("Couldn't find your location from the network.");
         start.current = found;
         setPlace(found.place || null);
-        goTo(found.lat, found.lon, START_SCALE);
+        flyTo(found.lat, found.lon, START_SCALE);
       });
     }
   };
@@ -967,12 +971,17 @@ export default function App() {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
+    flyToHeight(found.lat, found.lon, heightFor(found.km));
+  };
+  /** Flies to (lat, lon) (degrees), `h1` m above the ground (see flight.js). */
+  const flyToHeight = (lat, lon, h1) => {
     const h0 = pose.clearance / pose.scale;
-    const h1 = heightFor(found.km);
     // (ending a little short of it, so looking ahead and down as you do, it's in the middle of the view)
-    const to = behind(found.lat * DEG, found.lon * DEG, pose.heading, h1 / Math.tan(LOOK_DOWN));
+    const to = behind(lat * DEG, lon * DEG, pose.heading, h1 / Math.tan(LOOK_DOWN));
     pose.flight = new Flight(pose.beneath, h0, to, h1, pose.heading, Math.max(0.3, pose.head.y));
   };
+  /** Flies to (lat, lon) (degrees), ending at the height `scale` shows you from (as goTo's): My Location, Approximate Location. */
+  const flyTo = (lat, lon, scale) => flyToHeight(lat, lon, Math.max(0.3, pose.head.y) / scale);
   // the address beneath you (Location's well), asked again when you've moved far enough for it to change
   const [address, setAddress] = useState(undefined); // (undefined: not known yet; null: none here)
   useEffect(() => {
@@ -1108,7 +1117,7 @@ export default function App() {
     !where && state.locating ? 'Finding where you are…' : null,
     state.stats && where ? `${fps ?? '–'} fps · ${where.stats.drawn} tiles drawn · ${where.stats.ready} loaded · ${where.stats.loading} loading · zoom ${where.stats.deepest}` : null,
     xrStatus,
-    inXR ? `${credits(state.imagery, state.terrain, state.clouds, state.nightLights)} · ${GEOCODE_CREDIT}` : null,
+    inXR ? `${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings)} · ${GEOCODE_CREDIT}` : null,
   ];
   // Location's well: where you are, how high, the address there, the imagery's date
   const locationInfo = [
@@ -1148,6 +1157,7 @@ export default function App() {
     else if (id === SCALE_RESET) realSize();
     else if (id === 'scaleMode') actions.toggleRealScale();
     else if (id === 'terrain') actions.setMap({ terrain: !state.terrain });
+    else if (id === 'buildings') actions.setMap({ buildings: !state.buildings });
     else if (id === 'colorMatch') actions.setMap({ colorMatch: !state.colorMatch });
     else if (id === 'clouds') actions.setMap({ clouds: !state.clouds });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
@@ -1199,8 +1209,8 @@ export default function App() {
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, terrain: state.terrain, clouds: state.clouds, nightLights: state.nightLights, tileStatus: state.tileStatus, colorMatch: state.colorMatch, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.terrain, state.clouds, state.nightLights, state.tileStatus, state.colorMatch, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, terrain: state.terrain, buildings: state.buildings, clouds: state.clouds, nightLights: state.nightLights, tileStatus: state.tileStatus, colorMatch: state.colorMatch, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.terrain, state.buildings, state.clouds, state.nightLights, state.tileStatus, state.colorMatch, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);
@@ -1239,7 +1249,7 @@ export default function App() {
           </Suspense>
         </XR>
       </Canvas>
-      {!inXR && <p className="credits">{`${credits(state.imagery, state.terrain, state.clouds, state.nightLights)} · ${GEOCODE_CREDIT}`}</p>}
+      {!inXR && <p className="credits">{`${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings)} · ${GEOCODE_CREDIT}`}</p>}
       {/* in XR, Location → Search's text: the headset's keyboard types here (pressing the search row focuses it) */}
       <input
         ref={searchField}

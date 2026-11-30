@@ -91,6 +91,13 @@ export const ELEVATION = {
   credit: 'Terrain: Mapzen Terrain Tiles on AWS (SRTM, GMTED2010, ETOPO1 and others)',
 };
 
+/** Map → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
+export const BUILDINGS = {
+  tilejson: 'https://tiles.openfreemap.org/planet',
+  zoom: 14, // (the finest: the building layer is at 13 and 14 only)
+  credit: 'Buildings: OpenFreeMap © OpenMapTiles, © OpenStreetMap contributors',
+};
+
 export const CLOUDS = {
   // NOAA's Global Mosaic of Geostationary Satellite Imagery (GOES, Meteosat, Himawari), longwave
   // infrared, hourly: one world image (latitude / longitude), brighter where colder (see the tile worker's clouds)
@@ -101,8 +108,8 @@ export const CLOUDS = {
 };
 
 /** Who to credit for what's showing. */
-export function credits(imagery, terrain, clouds = false, nightLights = false) {
-  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, clouds ? CLOUDS.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
+export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false) {
+  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, buildings ? BUILDINGS.credit : null, clouds ? CLOUDS.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

@@ -8,9 +8,13 @@
 // Message in:  { type: 'build', id, z, x, y, ez, ex, ey, terrain, segments, url }
 //              { type: 'cancel', id }
 // Message out: { id, positions, heights, center, radius, minH, maxH } | { id, error }
+//
+// Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
+//   → { id, mesh: { positions, normals, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
 import { fetchTile } from './tileCache.js';
 import { edgeLoop, geodeticToEcef, tileLat, tileLon } from './geo.js';
+import { buildBuildings } from './buildingsMesh.js';
 
 const SIZE = 256; // an elevation tile's pixels a side
 const MAX_KEPT = 48; // decoded elevation tiles kept in memory (256 KB each)
@@ -306,7 +310,23 @@ function groundMap(url) {
   return groundPromise;
 }
 
+/** A tile's buildings (see buildingsMesh.js), stood on the elevation tile at its zoom. */
+async function buildings({ id, z, x, y, url, elevationUrl }) {
+  const pixelM = (2 * Math.PI * 6378137 * Math.cos(tileLat(y + 0.5, z))) / 2 ** z / SIZE;
+  const [blob, heights] = await Promise.all([fetchTile(url), elevationUrl ? elevation(elevationUrl, pixelM).catch(() => null) : null]);
+  if (cancelled.delete(id)) return;
+  const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : null;
+  const groundAt = heights ? (u, v) => Math.max(0, sample(heights, u * SIZE - 0.5, v * SIZE - 0.5)) : () => 0;
+  const mesh = bytes ? buildBuildings(bytes, z, x, y, groundAt) : null;
+  if (cancelled.delete(id)) return;
+  self.postMessage({ id, mesh }, mesh ? [mesh.positions.buffer, mesh.normals.buffer, mesh.index.buffer] : []);
+}
+
 self.onmessage = async ({ data }) => {
+  if (data.type === 'buildings') {
+    buildings(data).catch((e) => self.postMessage({ id: data.id, error: e?.message ?? String(e) }));
+    return;
+  }
   if (data.type === 'clouds') {
     clouds(data).catch((e) => self.postMessage({ id: data.id, error: e?.message ?? String(e) }));
     return;

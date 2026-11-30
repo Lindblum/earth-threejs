@@ -52,6 +52,9 @@ export function enuQuaternion(lat, lon) {
   return new THREE.Quaternion().setFromRotationMatrix(_m);
 }
 
+/** rad: the window's starting tilt, looking down (see Earth.jsx's DesktopControls). */
+export const START_PITCH = -0.55;
+
 export class EarthPose {
   constructor() {
     this.p = new THREE.Vector3(); // ECEF, on the ellipsoid
@@ -61,6 +64,7 @@ export class EarthPose {
     this.q = new THREE.Quaternion();
     this.scale = 1e-3;
     this.realScale = false; // Location → Scale: 1:1: kept at real size (scaling moves you instead: see approach)
+    this.pitch = START_PITCH; // rad: the window's camera tilted (looking down below 0); kept with the view (see toJSON). Not in XR: your head tilts it there
     this.anchor = new THREE.Vector3();
     this.matrix = new THREE.Matrix4();
     this.inverse = new THREE.Matrix4();
@@ -310,6 +314,6 @@ export class EarthPose {
 
   /** What's kept between visits: { lat, lon (beneath the viewer), heading (degrees), scale, height (the head's above the ground, m) }. */
   toJSON() {
-    return { lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), scale: this.scale, height: this.clearance / this.scale };
+    return { lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), pitch: THREE.MathUtils.radToDeg(this.pitch), scale: this.scale, height: this.clearance / this.scale };
   }
 }

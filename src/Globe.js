@@ -4,6 +4,7 @@ import { ELEVATION, IMAGERY, NIGHT_LIGHTS } from './sources.js';
 import { fetchTile } from './tileCache.js';
 import { makeClouds } from './clouds.js';
 import { TileStatus } from './tileStatus.js';
+import { Buildings } from './buildings.js';
 import { FADE_S, GAIN_POINTS, endFade, fadeFrom, gainTexture, setGains, setLights, tileMaterial } from './tileMaterial.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
@@ -407,6 +408,7 @@ export class Globe {
     if (blends(was) !== blends(this.options)) this.recolour();
     if (Boolean(this.options.clouds) !== Boolean(this.clouds)) this.showClouds(this.options.clouds);
     if (Boolean(this.options.tileStatus) !== Boolean(this.tileStatus)) this.showTileStatus(this.options.tileStatus);
+    if (Boolean(this.options.buildings) !== Boolean(this.buildings)) this.showBuildings(this.options.buildings);
     if (Boolean(was.nightLights) !== Boolean(this.options.nightLights)) this.forEachNode((node) => (this.options.nightLights ? this.attachLights(node) : this.releaseLights(node)));
   }
 
@@ -465,7 +467,7 @@ export class Globe {
     entry.texture?.dispose();
   }
 
-  /** Display → Show Tile Status: a square on each tile drawn (see tileStatus.js), shown or taken away. */
+  /** Display → Show Tile Status: an outline round each tile drawn (see tileStatus.js), shown or taken away. */
   showTileStatus(on) {
     if (on && !this.tileStatus) {
       this.tileStatus = new TileStatus();
@@ -475,6 +477,35 @@ export class Globe {
       this.tileStatus.dispose();
       this.tileStatus = null;
     }
+  }
+
+  /** Map → Buildings: OpenStreetMap's buildings near the viewer (see buildings.js), shown or taken away. */
+  showBuildings(on) {
+    if (on && !this.buildings) {
+      this.buildings = new Buildings((message) => this.ask(message), (id) => this.cancelJob(id));
+      this.root.add(this.buildings.group);
+    } else if (!on && this.buildings) {
+      this.root.remove(this.buildings.group);
+      this.buildings.dispose();
+      this.buildings = null;
+    }
+  }
+
+  /** A job for the tile worker: { id, promise (of its answer) }. */
+  ask(message) {
+    const id = this.nextId++;
+    const promise = new Promise((resolve, reject) => {
+      this.jobs.set(id, { resolve, reject });
+      this.worker.postMessage({ ...message, id });
+    });
+    return { id, promise };
+  }
+
+  /** Job `id` no longer wanted: the worker told, its promise rejected (AbortError). */
+  cancelJob(id) {
+    this.worker.postMessage({ type: 'cancel', id });
+    this.jobs.get(id)?.reject(new DOMException('dropped', 'AbortError'));
+    this.jobs.delete(id);
   }
 
   /** Map → Clouds: the cloud shell shown or taken away. */
@@ -675,6 +706,7 @@ export class Globe {
   dispose() {
     this.showClouds(false);
     this.showTileStatus(false);
+    this.showBuildings(false);
     this.reset();
     this.worker.terminate();
     this.base.geometry.dispose();
@@ -1250,10 +1282,14 @@ export class Globe {
     this.fade(before);
     if (this.tileStatus) {
       const source = IMAGERY[this.options.imagery] ?? IMAGERY.esri;
-      this.tileStatus.update(this.drawn, this.frame, ROOT_ZOOM, Math.max(source.maxZoom, TERRAIN_ZOOM), (node) => (node.heights ? heightIn(node, 0.5, 0.5) : 0), v.ecef);
+      this.tileStatus.update(this.drawn, this.frame, ROOT_ZOOM, Math.max(source.maxZoom, TERRAIN_ZOOM), (node, u, w) => (node.heights ? heightIn(node, u, w) : 0), v.ecef);
     }
-    // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds
-    let nearest = Math.min(clouds, Math.max(1, v.h));
+    if (this.buildings) {
+      this.buildings.setTerrain(this.options.terrain);
+      this.buildings.update(v, this.heightAt(v.lat, v.lon));
+    }
+    // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds, the buildings
+    let nearest = Math.min(clouds, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);
     this.nearest = nearest;
     const now = performance.now() / 1000;

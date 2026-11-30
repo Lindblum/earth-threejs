@@ -17,6 +17,7 @@ import locationArrow from 'lineicons/assets/svgs/regular/location-arrow-right.sv
 import searchPlus from 'lineicons/assets/svgs/regular/search-plus.svg?raw';
 import search from 'lineicons/assets/svgs/regular/search-1.svg?raw';
 import mountains from 'lineicons/assets/svgs/regular/mountains-2.svg?raw';
+import buildings from 'lineicons/assets/svgs/regular/buildings-1.svg?raw';
 import ruler from 'lineicons/assets/svgs/regular/ruler-1.svg?raw';
 import database from 'lineicons/assets/svgs/regular/database-2.svg?raw';
 import barChart from 'lineicons/assets/svgs/regular/bar-chart-4.svg?raw';
@@ -137,8 +138,8 @@ const satellite = drawn('M9.5 9.5l5 5M12 7l5 5-2.5 2.5-5-5ZM4.25 9.25 7.75 5.75l
 const map = drawn('M3.75 6.25 9 4.25l6 2 5.25-2v13.5L15 19.75l-6-2-5.25 2ZM9 4.25v13.5M15 6.25v13.5');
 
 // Approximate (a place from the network, not the device): a spot within a dashed circle
-// Show Tile Status: four tiles, a square in the middle of each (two solid, two with holes)
-const tileStatus = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect x="3.75" y="3.75" width="16.5" height="16.5" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M12 3.75v16.5M3.75 12h16.5" stroke="currentColor" stroke-width="1.5"/><rect x="6.3" y="6.3" width="3.2" height="3.2" fill="currentColor"/><rect x="14.5" y="14.5" width="3.2" height="3.2" fill="currentColor"/><rect x="14.8" y="6.6" width="2.6" height="2.6" stroke="currentColor" stroke-width="1"/><rect x="6.6" y="14.8" width="2.6" height="2.6" stroke="currentColor" stroke-width="1"/></svg>`;
+// Show Tile Status: four tiles outlined, one with a loading stretch (thicker) running round its corner
+const tileStatus = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect x="3.75" y="3.75" width="16.5" height="16.5" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M12 3.75v16.5M3.75 12h16.5" stroke="currentColor" stroke-width="1.5"/><path d="M15.5 3.75h4.75v4.75" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const approximate = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.6 2.75" stroke-linecap="round"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>`;
 
 // Vibration (xr-music-threejs's; the same in every project): a controller between buzz marks; off, the marks gone and a slash through it
@@ -162,6 +163,8 @@ const ICONS = {
   map,
   terrainOn: recolour(mountains),
   terrainOff: struck(recolour(mountains)),
+  buildingsOn: recolour(buildings),
+  buildingsOff: struck(recolour(buildings)),
   cloudsOn: recolour(cloud),
   nightLightsOn: recolour(bulb),
   nightLightsOff: struck(recolour(bulb)),

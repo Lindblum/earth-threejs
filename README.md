@@ -28,6 +28,7 @@ npm run preview    # the build, on http://localhost:5277
 | Moon | [NASA SVS CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (public domain) |
 | Elevation | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium, to zoom 15; oceans drawn at sea level) |
 | Start location | [GeoJS](https://www.geojs.io), then [ipapi.co](https://ipapi.co), from your IP address; My Location uses the device's GPS |
+| Buildings | OpenStreetMap's buildings from [OpenFreeMap](https://openfreemap.org)'s vector tiles (OpenMapTiles schema, zoom 14, no key): footprints stood up to `render_height` as flat-roofed blocks, within 3 km while you're under 6 km up |
 | Search, Address | OpenStreetMap's [Nominatim](https://nominatim.org) (© OpenStreetMap contributors): a search on Enter, an address at most every 2.5 s |
 
 Credits for what's on show are at the bottom right (in XR, under the Options title).
@@ -63,9 +64,9 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 | Group | Settings |
 | --- | --- |
 | Location | Where you are (Coordinate, Altitude, Address, Imagery, read-only), Search (choose a place found to fly there), My Location and Approximate Location (side by side), Scale (1:1: kept at real size, the wheel moving you instead; or Variable) |
-| Map | Imagery, Terrain, Clouds, Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
+| Map | Imagery, Terrain, Buildings (OpenStreetMap's, as blocks, near you; Off: none), Clouds, Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
 | Controls | What the input last touched does: the mouse and keys, a gamepad or the XR controllers, drawn and labelled |
-| Display | View Mode, Background, Color Blending, Show Stats, Show Tile Status (a square flat on each tile drawn: red at the coarsest zoom to green at the finest; a square hole while finer tiles load, solid once settled), VSync, XR Resolution |
+| Display | View Mode, Background, Color Blending, Show Stats, Show Tile Status (a thin outline round each tile drawn, on the ground: red at the coarsest zoom to green at the finest; while finer tiles load, a stretch in the next zoom's colour runs round it like a loading ring), VSync, XR Resolution |
 | Accessibility | Volume, Vibration, Text Size, XR Control Guides |
 
 ## Layout
@@ -81,6 +82,7 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - `src/clouds.js`, `src/groundCapture.js`: the clouds
 - `src/earthDepth.js`: the Earth's own depth range
 - `src/location.js`: finding where you are
+- `src/buildings.js`, `src/buildingsMesh.js`: Map → Buildings: which tiles near you, loaded and drawn (page); the vector tile decoded and its buildings extruded on the ground (tile worker)
 - `src/gamepad.js`: the gamepad, windowed (read each frame): Options, and flying
 - `src/geocode.js`, `src/flight.js`: search and addresses, and flying to a place (along the great circle, rising and coming down: van Wijk and Nuij's smooth zoom-and-pan path, eased under 100 km and timed at an even apparent speed)
 - `src/Scene.jsx`, `src/App.jsx`, `src/menu.js`, `src/XRMenuPanel.jsx`: the scene, app state and panels
@@ -88,4 +90,4 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 
 ## Next
 
-City lights on the night side, a time control, and buildings.
+A time control, trees, and roof shapes and colours for the buildings.

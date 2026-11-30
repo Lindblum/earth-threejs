@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { Globe } from './Globe.js';
@@ -101,7 +101,7 @@ export function Earth({ pose, globeRef, options, onStatus }) {
 }
 
 const EYE = 1.6; // m: the window's camera stands this high over the floor
-const PITCH = { start: -0.55, min: -1.55, max: 0.35 }; // rad: looking down / up
+const PITCH = { min: -1.55, max: 0.35 }; // rad: looking down / up (the start: EarthPose's START_PITCH)
 const ZOOM_RATE = 0.0015; // per wheel unit
 const LOOK_RATE = 0.0025; // rad per px of the mouse, in mouse look
 const CLICK_PX = 5; // a press that moves less than this and...
@@ -149,7 +149,8 @@ function intersectSphere(o, d, radius) {
 export function DesktopControls({ pose, globeRef, onScale }) {
   const gl = useThree((s) => s.gl);
   const camera = useThree((s) => s.camera);
-  const pitch = useRef(PITCH.start);
+  // (the tilt's the pose's, so it's kept with the view and comes back on a reload)
+  const pitch = useMemo(() => ({ get current() { return pose.pitch; }, set current(v) { pose.pitch = v; } }), [pose]);
   if (import.meta.env.DEV) window.__pitch = pitch; // (for tests)
   const keys = useRef(new Set());
   const zoomRef = useRef(null); // (Scale 1:1: the keys' zoom moves you, as the wheel does)

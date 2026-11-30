@@ -242,7 +242,7 @@ export function menuItems(state, env) {
   };
   return [
     group('location', 'Location', 'location', ['locationInfo', 'search', ['myLocation', 'approximate'], 'scaleMode']),
-    group('map', 'Map', 'layers', ['imagery', 'terrain', 'clouds', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+    group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'clouds', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
     controls,
     group('display', 'Display', 'display', ['view', 'background', 'colorMatch', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
@@ -307,6 +307,12 @@ function settingsById(state, env) {
       label: `Terrain: ${state.terrain ? 'On' : 'Off'}`,
       icon: state.terrain ? 'terrainOn' : 'terrainOff',
       title: 'On: hills and mountains in relief, from elevation tiles. Off: the ground flat (fewer downloads)',
+    },
+    {
+      id: 'buildings',
+      label: `Buildings: ${state.buildings ? 'On' : 'Off'}`,
+      icon: state.buildings ? 'buildingsOn' : 'buildingsOff',
+      title: "OpenStreetMap's buildings as blocks, to their height (OpenFreeMap), within a few kilometres while you're low over the ground. Off: none (fewer downloads)",
     },
     {
       id: 'colorMatch',
@@ -466,7 +472,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, clouds: flag, nightLights: flag, constellations: flag, colorMatch: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, clouds: flag, nightLights: flag, constellations: flag, colorMatch: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
