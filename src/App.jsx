@@ -107,23 +107,22 @@ function useKept(key, initial) {
 }
 
 const MAP_KEY = 'earth.map';
-const MAP_VERSION = 2; // (2: Color Blending off by default)
+const MAP_VERSION = 2; // (the saved Map settings' format)
 const ACCESSIBILITY_KEY = 'earth.accessibility';
 const XR_RESOLUTION_KEY = 'earth.xrResolution';
 const VSYNC_KEY = 'earth.vsync';
 const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
-const SCALE_KEY = 'earth.realScale'; // Location → Scale: 1:1 (true) or Variable
+const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 
-/** Map settings: { imagery, terrain, buildings, colorMatch, clouds, nightLights, constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, terrain, buildings, locationMarkers, clouds, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
     imagery: IMAGERY[saved.imagery] ? saved.imagery : 'esri',
     terrain: saved.terrain !== false,
     buildings: saved.buildings !== false,
-    // (Display → Color Blending: off unless chosen; saved before version 2, it was only the old default, On)
-    colorMatch: saved.version >= MAP_VERSION ? saved.colorMatch === true : false,
+    locationMarkers: saved.locationMarkers !== false,
     version: MAP_VERSION,
     clouds: saved.clouds === true,
     nightLights: saved.nightLights === true,
@@ -463,7 +462,7 @@ function MenuButtons({ items, labels, sliderNames = [], halves = [], onSelect })
             </div>
           ),
         )}
-        {/* (two side by side: Location's My Location and Approximate Location) */}
+        {/* (two side by side: Location's My Location and IP Location) */}
         {halves.map((label) => (
           <div key={`half:${label}`} className="menu-row">
             {[0, 1].map((i) => (
@@ -844,7 +843,7 @@ export default function App() {
   const [contextLost, setContextLost] = useState(false);
   const [where, setWhere] = useState(null); // { lat, lon, scale, clearance, stats } (see Earth.jsx)
   const [place, setPlace] = useState(null); // the place found at the start, by name
-  const start = useRef(null); // where you started (Approximate Location goes back there)
+  const start = useRef(null); // where you started (IP Location goes back there)
   const fps = useFps(state.stats);
   // when the imagery under you is from (Esri's photos: asked for the place and zoom shown; others: fixed)
   const [dataDate, setDataDate] = useState(null);
@@ -885,7 +884,7 @@ export default function App() {
     if (pose.realScale) pose.liftTo(h);
     actions.setScale(pose.scale);
   };
-  // Location → Scale: 1:1 keeps the world at real size, the view as it was (you're raised to the height you seemed to be at)
+  // Display → Scale: 1:1 keeps the world at real size, the view as it was (you're raised to the height you seemed to be at)
   const scaleModeSeen = useRef(false);
   useEffect(() => {
     if (!scaleModeSeen.current) return void (scaleModeSeen.current = true); // (the start: see below)
@@ -901,7 +900,7 @@ export default function App() {
   }, [state.realScale]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the start: where you last were (a reload keeps your place); the first time, roughly where you
-  // are (from your network address); else the whole globe. (Location → Approximate Location looks
+  // are (from your network address); else the whole globe. (Location → IP Location looks
   // you up then, if it wasn't done at the start: see goBack.)
   useEffect(() => {
     let gone = false;
@@ -992,7 +991,7 @@ export default function App() {
     const to = behind(lat * DEG, lon * DEG, pose.heading, h1 / Math.tan(LOOK_DOWN));
     pose.flight = new Flight(pose.beneath, h0, to, h1, pose.heading, Math.max(0.3, pose.head.y));
   };
-  /** Flies to (lat, lon) (degrees), ending at the height `scale` shows you from (as goTo's): My Location, Approximate Location. */
+  /** Flies to (lat, lon) (degrees), ending at the height `scale` shows you from (as goTo's): My Location, IP Location. */
   const flyTo = (lat, lon, scale) => flyToHeight(lat, lon, Math.max(0.3, pose.head.y) / scale);
   // the address beneath you (Location's well), asked again when you've moved far enough for it to change
   const [address, setAddress] = useState(undefined); // (undefined: not known yet; null: none here)
@@ -1122,15 +1121,25 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, [state.handheld, actions]);
 
-  // the status lines: where you are; the stats; which XR
+  // who to credit for what's showing: at the bottom right (in XR, under Options' title)
+  const creditLine = `${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings, state.locationMarkers)} · ${GEOCODE_CREDIT}`;
+  // the status lines: where you're being found; which XR; the credits, in XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
   const status = [
     !where && state.locating ? 'Finding where you are…' : null,
-    state.stats && where ? `${fps ?? '–'} fps · ${where.stats.drawn} tiles drawn · ${where.stats.ready} loaded · ${where.stats.loading} loading · zoom ${where.stats.deepest}` : null,
     xrStatus,
-    inXR ? `${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings)} · ${GEOCODE_CREDIT}` : null,
+    inXR ? creditLine : null,
   ];
+  // the well at the foot of Options: the stats (Display → Stats), or none
+  const infoWell =
+    state.stats && where
+      ? [
+          ['Frame rate', `${fps ?? '–'} fps`],
+          ['Tiles', `${where.stats.drawn} drawn · ${where.stats.ready} loaded · ${where.stats.loading} loading`, 2],
+          ['Finest zoom', String(where.stats.deepest)],
+        ]
+      : [];
   // Location's well: where you are, how high, the address there, the imagery's date
   const locationInfo = [
     ['Coordinate', where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'],
@@ -1140,7 +1149,7 @@ export default function App() {
     ['Imagery', dataDate ?? IMAGERY[state.imagery].label],
   ];
 
-  const menuState = { ...state, search, locationInfo, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
+  const menuState = { ...state, search, locationInfo, infoWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
   const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone });
   const onSelect = (id) => {
     const slide = parseSlide(id);
@@ -1170,7 +1179,7 @@ export default function App() {
     else if (id === 'scaleMode') actions.toggleRealScale();
     else if (id === 'terrain') actions.setMap({ terrain: !state.terrain });
     else if (id === 'buildings') actions.setMap({ buildings: !state.buildings });
-    else if (id === 'colorMatch') actions.setMap({ colorMatch: !state.colorMatch });
+    else if (id === 'locationMarkers') actions.setMap({ locationMarkers: !state.locationMarkers });
     else if (id === 'clouds') actions.setMap({ clouds: !state.clouds });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
@@ -1221,8 +1230,8 @@ export default function App() {
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, terrain: state.terrain, buildings: state.buildings, clouds: state.clouds, nightLights: state.nightLights, tileStatus: state.tileStatus, colorMatch: state.colorMatch, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.terrain, state.buildings, state.clouds, state.nightLights, state.tileStatus, state.colorMatch, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, clouds: state.clouds, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.terrain, state.buildings, state.locationMarkers, state.clouds, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);
@@ -1261,7 +1270,7 @@ export default function App() {
           </Suspense>
         </XR>
       </Canvas>
-      {!inXR && <p className="credits">{`${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings)} · ${GEOCODE_CREDIT}`}</p>}
+      {!inXR && <p className="credits">{creditLine}</p>}
       {/* in XR, Location → Search's text: the headset's keyboard types here (pressing the search row focuses it) */}
       <input
         ref={searchField}

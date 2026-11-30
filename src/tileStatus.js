@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.js';
 
-// Display → Show Tile Status: a thin outline round each tile drawn, just
+// Display → Tile Status: a thin outline round each tile drawn, just
 // inside its edges (so neighbours' sit side by side), lying on the ground
 // (following the terrain along each edge), coloured by its zoom: red at the
 // coarsest to green at the finest (the imagery's, or the ground's shape's if
@@ -20,7 +20,7 @@ const LIFT = 0.002; // above the ground, as a share of its tile's width (just cl
 const SIDE_STEPS = 8; // the outline's steps along each side (following the ground)
 const RING_SHARE = 0.25; // the loading stretch: this share of the way round...
 const RING_S = 1.2; // ...going round once in this many seconds
-const RING_WIDTH = 2.5; // ...this many times the outline's width (inward), and lighter: a zoom's colour is close to the next's
+const RING_WIDTH = 2; // ...this many times the outline's width (inward), and lighter: a zoom's colour is close to the next's
 const PER_TILE = (4 * SIDE_STEPS + Math.ceil(4 * SIDE_STEPS * RING_SHARE) + 3) * 6; // vertices, at most: the outline and its loading stretch, 6 a step
 
 const _c = new THREE.Color();

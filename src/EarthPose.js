@@ -63,7 +63,7 @@ export class EarthPose {
     this.height = 0; // the ground's height at p, m
     this.q = new THREE.Quaternion();
     this.scale = 1e-3;
-    this.realScale = false; // Location → Scale: 1:1: kept at real size (scaling moves you instead: see approach)
+    this.realScale = false; // Display → Scale: 1:1: kept at real size (scaling moves you instead: see approach)
     this.pitch = START_PITCH; // rad: the window's camera tilted (looking down below 0); kept with the view (see toJSON). Not in XR: your head tilts it there
     this.anchor = new THREE.Vector3();
     this.matrix = new THREE.Matrix4();

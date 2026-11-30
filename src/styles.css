@@ -132,7 +132,7 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
 .menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: #5aa0ff; cursor: pointer; }
 .menu-sizer .menu-slider input[type='range'] { visibility: hidden; }
 
-/* settings side by side (Location's My Location and Approximate Location), halves of the row */
+/* settings side by side (Location's My Location and IP Location), halves of the row */
 .menu-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-gap); }
 .menu-row .menu-btn .name { overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 
@@ -147,7 +147,7 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
 .menu-sizer .menu-options { contain: none; }
 .menu-sizer .menu-option { border: 1px solid transparent; }
 
-/* Location's well: where you are, read-only (darkened and framed, as grid-game-threejs's Debug → Performance); names dimmed, values beside them, wrapping */
+/* A well (Location's: where you are; the one at Options' foot: the stats), read-only (darkened and framed, as grid-game-threejs's Debug → Performance); names dimmed, values beside them, wrapping */
 .menu-well {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -290,6 +290,13 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
   align-items: flex-end;
 }
 
+/* lit by the keys (see useMenuKeys in App.jsx): as if pointed at, no browser ring */
+.hud button:focus-visible, .hud input[type='range']:focus-visible { outline: none; }
+.hud button.collapse:focus-visible { background: rgba(255, 255, 255, 0.2); }
+
+/* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
+.controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; } /* (wider, its text would outgrow the menu's) */
+
 /* who the imagery and terrain come from: bottom right, over the globe */
 .credits {
   position: fixed;
@@ -305,10 +312,3 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
   text-align: right;
   pointer-events: none;
 }
-
-/* lit by the keys (see useMenuKeys in App.jsx): as if pointed at, no browser ring */
-.hud button:focus-visible, .hud input[type='range']:focus-visible { outline: none; }
-.hud button.collapse:focus-visible { background: rgba(255, 255, 255, 0.2); }
-
-/* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
-.controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; } /* (wider, its text would outgrow the menu's) */

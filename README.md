@@ -40,7 +40,6 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - **Caching**: downloaded tiles are kept in Cache Storage (up to 30,000), and up to Map → Tile Memory tiles stay on the GPU.
 - **The world moves, not you** (`src/EarthPose.js`): the XR origin is fixed, and the Earth turns, moves and scales around you. The ground beneath your head is the anchor. If your head goes under the ground, it is pushed back out.
 - **Fades** (`src/tileMaterial.js`): a newly shown tile fades in over 0.35 s from the tile it replaced, in both its image and its height.
-- **Color Blending**: each photo tile's colours are corrected toward those of its zoom-10 ancestor. The correction depends only on the place, so neighbouring tiles agree at their edges.
 - **The sky** (`src/sky.js`, `src/SkyLayer.jsx`): the stars, the Sun and the Moon are where they are now by the clock, including sidereal time and precession. The skybox came mirrored, so it was flipped and fitted to the brightest stars. The Sun, the Moon (lit by the Sun, so it shows its phase) and the constellations are drawn at infinity.
 - **The air** (`src/atmosphere.js`): single scattering in a spherical atmosphere (Nishita, O'Neil, Bruneton): Rayleigh scattering makes the sky blue, haze makes the glow round the Sun, and ozone keeps the dusk sky blue. The Sun's dimming through the air comes from a small table worked out at startup, and the rest is a short ray-march per pixel. It gives a blue sky by day, reds and golds at sunrise and sunset, and blue twilight, and none of it from above the air, where there's only a thin blue rim round the Earth. The same sums add haze over far ground and clouds, and redden the sunlight on them when the Sun is low. The sky fades out the stars as it brightens.
 - **Day and night**: the Sun lights the ground and the clouds. The night side is at 6%, with a dusk band about 10° wide.
@@ -54,19 +53,19 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 | Scale | Wheel; R / F (at Scale 1:1: toward / away from the ground in the middle of the view) | — | Both grips: hands apart or together (not at Scale 1:1) |
 | Move | Drag; WASD / arrows; Shift: faster | Left stick: fly the way you look (up and down too); LT: faster | Left stick, the way the controller points; faster when higher up, and with a trigger |
 | Up / down | R / F | Left stick, looking up or down | Right stick up / down |
-| Turn | Right-drag (or Ctrl + drag): swing round the point under the mouse; middle-drag: look round on the spot; mouse look (click the scene to turn it on; click again, or Esc, to turn it off); Q / E | Right stick left / right | Right stick left / right; or both grips |
-| Tilt | Right-drag up / down (lower toward the horizon / higher over the point, still looking at it); middle-drag or mouse look, up / down | Right stick up / down | Your head |
-| Real size | The scale in Options' corner (stands you on the ground), or Location → Scale: 1:1 (keeps it real size, the view as it was) | — | The same |
+| Turn | Right-drag: swing round the point under the mouse; middle-drag: look round on the spot; Q / E | Right stick left / right | Right stick left / right; or both grips |
+| Tilt | Right-drag up / down (lower toward the horizon / higher over the point, still looking at it); middle-drag up / down | Right stick up / down | Your head |
+| Real size | The scale in Options' corner (stands you on the ground), or Display → Scale: 1:1 (keeps it real size, the view as it was) | — | The same |
 | Menus | `Enter` / `Esc` toggles Options. With the mouse over a panel, WASD / arrows step and set sliders, `Enter` / `Space` press, `Backspace` goes back | Start toggles Options. While it's open, the D-pad or either stick steps through it (← / → set sliders), A presses, B goes back a level | Options docks on the left controller. While you point at a panel, that controller's stick scrolls it and the other stick steps through it; A / X press, B / Y go back. Grip a panel to move it; tap twice to dock or undock it |
 
 ## Options
 
 | Group | Settings |
 | --- | --- |
-| Location | Where you are (Coordinate, Altitude, Address, Imagery, read-only), Search (choose a place found to fly there), My Location and Approximate Location (side by side), Scale (1:1: kept at real size, the wheel moving you instead; or Variable) |
-| Map | Imagery, Terrain, Buildings (OpenStreetMap's, as blocks, near you; Off: none), Clouds, Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
+| Location | Where you are (Coordinate, Altitude, Address, Imagery, read-only), Search (choose a place found to fly there), My Location and IP Location (side by side) |
+| Map | Imagery, Terrain, Buildings (OpenStreetMap's, as blocks, near you; Off: none), Location Markers (the names of places, peaks with their heights, and waters, from countries high up to villages near the ground), Clouds, Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
 | Controls | What the input last touched does: the mouse and keys, a gamepad or the XR controllers, drawn and labelled |
-| Display | View Mode, Background, Color Blending, Show Stats, Show Tile Status (a thin outline round each tile drawn, on the ground: red at the coarsest zoom to green at the finest; while finer tiles load, a stretch in the next zoom's colour runs round it like a loading ring), VSync, XR Resolution |
+| Display | View Mode, Background, Scale (1:1: kept at real size, the wheel moving you instead; or Variable), Stats (frame rate, tiles and zoom, in the well at the foot of Options), Tile Status (a thin outline round each tile drawn, on the ground: red at the coarsest zoom to green at the finest; while finer tiles load, a stretch in the next zoom's colour runs round it like a loading ring; click a tile to ask for its finer tiles again; a load unanswered for 20 s is asked for again anyway), VSync, XR Resolution |
 | Accessibility | Volume, Vibration, Text Size, XR Control Guides |
 
 ## Layout
@@ -82,6 +81,8 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - `src/clouds.js`, `src/groundCapture.js`: the clouds
 - `src/earthDepth.js`: the Earth's own depth range
 - `src/location.js`: finding where you are
+- `src/places.js`, `src/placeLabels.js`: Map → Location Markers: which tiles round you, the markers laid out without overlapping (page); the vector tile's places, peaks and waters read (tile worker)
+- `src/vectorTile.js`: Mapbox Vector Tiles decoded (for buildings and markers)
 - `src/buildings.js`, `src/buildingsMesh.js`: Map → Buildings: which tiles near you, loaded and drawn (page); the vector tile decoded and its buildings extruded on the ground (tile worker)
 - `src/gamepad.js`: the gamepad, windowed (read each frame): Options, and flying
 - `src/geocode.js`, `src/flight.js`: search and addresses, and flying to a place (along the great circle, rising and coming down: van Wijk and Nuij's smooth zoom-and-pan path, eased under 100 km and timed at an even apparent speed)

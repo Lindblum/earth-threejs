@@ -46,7 +46,7 @@ export function optionsPanel({ scale, realScale, ...menu }) {
       id: SCALE_RESET,
       label: scaleLabel(scale),
       title: realScale
-        ? "The world's scale: kept at real size (Location → Scale: 1:1). Press to stand on the ground, where you are"
+        ? "The world's scale: kept at real size (Display → Scale: 1:1). Press to stand on the ground, where you are"
         : Math.abs(scale - 1) < 1e-3
           ? "The world's scale: real size. Scroll, or in XR hold both grips and move your hands apart or together, to scale it"
           : "The world's scale. Press for real size, where you are",
@@ -241,11 +241,13 @@ export function menuItems(state, env) {
     group: { open: controlsOpen, items: [], guide: controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null },
   };
   return [
-    group('location', 'Location', 'location', ['locationInfo', 'search', ['myLocation', 'approximate'], 'scaleMode']),
-    group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'clouds', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+    group('location', 'Location', 'location', ['locationInfo', 'search', ['myLocation', 'approximate']]),
+    group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'locationMarkers', 'clouds', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
     controls,
-    group('display', 'Display', 'display', ['view', 'background', 'colorMatch', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'background', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
+    // at the foot: the stats (Display → Stats), read-only, in a well
+    ...(state.infoWell?.length ? [{ id: 'infoWell', well: state.infoWell }] : []),
   ];
 }
 
@@ -272,15 +274,15 @@ function settingsById(state, env) {
       id: 'myLocation',
       label: state.locating === 'device' ? 'Finding…' : 'My Location', // (half a row: no room for both)
       icon: 'myLocation',
-      half: true, // (beside Approximate Location)
+      half: true, // (beside IP Location)
       title: 'Go to where this device is (it asks for permission to use its location)',
     },
     {
       id: 'approximate',
-      label: state.locating === 'network' ? 'Finding…' : 'Approximate Location',
-      icon: 'approximate',
+      label: state.locating === 'network' ? 'Finding…' : 'IP Location',
+      icon: 'myLocation', // (the same arrow as My Location's)
       half: true,
-      title: 'Go back to where you started: roughly where you are, from your network address',
+      title: 'Go back to where you started: roughly where you are, from your IP address',
     },
     {
       id: 'scaleMode',
@@ -315,10 +317,10 @@ function settingsById(state, env) {
       title: "OpenStreetMap's buildings as blocks, to their height (OpenFreeMap), within a few kilometres while you're low over the ground. Off: none (fewer downloads)",
     },
     {
-      id: 'colorMatch',
-      label: `Color Blending: ${state.colorMatch ? 'On' : 'Off'}`,
-      icon: state.colorMatch ? 'colorMatchOn' : 'colorMatchOff',
-      title: 'On: where neighbouring tiles come from different photos, their colours are evened out and shaded into each other at the edges. Off: every photo exactly as it is. (Photos only: maps are shown as they are)',
+      id: 'locationMarkers',
+      label: `Location Markers: ${state.locationMarkers ? 'On' : 'Off'}`,
+      icon: state.locationMarkers ? 'markersOn' : 'markersOff',
+      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap). Off: none",
     },
     {
       id: 'clouds',
@@ -396,15 +398,15 @@ function settingsById(state, env) {
     },
     {
       id: 'stats',
-      label: `Show Stats: ${state.stats ? 'On' : 'Off'}`,
+      label: `Stats: ${state.stats ? 'On' : 'Off'}`,
       icon: state.stats ? 'statsOn' : 'statsOff',
       title: 'Frame rate and tiles drawn, loaded and loading, under the title',
     },
     {
       id: 'tileStatus',
-      label: `Show Tile Status: ${state.tileStatus ? 'On' : 'Off'}`,
+      label: `Tile Status: ${state.tileStatus ? 'On' : 'Off'}`,
       icon: state.tileStatus ? 'tileStatusOn' : 'tileStatusOff',
-      title: "A square on each tile drawn, flat on the ground: red for the coarsest zoom to green for the finest; with a hole while finer tiles load, solid once they're in",
+      title: "An outline round each tile drawn, on the ground: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Click a tile to ask for its finer tiles again (a load stalled)",
     },
     {
       id: 'vsync',
@@ -472,7 +474,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, clouds: flag, nightLights: flag, constellations: flag, colorMatch: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, clouds: flag, nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -496,5 +498,5 @@ function labelSets(env) {
 export const possibleLabels = (env) => labelSets(env).labels;
 /** The names of the sliders among possibleLabels: the windowed panel sizes their rows with a track. */
 export const possibleSliderNames = (env) => labelSets(env).sliderNames;
-/** The labels of the buttons two to a row (My Location, Approximate Location): the panels fit two of the widest side by side. */
+/** The labels of the buttons two to a row (My Location, IP Location): the panels fit two of the widest side by side. */
 export const possibleHalves = (env) => labelSets(env).halves;

@@ -103,11 +103,11 @@ export function Earth({ pose, globeRef, options, onStatus }) {
 const EYE = 1.6; // m: the window's camera stands this high over the floor
 const PITCH = { min: -1.55, max: 0.35 }; // rad: looking down / up (the start: EarthPose's START_PITCH)
 const ZOOM_RATE = 0.0015; // per wheel unit
-const LOOK_RATE = 0.0025; // rad per px of the mouse, in mouse look, and dragged with the middle button
-const ORBIT_RATE = 0.005; // rad per px, dragged with the right button (or Ctrl and the left): round the point taken
-const ORBIT_ELEVATION = { min: 0.03, max: 1.55 }; // rad: how high over the point taken the view can be swung (to straight overhead)
+const LOOK_RATE = 0.0025; // rad per px, dragged with the middle button
+const ORBIT_RATE = 0.005; // rad per px, dragged with the right button: round the point taken
+const ORBIT_ELEVATION = { min: 0.03 }; // rad: the view swung no lower than this over the point taken
 const CLICK_PX = 5; // a press that moves less than this and...
-const CLICK_S = 0.4; // ...is let go within this is a click (mouse look on / off), not a drag
+const CLICK_S = 0.4; // ...is let go within this is a click (Tile Status: a tile asked for again), not a drag
 const KEY_SPEED = 1.5; // world m/s, standing; and...
 const KEY_PER_HEIGHT = 1; // ...this many times the height over the ground a second, higher up
 const KEY_TURN = 1.2; // rad/s
@@ -121,6 +121,7 @@ const _ray = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
 const _o = new THREE.Vector3();
 const _d = new THREE.Vector3();
+const _x = new THREE.Vector3(1, 0, 0);
 
 /** The nearest t ≥ 0 at which ray (o + t d) meets the sphere of `radius` round the origin, or null. */
 function intersectSphere(o, d, radius) {
@@ -137,14 +138,13 @@ function intersectSphere(o, d, radius) {
 /**
  * The window's controls (not in XR), as in Google Earth: drag to pan (the
  * point taken follows the mouse round the globe), the wheel zooms toward the
- * point under the mouse. As in 3D maps (Mapbox, ArcGIS; Google Maps' Ctrl and
- * drag), the right button (or Ctrl and the left) dragged swings the view round
- * the point taken: across, turned round it; up / down, lower toward the
- * horizon / higher over it, still looking at it. The middle button dragged
- * looks round where the camera stands (as mouse look). A click on the scene
- * turns mouse look on (the pointer locked: moving the mouse turns the view
- * where the camera stands, as turning your head, and tilts it) and another,
- * or Esc, off. WASD / arrows move, Q / E turn, R / F (or + / -) zoom in and out.
+ * point under the mouse. As in 3D maps (Mapbox, ArcGIS), the right button
+ * dragged swings the view round the point taken: across, turned round it;
+ * up / down, lower toward the horizon / higher over it, still looking at it.
+ * The middle button dragged looks round where the camera stands, as turning
+ * your head (moved right: turned right; up: looking up). With Display → Show
+ * Tile Status on, a click on a tile asks for its finer tiles again. WASD /
+ * arrows move, Q / E turn, R / F (or + / -) zoom in and out.
  *
  * Touch: one finger drags as the mouse does. Two fingers, as in Google Maps:
  * pinched apart / together they scale about the point between them, twisted
@@ -187,22 +187,20 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     let drag = null; // { mode: 'pan' | 'orbit' | 'look', id, point (ECEF: pan, the direction; orbit, the point), radius, x, y (the last) }
     let press = null; // a left press on the scene, until let go: { id, x, y, t, menu (Options was open) }
-    const looking = () => document.pointerLockElement === canvas;
     const onDown = (e) => {
       if (gl.xr.isPresenting) return;
-      const orbit = e.pointerType === 'mouse' && (e.button === 2 || (e.button === 0 && e.ctrlKey));
-      if ((orbit || e.button === 1) && !drag && !looking()) {
+      const orbit = e.pointerType === 'mouse' && e.button === 2;
+      if ((orbit || e.button === 1) && !drag) {
         // swung round the point taken (none: looked round, on the spot), or looked round with the middle button
         const hit = orbit ? (hitAt(e) ?? centreHit()) : null;
         drag = hit ? { mode: 'orbit', id: e.pointerId, point: hit.ecef.clone(), x: e.clientX, y: e.clientY } : { mode: 'look', id: e.pointerId, x: e.clientX, y: e.clientY };
         canvas.setPointerCapture(e.pointerId);
         canvas.style.cursor = hit ? 'grabbing' : 'move';
-        if (e.button !== 0) return;
+        return;
       }
       if (e.button !== 0) return;
       // (with Options open, a click on the scene only closes it: see useClickOutside in App.jsx)
-      press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), menu: menuNav.open, mouse: e.pointerType === 'mouse' };
-      if (looking() || drag) return; // (in mouse look the pointer's hidden: nothing to take hold of)
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), menu: menuNav.open };
       const hit = hitAt(e);
       if (!hit) return;
       drag = { mode: 'pan', id: e.pointerId, point: hit.ecef.clone().normalize(), radius: hit.ecef.length() };
@@ -210,13 +208,6 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       canvas.style.cursor = 'grabbing';
     };
     const onMove = (e) => {
-      if (looking()) {
-        // mouse look: turned (moved right: turned right) and tilted (up: looking up), on the spot
-        if (e.movementX) pose.turnAbout(camera.position, e.movementX * LOOK_RATE);
-        if (e.movementY) pitch.current = THREE.MathUtils.clamp(pitch.current - e.movementY * LOOK_RATE, PITCH.min, PITCH.max);
-        if (e.movementX || e.movementY) pose.flight = null;
-        return;
-      }
       if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (pinch) return void onPinch();
@@ -230,38 +221,41 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       if (!dx && !dy) return;
       pose.flight = null;
       if (drag.mode === 'look') {
-        // (as mouse look: moved right, turned right; up, looking up)
+        // (moved right: turned right; up: looking up)
         pose.turnAbout(camera.position, dx * LOOK_RATE);
         pitch.current = THREE.MathUtils.clamp(pitch.current - dy * LOOK_RATE, PITCH.min, PITCH.max);
       } else orbitBy(drag.point, dx * ORBIT_RATE, dy * ORBIT_RATE);
     };
     /**
-     * The view swung round ECEF point `point`: turned `turn` rad about the upright through it (the
-     * near side carried the way the mouse went), and raised `lift` rad over it (less: lower), still at
-     * the same distance and tilted to look at it as before.
+     * The view swung round ECEF point `point`, which stays on the same pixel: turned `turn` rad
+     * about the upright through it (the near side carried the way the mouse went), and `lift` rad
+     * about the level line across the view through it (more: higher over it, looking further down).
+     * The camera's place and its tilt turn together, as a camera on an arm from the point would.
      */
     const orbitBy = (point, turn, lift) => {
       const pivot = pose.toWorld(point, new THREE.Vector3());
       if (turn) pose.turnAbout(pivot, turn);
-      if (!lift) return;
-      pose.toWorld(point, pivot); // (the pose has moved)
-      camera.updateMatrixWorld();
-      const eye = camera.getWorldPosition(new THREE.Vector3());
-      const v = eye.sub(pivot);
-      const across = Math.hypot(v.x, v.z);
-      const distance = v.length();
-      if (across < 1e-6 || distance < 1e-6) return;
-      const elevation = Math.atan2(v.y, across);
-      const to = THREE.MathUtils.clamp(elevation + lift, ORBIT_ELEVATION.min, ORBIT_ELEVATION.max);
-      const pitchTo = THREE.MathUtils.clamp(pitch.current - (to - elevation), PITCH.min, PITCH.max);
-      const turned = pitchTo - pitch.current; // (held at the tilt's limits: swung only as far as the view still turns to follow)
-      const swing = -turned;
-      if (Math.abs(swing) < 1e-9) return;
-      const next = elevation + swing;
-      const k = (distance * Math.cos(next) - across) / across; // (along the ground, away from the point)
-      pose.travel(new THREE.Vector3(v.x * k, 0, v.z * k));
-      pose.rise(distance * Math.sin(next) - v.y);
-      pitch.current = pitchTo;
+      if (lift) {
+        pose.toWorld(point, pivot); // (the pose has moved)
+        camera.updateMatrixWorld();
+        const eye = camera.getWorldPosition(new THREE.Vector3());
+        const arm = eye.clone().sub(pivot);
+        // (the camera's only turned about x, its tilt: the line across the view is the world's x)
+        let angle = -lift;
+        angle = THREE.MathUtils.clamp(pitch.current + angle, PITCH.min, PITCH.max) - pitch.current; // (held at the tilt's limits)
+        const swung = arm.clone().applyAxisAngle(_x, angle);
+        // (not swung down to the point's own level or under it)
+        const minY = Math.sin(ORBIT_ELEVATION.min) * swung.length();
+        if (swung.y < minY && swung.y < arm.y) angle = 0;
+        if (Math.abs(angle) > 1e-9) {
+          swung.copy(arm).applyAxisAngle(_x, angle);
+          const step = swung.sub(arm);
+          pose.rise(step.y);
+          pose.travel(step.setY(0));
+          pitch.current += angle;
+        }
+      }
+      pose.regrounded = true; // (the height you're at now kept, not eased back toward the ground's: see EarthPose.follow)
     };
     /** The Earth turned about its centre so ECEF direction `point` (on the sphere of `radius`) comes under screen point `at`. */
     const panTo = (at, point, radius) => {
@@ -358,12 +352,9 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       const p = press;
       if (p && e.pointerId === p.id) {
         press = null;
-        // a click (not a drag), with the mouse: mouse look on or off
-        const still = looking() || Math.hypot(e.clientX - p.x, e.clientY - p.y) < CLICK_PX;
-        if (still && p.mouse && !p.menu && performance.now() - p.t < CLICK_S * 1000) {
-          if (looking()) document.exitPointerLock();
-          else canvas.requestPointerLock?.()?.catch?.(() => {});
-        }
+        // a click or tap (not a drag), with Display → Tile Status on: the tile asked for its next level of detail again
+        const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < CLICK_PX;
+        if (still && !p.menu && performance.now() - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus) globeRef.current.retryUnder(rayAt(e), pose);
       }
       if (!drag || e.pointerId !== drag.id) return;
       drag = null;
@@ -379,7 +370,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
       const factor = Math.exp(-e.deltaY * unit * ZOOM_RATE);
       if (pose.realScale) return void zoomTo(centreHit()?.world, factor); // (Scale 1:1: toward the ground in the middle of the view)
-      const pivot = (looking() ? null : hitAt(e)?.world) ?? centreHit()?.world ?? pose.anchor.clone(); // (in mouse look, about the middle of the view)
+      const pivot = hitAt(e)?.world ?? centreHit()?.world ?? pose.anchor.clone();
       pose.scaleAbout(pivot, factor);
       onScale?.(pose.scale);
     };
@@ -424,7 +415,6 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);
       window.removeEventListener('blur', onBlur);
-      if (looking()) document.exitPointerLock();
     };
   }, [gl, camera, pose, globeRef, onScale]);
 
@@ -435,8 +425,6 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     camera.position.set(0, EYE, 0);
     camera.rotation.set(pitch.current, 0, 0, 'YXZ');
     camera.updateMatrixWorld();
-    // Options opened (Enter, the gamepad's Start): mouse look off, so the pointer's back to work it
-    if (menuNav.open && document.pointerLockElement === gl.domElement) document.exitPointerLock();
     // the gamepad (see gamepad.js): Options, or flying the way you look
     const pad = readGamepad(dt);
     if (pad) {

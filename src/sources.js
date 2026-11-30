@@ -107,9 +107,11 @@ export const CLOUDS = {
   credit: 'Clouds: NOAA GMGSI infrared (GOES, Meteosat, Himawari) via nowCOAST',
 };
 
-/** Who to credit for what's showing. */
-export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false) {
-  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, buildings ? BUILDINGS.credit : null, clouds ? CLOUDS.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
+/** Who to credit for what's showing (each source's own credit line), one line. */
+export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false, markers = false) {
+  // (Buildings and Location Markers: both OpenFreeMap's tiles, one credit)
+  const openFreeMap = buildings || markers ? BUILDINGS.credit.replace(/^Buildings/, buildings && markers ? 'Buildings, markers' : buildings ? 'Buildings' : 'Markers') : null;
+  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, openFreeMap, clouds ? CLOUDS.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

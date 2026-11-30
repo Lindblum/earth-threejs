@@ -5,7 +5,8 @@ import { fetchTile } from './tileCache.js';
 import { makeClouds } from './clouds.js';
 import { TileStatus } from './tileStatus.js';
 import { Buildings } from './buildings.js';
-import { FADE_S, GAIN_POINTS, endFade, fadeFrom, gainTexture, setGains, setLights, tileMaterial } from './tileMaterial.js';
+import { Places } from './places.js';
+import { FADE_S, endFade, fadeFrom, setLights, tileMaterial } from './tileMaterial.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
@@ -42,6 +43,7 @@ const PREEMPT = 2; // a wanted tile 4× nearer than one loading takes its place
 const MERGE_AT = 0.75; // a split tile joins up again only under this share of the split limit
 const ACTIVATE_PER_FRAME = 4; // tiles made ready (their textures uploaded) per frame, at most
 const DROP_AFTER_FRAMES = 45; // a load no longer wanted this long is dropped
+const LOAD_TIMEOUT_S = 20; // a load still unanswered this long is dropped and asked for again (a stalled request never ends of itself)
 const RETRY_S = 6; // a failed tile is tried again after this
 const EVICT_EVERY = 30; // frames between clear-outs
 const ELEVATION_LAG = 3; // a tile's heights come from the elevation tile this many zooms coarser (256 px over 8 × 8 tiles: one sample per vertex)
@@ -60,102 +62,6 @@ const _sphere = new THREE.Sphere();
 const _frustum = new THREE.Frustum();
 const _projScreen = new THREE.Matrix4();
 const _p = [0, 0, 0];
-
-// Colour matching (see grade)
-const REFERENCE_ZOOM = 10; // tiles finer than this are matched to their ancestor at this zoom (one survey under a large area)
-const THUMB = 16; // a tile's colour thumbnail, px a side
-const REFERENCE_THUMB = 64; // a reference's, finer: compared over small tiles' ground
-const SMOOTH_REFERENCE_PX = 2; // the matching is smoothed over this many reference pixels (Gaussian sigma; about a kilometre)
-const PRIOR = 0.05; // weight of "no change" in the smoothing: where few tiles are known, less is changed
-const GAIN_RANGE = [0.33, 3]; // how far colour matching may brighten or darken...
-const TINT_RANGE = 0.6; // ...and tint: a channel's gain within this share of the brightness's
-const GAIN_FLOOR = 0.004; // (linear: keeps near-black patches' gains sane)
-const GAIN_EASE = 3; // per second: a tile's colours ease to their match as it changes
-const GRADE_PER_FRAME = 8; // tiles' gains worked out again a frame, at most
-const MAX_SAMPLES = 12000; // colour samples kept a zoom (oldest forgotten first)
-const UNGRADED = new Float32Array(GAIN_POINTS * GAIN_POINTS * 3).fill(1);
-
-const thumbCanvases = new Map(); // size -> 2D context
-const toLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-
-/**
- * A tile's image shrunk to `size` × `size`, in linear RGB (Float32Array,
- * rows from the north); `levels` coarser than the tile, just its part of it.
- */
-function thumbnail(image, levels, x, y, size = THUMB) {
-  const thumb = new Float32Array(size * size * 3);
-  if (!image || image === NO_IMAGE.image) {
-    const ocean = OCEAN.toArray();
-    for (let i = 0; i < size * size; i++) thumb.set(ocean, i * 3);
-    return thumb;
-  }
-  let context = thumbCanvases.get(size);
-  if (!context) {
-    context = new OffscreenCanvas(size, size).getContext('2d', { willReadFrequently: true });
-    context.imageSmoothingQuality = 'high';
-    thumbCanvases.set(size, context);
-  }
-  const sub = 2 ** levels;
-  const w = image.width / sub;
-  const h = image.height / sub;
-  context.clearRect(0, 0, size, size);
-  context.drawImage(image, (x % sub) * w, (y % sub) * h, w, h, 0, 0, size, size);
-  const rgba = context.getImageData(0, 0, size, size).data;
-  for (let i = 0; i < size * size; i++) for (let c = 0; c < 3; c++) thumb[i * 3 + c] = toLinear(rgba[i * 4 + c] / 255);
-  return thumb;
-}
-
-const FEATHER = 0.5; // edge feathering reaches this share of a tile in from each edge (to its middle)
-const FEATHER_MAX = 0.9; // (log) a tile's edge shades at most this far toward its coarser neighbour's photo layer (×2.5)
-const FEATHERED_RANGE = [0.25, 4]; // the gain field and feathering together, at most
-const _own = [0, 0, 0];
-const _other = [0, 0, 0];
-const _gain = [0, 0, 0];
-const _spot = [0, 0, 0];
-
-/** A gain lattice's (GAIN_POINTS² × RGB, points at i / (GAIN_POINTS - 1)) value at uv (u, v), bilinear, into `out`. */
-function latticeAt(gains, u, v, out) {
-  const m = GAIN_POINTS - 1;
-  const fx = THREE.MathUtils.clamp(u * m, 0, m);
-  const fy = THREE.MathUtils.clamp(v * m, 0, m);
-  const x0 = Math.min(m - 1, Math.floor(fx));
-  const y0 = Math.min(m - 1, Math.floor(fy));
-  const tx = fx - x0;
-  const ty = fy - y0;
-  const n = GAIN_POINTS;
-  for (let c = 0; c < 3; c++) {
-    const a = gains[(y0 * n + x0) * 3 + c] * (1 - tx) + gains[(y0 * n + x0 + 1) * 3 + c] * tx;
-    const b = gains[((y0 + 1) * n + x0) * 3 + c] * (1 - tx) + gains[((y0 + 1) * n + x0 + 1) * 3 + c] * tx;
-    out[c] = a * (1 - ty) + b * ty;
-  }
-  return out;
-}
-
-/** A tile's colour at its uv (u, v), as its field shows it (before feathering): its thumbnail times its field's gain there; into `out`. */
-function colourAt(node, u, v, out) {
-  out[0] = out[1] = out[2] = 0;
-  addSample(node.thumb, THUMB, u, v, out);
-  latticeAt(node.fieldGains ?? UNGRADED, u, v, _gain);
-  for (let c = 0; c < 3; c++) out[c] *= _gain[c];
-  return out;
-}
-
-/** A `size`² thumbnail's colour at its tile's uv (u, v), bilinear, added into `out`. */
-function addSample(thumb, size, u, v, out) {
-  const fx = THREE.MathUtils.clamp(u * size - 0.5, 0, size - 1);
-  const fy = THREE.MathUtils.clamp(v * size - 0.5, 0, size - 1);
-  const x0 = Math.floor(fx);
-  const y0 = Math.floor(fy);
-  const x1 = Math.min(size - 1, x0 + 1);
-  const y1 = Math.min(size - 1, y0 + 1);
-  const tx = fx - x0;
-  const ty = fy - y0;
-  for (let c = 0; c < 3; c++) {
-    const a = thumb[(y0 * size + x0) * 3 + c] * (1 - tx) + thumb[(y0 * size + x1) * 3 + c] * tx;
-    const b = thumb[(y1 * size + x0) * 3 + c] * (1 - tx) + thumb[(y1 * size + x1) * 3 + c] * tx;
-    out[c] += a * (1 - ty) + b * ty;
-  }
-}
 
 /** A loaded tile's ground height at its uv (u, v), bilinear in its grid. */
 function heightIn(node, u, v) {
@@ -212,8 +118,6 @@ async function composite(layers, z, x, y, signal) {
   return createImageBitmap(ctx.canvas);
 }
 
-/** Is colour blending on for `options`? Photos only: maps' flat colours are one design already, and would only be tinted. */
-const blends = (options) => Boolean(options.colorMatch) && (IMAGERY[options.imagery] ?? IMAGERY.esri).group === 'photo';
 
 class TileNode {
   constructor(z, x, y, parent) {
@@ -362,7 +266,7 @@ export class Globe {
     this.groundCapture = new GroundCapture(); // (the ground round the viewer's heights, for the clouds)
     this.shared = sharedGeometry(SEGMENTS);
     this.loop = edgeLoop(SEGMENTS);
-    this.options = { imagery: 'esri', terrain: true, detail: 1, maxTiles: 450, colorMatch: false };
+    this.options = { imagery: 'esri', terrain: true, detail: 1, maxTiles: 450 };
     this.frame = 0;
     this.inflight = 0;
     this.pending = []; // loaded, awaiting upload
@@ -384,7 +288,6 @@ export class Globe {
     this.imageryVersion = 0; // goes up as the imagery source changes; each tile's image is of one (see switchImagery)
     this.swaps = new Set(); // tiles loading a new source's image
     this.pendingSwaps = []; // ...and loaded, awaiting upload
-    this.levels = new Map(); // zoom -> { samples (key -> { x, y, log }), version }: colour matching's samples (see sample)
     this.lights = new Map(); // Night Lights: "z/x/y" -> { refs, abort, texture (when loaded), ready (a promise) }, shared by the tiles over it
     this.makeRoots();
   }
@@ -396,19 +299,19 @@ export class Globe {
   }
 
   /**
-   * { imagery, terrain, colorMatch, detail, maxTiles }. Terrain changing
+   * { imagery, terrain, detail, maxTiles }. Terrain changing
    * loads every tile again; imagery changing swaps the tiles' images,
    * crossfading (see switchImagery); colour blending changing applies at once.
    */
   setOptions(options) {
     const was = this.options;
     this.options = { ...was, ...options };
-    if (was.terrain !== this.options.terrain) this.reset();
+    if (was.terrain !== this.options.terrain) (this.reset(), this.places?.regroundAll());
     else if (was.imagery !== this.options.imagery) this.switchImagery();
-    if (blends(was) !== blends(this.options)) this.recolour();
     if (Boolean(this.options.clouds) !== Boolean(this.clouds)) this.showClouds(this.options.clouds);
     if (Boolean(this.options.tileStatus) !== Boolean(this.tileStatus)) this.showTileStatus(this.options.tileStatus);
     if (Boolean(this.options.buildings) !== Boolean(this.buildings)) this.showBuildings(this.options.buildings);
+    if (Boolean(this.options.locationMarkers) !== Boolean(this.places)) this.showPlaces(this.options.locationMarkers);
     if (Boolean(was.nightLights) !== Boolean(this.options.nightLights)) this.forEachNode((node) => (this.options.nightLights ? this.attachLights(node) : this.releaseLights(node)));
   }
 
@@ -467,7 +370,7 @@ export class Globe {
     entry.texture?.dispose();
   }
 
-  /** Display → Show Tile Status: an outline round each tile drawn (see tileStatus.js), shown or taken away. */
+  /** Display → Tile Status: an outline round each tile drawn (see tileStatus.js), shown or taken away. */
   showTileStatus(on) {
     if (on && !this.tileStatus) {
       this.tileStatus = new TileStatus();
@@ -488,6 +391,18 @@ export class Globe {
       this.root.remove(this.buildings.group);
       this.buildings.dispose();
       this.buildings = null;
+    }
+  }
+
+  /** Map → Location Markers: the names of places, peaks and waters near the viewer (see places.js), shown or taken away. */
+  showPlaces(on) {
+    if (on && !this.places) {
+      this.places = new Places((message) => this.ask(message), (id) => this.cancelJob(id));
+      this.root.add(this.places.group);
+    } else if (!on && this.places) {
+      this.root.remove(this.places.group);
+      this.places.dispose();
+      this.places = null;
     }
   }
 
@@ -537,22 +452,6 @@ export class Globe {
   }
 
   /**
-   * Colour blending switched on or off: at once, not eased (to compare).
-   * Off, every tile's gains are 1: its photo exactly as it is.
-   */
-  recolour() {
-    const on = blends(this.options);
-    this.forEachNode((node) => {
-      node.gainVersion = -1;
-      if (!node.gainMap || on) return;
-      node.fieldGains = node.gainTarget = node.gainsSettled = UNGRADED;
-      node.gains.fill(1);
-      setGains(node.gainMap, node.gains);
-    });
-    this.snapColours = true;
-  }
-
-  /**
    * Another imagery source: each tile on show (and its coarser tiles) keeps
    * its ground and loads the new source's image, nearest first, then
    * crossfades to it (SWAP_FADE_S); tiles not on show are dropped, to load
@@ -560,14 +459,10 @@ export class Globe {
    */
   switchImagery() {
     this.imageryVersion++;
-    this.levels.clear(); // (another source's colours)
     this.pendingSwaps.length = 0;
     this.forEachNode((node) => {
       if (node.swap) this.dropSwap(node);
       if (node.state === 'loading' || node.state === 'pending' || (node.state === 'ready' && node.z > ROOT_ZOOM && node.lastUsed < this.frame - 1)) this.unload(node);
-      node.sampled = false;
-      node.referenceThumb = null;
-      node.gainVersion = -1;
       node.swapRetryAt = 0;
     });
   }
@@ -624,34 +519,22 @@ export class Globe {
     const material = node.mesh.material;
     const fading = this.fading.get(node);
     if (fading) this.endFading(node, fading);
-    const before = { texture: node.texture, gainMap: node.gainMap };
+    const before = node.texture;
     const map = this.imageTexture(bitmap, iz, node);
     node.iz = bitmap ? iz : node.parent?.iz ?? 0;
     node.texture = map;
-    node.thumb = thumbnail(bitmap, node.z - iz, node.x, node.y);
-    node.referenceThumb = null;
-    node.sampled = false;
-    node.gainMap = gainTexture();
-    node.gains = UNGRADED.slice();
-    node.gainTarget = node.fieldGains = node.gainsSettled = null;
-    node.gainVersion = -1;
     node.imageryVersion = this.imageryVersion;
     map.updateMatrix();
     material.uniforms.map.value = map;
     material.uniforms.mapTransform.value.copy(map.matrix);
-    material.uniforms.gainMap.value = node.gainMap;
-    this.sample(node);
-    this.grade(node);
-    node.gains.set(node.gainTarget);
-    setGains(node.gainMap, node.gains);
     // (the ground stays put: no height morph)
     const delta = node.mesh.geometry.getAttribute('heightDelta');
     if (delta) {
       delta.array.fill(0);
       delta.needsUpdate = true;
     }
-    fadeFrom(material, [{ texture: before.texture, gainMap: before.gainMap, transform: new THREE.Matrix3() }]);
-    this.fading.set(node, { start: performance.now() / 1000, from: [], duration: SWAP_FADE_S, free: [before.texture === NO_IMAGE ? null : before.texture, before.gainMap] });
+    fadeFrom(material, [{ texture: before, transform: new THREE.Matrix3() }]);
+    this.fading.set(node, { start: performance.now() / 1000, from: [], duration: SWAP_FADE_S, free: [before === NO_IMAGE ? null : before] });
   }
 
   /** A fade over: only the tile's own image shown, and what it faded from (if it's let go of) freed. */
@@ -707,6 +590,7 @@ export class Globe {
     this.showClouds(false);
     this.showTileStatus(false);
     this.showBuildings(false);
+    this.showPlaces(false);
     this.reset();
     this.worker.terminate();
     this.base.geometry.dispose();
@@ -739,8 +623,6 @@ export class Globe {
       node.mesh.geometry.setIndex(null);
       node.mesh.geometry.dispose();
       if (node.texture !== NO_IMAGE) node.texture?.dispose();
-      node.gainMap?.dispose();
-      node.gainMap = node.gainTarget = node.gainsSettled = null;
       node.texture = null;
       const fading = this.fading.get(node);
       if (fading) this.endFading(node, fading);
@@ -795,6 +677,7 @@ export class Globe {
     node.abort = new AbortController();
     // (this load's own: one dropped and started again mustn't let the old one's ending touch the new)
     const token = (node.loadToken = {});
+    node.loadStarted = performance.now() / 1000;
     this.inflight++;
     const signal = node.abort.signal;
     Promise.all([this.loadImagery(node, signal), this.buildMesh(node)]).then(
@@ -839,12 +722,7 @@ export class Globe {
     node.iz = bitmap ? iz : node.parent?.iz ?? 0;
     node.imageryVersion = this.imageryVersion;
     node.texture = map;
-    node.thumb = thumbnail(bitmap, node.z - iz, node.x, node.y);
-    node.gainMap = gainTexture();
-    node.gains = UNGRADED.slice(); // as shown (eased toward gainTarget)
-    node.gainTarget = null;
-    node.gainVersion = -1; // the colour samples its target was worked out from
-    const material = tileMaterial(map, node.gainMap, new THREE.Vector3().fromArray(ground.center));
+    const material = tileMaterial(map, new THREE.Vector3().fromArray(ground.center));
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.fromArray(ground.center);
     mesh.updateMatrix();
@@ -862,166 +740,16 @@ export class Globe {
     node.radius = ground.radius;
     node.state = 'ready';
     this.root.add(mesh);
-    // its colours matched at once (later changes, as more tiles load round it, are eased to)
-    this.sample(node);
-    this.grade(node);
-    node.gains.set(node.gainTarget);
-    setGains(node.gainMap, node.gains);
-  }
-
-  /**
-   * Colour matching. Neighbouring tiles often come from different photos
-   * (another survey, season or camera, most of all between zooms), so their
-   * colours clash, worst on water. Every tile is compared with its ancestor
-   * at REFERENCE_ZOOM over the same ground: one image, one colour balance,
-   * under a large area. That gives a sample of how this zoom's photos differ
-   * from the reference here (`sample`). The samples of each zoom make a
-   * smooth correction field over the ground (`fieldAt`): a Gaussian-weighted
-   * average of nearby samples, over no less than a couple of the reference's
-   * pixels, so it's never comparing finer detail than the reference has.
-   * A tile's gains are that field at a lattice whose outer points lie on its
-   * edges: a function of place alone, so neighbours agree where they meet,
-   * and no seams are made.
-   */
-
-  /** `node`'s colour sample (once its reference has loaded): how its average colour differs from the reference's over its ground. */
-  sample(node) {
-    if (node.sampled || node.z <= REFERENCE_ZOOM) return;
-    let ref = node.parent;
-    while (ref && ref.z > REFERENCE_ZOOM) ref = ref.parent;
-    if (ref?.state !== 'ready') return;
-    ref.referenceThumb ??= thumbnail(ref.texture.image, ref.z - ref.iz, ref.x, ref.y, REFERENCE_THUMB);
-    const k = 2 ** (node.z - ref.z);
-    // patches about a reference pixel across (one a tile, for tiles smaller than that): every zoom sampled at the same scale on the ground
-    const cells = THREE.MathUtils.clamp(Math.round(REFERENCE_THUMB / k), 1, 8);
-    const level = this.levelOf(node.z);
-    const sub = 4; // points averaged a patch, each way
-    for (let cj = 0; cj < cells; cj++)
-      for (let ci = 0; ci < cells; ci++) {
-        const refSum = [0, 0, 0];
-        const ownSum = [0, 0, 0];
-        for (let j = 0; j < sub; j++)
-          for (let i = 0; i < sub; i++) {
-            const u = (ci + (i + 0.5) / sub) / cells;
-            const v = (cj + (j + 0.5) / sub) / cells;
-            addSample(ref.referenceThumb, REFERENCE_THUMB, (node.x - ref.x * k + u) / k, (node.y - ref.y * k + v) / k, refSum);
-            addSample(node.thumb, THUMB, u, v, ownSum);
-          }
-        const key = `${node.key}:${ci},${cj}`;
-        level.samples.delete(key); // (to the end: newest)
-        level.samples.set(key, {
-          // (where, in Web Mercator's 0 to 1: the same units at every zoom)
-          x: (node.x + (ci + 0.5) / cells) / 2 ** node.z,
-          y: (node.y + (cj + 0.5) / cells) / 2 ** node.z,
-          log: [0, 1, 2].map((c) => Math.log((refSum[c] / sub ** 2 + GAIN_FLOOR) / (ownSum[c] / sub ** 2 + GAIN_FLOOR))),
-        });
-      }
-    while (level.samples.size > MAX_SAMPLES) level.samples.delete(level.samples.keys().next().value);
-    level.version++;
-    node.sampled = true;
-  }
-
-  levelOf(z) {
-    let level = this.levels.get(z);
-    if (!level) this.levels.set(z, (level = { samples: new Map(), version: 0 }));
-    return level;
-  }
-
-  /** `node`'s gains: the correction field at its lattice, brightness and tint kept in range. Sets `gainTarget`. */
-  grade(node) {
-    const level = this.levelOf(node.z);
-    node.gainVersion = level.version;
-    if (!blends(this.options) || node.z <= REFERENCE_ZOOM || !level.samples.size) {
-      node.fieldGains = node.gainTarget = UNGRADED;
-      this.featherDirty = true;
-      return;
-    }
-    // the field's smoothing, the same on the ground at every zoom (Web Mercator units); and the samples near enough to count
-    const tile = 1 / 2 ** node.z;
-    const sigma = SMOOTH_REFERENCE_PX / (2 ** REFERENCE_ZOOM * REFERENCE_THUMB);
-    const reach = 3 * sigma;
-    const cx = (node.x + 0.5) * tile;
-    const cy = (node.y + 0.5) * tile;
-    const near = [];
-    for (const s of level.samples.values()) if (Math.abs(s.x - cx) <= reach + tile / 2 && Math.abs(s.y - cy) <= reach + tile / 2) near.push(s);
-    const n = GAIN_POINTS;
-    const gains = new Float32Array(n * n * 3);
-    const log = [0, 0, 0];
-    for (let j = 0; j < n; j++)
-      for (let i = 0; i < n; i++) {
-        const px = (node.x + i / (n - 1)) * tile;
-        const py = (node.y + j / (n - 1)) * tile;
-        let weight = PRIOR; // (toward no change)
-        log[0] = log[1] = log[2] = 0;
-        for (const s of near) {
-          const d2 = (s.x - px) ** 2 + (s.y - py) ** 2;
-          const w = Math.exp(-d2 / (2 * sigma * sigma));
-          weight += w;
-          for (let c = 0; c < 3; c++) log[c] += w * s.log[c];
-        }
-        const target = log.map((l) => Math.exp(l / weight));
-        const lum = THREE.MathUtils.clamp(0.2126 * target[0] + 0.7152 * target[1] + 0.0722 * target[2], ...GAIN_RANGE);
-        for (let c = 0; c < 3; c++) gains[(j * n + i) * 3 + c] = THREE.MathUtils.clamp(target[c], lum * (1 - TINT_RANGE), lum * (1 + TINT_RANGE));
-      }
-    node.fieldGains = node.gainTarget = gains;
-    this.featherDirty = true;
-  }
-
-  /**
-   * Drawn tiles sampled, their fields worked out again as samples near them
-   * change (a few a frame), their edges feathered again when the tiles drawn
-   * or the fields change (`changed`: tiles drawn this frame that weren't
-   * last, or the other way), and their gains eased toward all that.
-   */
-  matchColours(dt, changed) {
-    let graded = 0;
-    const ease = 1 - Math.exp(-GAIN_EASE * dt);
-    for (const node of this.drawn) {
-      if (!node.sampled) this.sample(node);
-      if (graded < GRADE_PER_FRAME && node.gainVersion !== this.levelOf(node.z).version) {
-        graded++;
-        this.grade(node);
-      }
-    }
-    if (this.snapColours) for (const node of this.drawn) if (node.gainVersion !== this.levelOf(node.z).version) this.grade(node); // (switched: all at once)
-    if (changed || this.featherDirty || this.snapColours) {
-      this.featherDirty = false;
-      const drawn = new Set(this.drawn);
-      for (const node of this.drawn) if (node.fieldGains) this.feather(node, drawn);
-    }
-    const snap = this.snapColours;
-    this.snapColours = false;
-    for (const node of this.drawn) {
-      const target = node.gainTarget;
-      if (!target || node.gainsSettled === target) continue;
-      if (snap) {
-        node.gains.set(target);
-        node.gainsSettled = target;
-        setGains(node.gainMap, node.gains);
-        continue;
-      }
-      let moving = false;
-      for (let k = 0; k < target.length; k++) {
-        const d = target[k] - node.gains[k];
-        if (Math.abs(d) > 0.003) moving = true;
-        node.gains[k] += d * ease;
-      }
-      if (!moving) {
-        node.gains.set(target);
-        node.gainsSettled = target;
-      }
-      setGains(node.gainMap, node.gains);
-    }
   }
 
   /**
    * The ground's images over tile (z, x, y), for Map → Buildings' colours: `base`, the finest
    * loaded tile with an image covering the whole of it (that one or one coarser), or null; and
    * `parts`, the finer tiles inside it drawn this frame (each over its own part of it). Nodes:
-   * their texture, gainMap, gainVersion, z, x, y.
+   * their texture, z, x, y.
    */
   imagesOver(z, x, y) {
-    const shows = (node) => node.state === 'ready' && node.texture && node.texture !== NO_IMAGE && node.gainMap;
+    const shows = (node) => node.state === 'ready' && node.texture && node.texture !== NO_IMAGE;
     const n = 2 ** ROOT_ZOOM;
     if (z < ROOT_ZOOM) return { base: null, parts: [] };
     const k = 2 ** (z - ROOT_ZOOM);
@@ -1058,103 +786,6 @@ export class Globe {
     return null;
   }
 
-  /**
-   * Edge feathering: where a tile meets a neighbour (whatever its zoom) and
-   * their colours still differ (another photo), each is shaded toward the
-   * colour halfway between them as it nears that edge, over FEATHER of its
-   * width: both meet in the middle, so a hard step becomes a gradient, and
-   * where they already agree nothing changes. Sets `gainTarget` from `fieldGains`.
-   */
-  feather(node, drawn) {
-    if (!blends(this.options)) {
-      node.gainTarget = node.fieldGains;
-      return;
-    }
-    const n = GAIN_POINTS;
-    const k = 2 ** node.z;
-    const inside = 0.5 / THUMB; // (half a thumbnail pixel in from the edge, each side)
-    // each edge: where its lattice points are (u, v from t), and which way is out
-    const edges = [
-      { at: (t) => [t, 0], out: [0, -1] }, // north
-      { at: (t) => [t, 1], out: [0, 1] }, // south
-      { at: (t) => [0, t], out: [-1, 0] }, // west
-      { at: (t) => [1, t], out: [1, 0] }, // east
-    ];
-    const logs = edges.map((edge) => {
-      const raw = [];
-      for (let i = 0; i < n; i++) {
-        const [u, v] = edge.at(i / (n - 1));
-        const ui = u - edge.out[0] * inside;
-        const vi = v - edge.out[1] * inside;
-        // Only where a coarser tile meets this one (a zoom change: another photo layer). Same-zoom
-        // neighbours are one photo layer, already continuous; and what differs across an edge may be
-        // the ground itself (a shore along it), so the neighbour isn't what's compared with.
-        const other = this.drawnAt((node.x + u + edge.out[0] * inside) / k, (node.y + v + edge.out[1] * inside) / k, drawn);
-        if (!other || other === node || other.z >= node.z) {
-          raw.push(null);
-          continue;
-        }
-        // This tile's ancestor at the neighbour's zoom shows this same ground in the neighbour's photo
-        // layer: where they differ here, that's the photos. Matched to it at the edge, this tile is
-        // continuous with the neighbour (the ancestor is, being of its layer).
-        let ancestor = node.parent;
-        while (ancestor && ancestor.z > other.z) ancestor = ancestor.parent;
-        if (ancestor?.state !== 'ready' || !ancestor.thumb) {
-          raw.push(null);
-          continue;
-        }
-        const levels = node.z - ancestor.z;
-        const kk = 2 ** levels;
-        // (this tile's colour over the ancestor's thumbnail pixel there, so both are compared at its scale)
-        const footprint = Math.min(1, kk / THUMB);
-        _own[0] = _own[1] = _own[2] = 0;
-        for (let a = -1; a <= 1; a++)
-          for (let b = -1; b <= 1; b++) {
-            const su = THREE.MathUtils.clamp(ui + (a * footprint) / 3, 0, 1);
-            const sv = THREE.MathUtils.clamp(vi + (b * footprint) / 3, 0, 1);
-            colourAt(node, su, sv, _spot);
-            for (let c = 0; c < 3; c++) _own[c] += _spot[c] / 9;
-          }
-        colourAt(ancestor, (node.x - ancestor.x * kk + ui) / kk, (node.y - ancestor.y * kk + vi) / kk, _other);
-        raw.push([0, 1, 2].map((c) => THREE.MathUtils.clamp(Math.log((_other[c] + GAIN_FLOOR) / (_own[c] + GAIN_FLOOR)), -FEATHER_MAX, FEATHER_MAX)));
-      }
-      // smoothed along the edge (a stray patch, a road along it, mustn't streak)
-      return raw.map((_, i) => {
-        const sum = [0, 0, 0];
-        let weight = 0;
-        for (let d = -2; d <= 2; d++) {
-          const r = raw[i + d];
-          if (!r) continue;
-          const w = 3 - Math.abs(d);
-          weight += w;
-          for (let c = 0; c < 3; c++) sum[c] += w * r[c];
-        }
-        return weight ? sum.map((s) => s / weight) : [0, 0, 0];
-      });
-    });
-    const gains = new Float32Array(n * n * 3);
-    const span = FEATHER * (n - 1); // lattice steps the feathering reaches in
-    for (let j = 0; j < n; j++)
-      for (let i = 0; i < n; i++) {
-        // distance in from each edge (north, south, west, east), and where along it
-        const reach = [
-          [j, i],
-          [n - 1 - j, i],
-          [i, j],
-          [n - 1 - i, j],
-        ];
-        const extra = [0, 0, 0];
-        reach.forEach(([d, along], e) => {
-          const w = THREE.MathUtils.smoothstep(1 - d / span, 0, 1);
-          if (w > 0) for (let c = 0; c < 3; c++) extra[c] += w * logs[e][along][c];
-        });
-        for (let c = 0; c < 3; c++) {
-          const g = node.fieldGains[(j * n + i) * 3 + c] * Math.exp(extra[c]);
-          gains[(j * n + i) * 3 + c] = THREE.MathUtils.clamp(g, FEATHERED_RANGE[0], FEATHERED_RANGE[1]);
-        }
-      }
-    node.gainTarget = gains;
-  }
 
   /** `node`'s ground starts at the old ground's heights (`before(u, v)`, at its uvs), easing to its own as it fades (see tileMaterial.js). */
   morphFrom(node, before) {
@@ -1257,7 +888,7 @@ export class Globe {
         return;
       }
       // not all there yet: this tile shows meanwhile, and the levels beneath it are all asked for at once
-      node.refining = this.frame; // (shown while finer tiles load to replace it: see Show Tile Status)
+      node.refining = this.frame; // (shown while finer tiles load to replace it: see Tile Status)
       for (const c of children) this.lookAhead(c, v, LOOK_AHEAD);
     }
     this.draw(node, v);
@@ -1318,14 +949,11 @@ export class Globe {
       this.buildings.setTerrain(this.options.terrain);
       this.buildings.update(v, this.heightAt(v.lat, v.lon));
     }
+    this.places?.update(v, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, (lat, lon) => this.heightAt(lat, lon));
     // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds, the buildings
     let nearest = Math.min(clouds, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);
     this.nearest = nearest;
-    const now = performance.now() / 1000;
-    const changed = this.drawn.length !== before.size || this.drawn.some((node) => !before.has(node));
-    this.matchColours(Math.min(0.1, now - (this.lastUpdate ?? now)), changed);
-    this.lastUpdate = now;
 
     // start the most wanted loads (nearest first, in view before out of it)
     this.wanted.sort((a, b) => a.priority - b.priority);
@@ -1379,12 +1007,12 @@ export class Globe {
         const levels = node.z - a.z;
         const k = 2 ** -levels;
         const transform = new THREE.Matrix3().set(k, 0, (node.x - a.x * 2 ** levels) * k, 0, k, (node.y - a.y * 2 ** levels) * k, 0, 0, 1);
-        from.push({ node: a, texture: a.texture, gainMap: a.gainMap, transform });
+        from.push({ node: a, texture: a.texture, transform });
         const k2 = 2 ** levels;
         this.morphFrom(node, (u, v) => heightIn(a, (node.x - a.x * k2 + u) / k2, (node.y - a.y * k2 + v) / k2));
       } else if (node.children?.every((c) => c.state === 'ready') && node.children.some((c) => before.has(c) || c.split)) {
         // the children joined back into it: each its quarter
-        node.children.forEach((c, i) => from.push({ node: c, texture: c.texture, transform: new THREE.Matrix3().set(2, 0, -(i & 1), 0, 2, -(i >> 1), 0, 0, 1), gainMap: c.gainMap }));
+        node.children.forEach((c, i) => from.push({ node: c, texture: c.texture, transform: new THREE.Matrix3().set(2, 0, -(i & 1), 0, 2, -(i >> 1), 0, 0, 1) }));
         this.morphFrom(node, (u, v) => {
           const i = u >= 0.5 ? 1 : 0;
           const j = v >= 0.5 ? 1 : 0;
@@ -1417,8 +1045,14 @@ export class Globe {
     };
     this.roots.forEach(walk);
     const ready = [];
+    const now = performance.now() / 1000;
     for (const node of all) {
       if ((node.state === 'loading' || node.state === 'pending') && this.frame - node.lastWanted > DROP_AFTER_FRAMES) this.unload(node);
+      else if (node.state === 'loading' && now - node.loadStarted > LOAD_TIMEOUT_S) {
+        // (stalled: dropped, and asked for again as soon as it's still wanted)
+        console.warn(`[earth] tile ${node.key}: no answer in ${LOAD_TIMEOUT_S} s, asking again`);
+        this.unload(node);
+      }
       if (node.state === 'ready') ready.push(node);
     }
     this.stats.ready = ready.length;
@@ -1476,6 +1110,33 @@ export class Globe {
    * Where world ray `ray` meets the ground: { world, ecef, lat, lon } or null.
    * Against the ellipsoid raised to the ground's height there (twice, to settle).
    */
+  /**
+   * Display → Tile Status, a click on the ground: the drawn tile under `ray` (world) asked for
+   * its next level of detail now, its four children's loads started afresh (any under way, or failed
+   * and waiting to try again, dropped first), ahead of the queue. The number of loads started.
+   */
+  retryUnder(ray, pose) {
+    const hit = this.raycast(ray, pose);
+    if (!hit || !this.drawn?.length) return 0;
+    const { lat, lon } = ecefToGeodetic(hit.ecef.x, hit.ecef.y, hit.ecef.z);
+    const node = this.drawnAt(mercatorX(angleDiff(lon, 0)), mercatorY(THREE.MathUtils.clamp(lat, -MERCATOR_MAX_LAT, MERCATOR_MAX_LAT)), new Set(this.drawn));
+    const source = IMAGERY[this.options.imagery] ?? IMAGERY.esri;
+    if (!node || node.z >= Math.max(source.maxZoom, TERRAIN_ZOOM)) return 0; // (the finest there is already)
+    let started = 0;
+    for (const child of this.childrenOf(node)) {
+      if (child.state === 'ready' || child.state === 'pending') continue;
+      if (child.state === 'loading') this.unload(child);
+      child.state = 'idle';
+      child.retryAt = 0;
+      child.lastWanted = this.frame;
+      child.priority ??= node.priority;
+      this.load(child);
+      started++;
+    }
+    console.info(`[earth] tile ${node.key}: ${started ? `asked again for ${started} of its children` : 'its children are loaded already'}`);
+    return started;
+  }
+
   raycast(ray, pose) {
     const o = _v.copy(ray.origin).applyMatrix4(pose.inverse);
     const d = _w.copy(ray.direction).transformDirection(pose.inverse);

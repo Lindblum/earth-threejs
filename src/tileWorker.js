@@ -9,12 +9,14 @@
 //              { type: 'cancel', id }
 // Message out: { id, positions, heights, center, radius, minH, maxH } | { id, error }
 //
+// Map → Location Markers: { type: 'labels', id, z, x, y, url } → { id, labels: [...] } (see placeLabels.js)
 // Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
 //   → { id, mesh: { positions, normals, uvs, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
 import { fetchTile } from './tileCache.js';
 import { edgeLoop, geodeticToEcef, tileLat, tileLon } from './geo.js';
 import { buildBuildings } from './buildingsMesh.js';
+import { placeLabels } from './placeLabels.js';
 
 const SIZE = 256; // an elevation tile's pixels a side
 const MAX_KEPT = 48; // decoded elevation tiles kept in memory (256 KB each)
@@ -322,7 +324,20 @@ async function buildings({ id, z, x, y, url, elevationUrl }) {
   self.postMessage({ id, mesh }, mesh ? [mesh.positions.buffer, mesh.normals.buffer, mesh.uvs.buffer, mesh.index.buffer] : []);
 }
 
+/** A tile's markers (see placeLabels.js). */
+async function labels({ id, z, x, y, url }) {
+  const blob = await fetchTile(url);
+  if (cancelled.delete(id)) return;
+  const list = blob ? placeLabels(new Uint8Array(await blob.arrayBuffer()), z, x, y) : [];
+  if (cancelled.delete(id)) return;
+  self.postMessage({ id, labels: list });
+}
+
 self.onmessage = async ({ data }) => {
+  if (data.type === 'labels') {
+    labels(data).catch((e) => self.postMessage({ id: data.id, error: e?.message ?? String(e) }));
+    return;
+  }
   if (data.type === 'buildings') {
     buildings(data).catch((e) => self.postMessage({ id: data.id, error: e?.message ?? String(e) }));
     return;

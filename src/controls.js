@@ -41,11 +41,10 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\nCtrl + drag: as the right button\nClick: mouse look on / off',
+      left: 'Drag: move over the Earth\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
       middle: 'Drag: look round, on the spot',
       right: 'Drag: swing round the point\n(across: turn; up / down: tilt)',
       wheel: 'Scale, about the mouse',
-      move: 'Mouse look on: turn; up / down: tilt',
     },
     keys: [
       { keys: ['W', 'A', 'S', 'D', '/', '↑', '←', '↓', '→'], action: 'Move' },
@@ -73,7 +72,7 @@ export const CONTROLS = {
   xr: XR_CONTROLS,
 };
 
-/** The controls at Location → Scale: 1:1 (the world kept at real size: what scaled moves you instead), else CONTROLS. */
+/** The controls at Display → Scale: 1:1 (the world kept at real size: what scaled moves you instead), else CONTROLS. */
 export function controlsFor(realScale) {
   if (!realScale) return CONTROLS;
   const { mk } = CONTROLS;

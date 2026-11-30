@@ -118,7 +118,7 @@ function panelWidth(title, labels, choices, sliderLabels, corner, halves = []) {
   const choiceWidth = ({ label, icon }) => textWidth(label, OPTION_FONT) + (icon ? OPTION_ICON + OPTION_ICON_GAP : 0);
   const choice = 2 * INSET + CHECK + 10 + Math.max(0, ...choices.map(choiceWidth));
   const choiceRow = 2 * OPTION_INDENT + 2 * choice + OPTION_GAP;
-  // two buttons side by side (Location's My Location and Approximate Location), no chevrons
+  // two buttons side by side (Location's My Location and IP Location), no chevrons
   const half = INSET + ICON + ICON_GAP + Math.max(0, ...halves.map(labelWidth)) + INSET;
   const halfRow = halves.length ? OPTION_INDENT + 2 * half + GAP : 0;
   const titleRow = TOGGLE + 24 + textWidth(title, TITLE_FONT) + (corner ? 24 + cornerWidth(corner) : 0);

@@ -19,125 +19,16 @@
 // colours run up it, in stripes: see buildings.js).
 
 import { Earcut } from 'three/src/extras/Earcut.js';
+import { readLayers, zigzag } from './vectorTile.js';
 import { geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.js';
 
 const SINK_M = 20; // walls carried this far below the ground under the building
 const DEFAULT_HEIGHT_M = 5; // (OpenMapTiles' own default, for a building with neither height nor levels)
 
-// --- Mapbox Vector Tile (protobuf): just what's needed for the building layer
-
-class Reader {
-  constructor(bytes) {
-    this.b = bytes;
-    this.p = 0;
-    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  }
-  varint() {
-    let v = 0;
-    let shift = 0;
-    for (;;) {
-      const byte = this.b[this.p++];
-      // (past 2^31: multiply, since JavaScript's bit operations are 32-bit)
-      v += shift < 28 ? (byte & 0x7f) << shift : (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return v;
-      shift += 7;
-    }
-  }
-  skip(type) {
-    if (type === 0) this.varint();
-    else if (type === 1) this.p += 8;
-    else if (type === 2) {
-      const n = this.varint(); // (read first: `this.p += this.varint()` would add to the p before it)
-      this.p += n;
-    }
-    else if (type === 5) this.p += 4;
-    else throw new Error(`protobuf: wire type ${type}`);
-  }
-  bytes() {
-    const n = this.varint();
-    const out = this.b.subarray(this.p, this.p + n);
-    this.p += n;
-    return out;
-  }
-  /** Each field of the message ending at `end`: f(field, wireType). */
-  fields(end, f) {
-    while (this.p < end) {
-      const key = this.varint();
-      const before = this.p;
-      f(key >> 3, key & 7);
-      if (this.p === before) this.skip(key & 7); // (not read: skipped)
-    }
-  }
-}
-
-const decoder = new TextDecoder();
-const zigzag = (n) => (n >>> 1) ^ -(n & 1);
-
-function readValue(r, end) {
-  let value = null;
-  r.fields(end, (field, type) => {
-    if (field === 1) value = decoder.decode(r.bytes());
-    else if (field === 2) (value = r.view.getFloat32(r.p, true)), (r.p += 4);
-    else if (field === 3) (value = r.view.getFloat64(r.p, true)), (r.p += 8);
-    else if (field === 4 || field === 5) value = r.varint();
-    else if (field === 6) value = zigzag(r.varint());
-    else if (field === 7) value = r.varint() !== 0;
-    else r.skip(type);
-  });
-  return value;
-}
-
-/** The tile's `building` layer: { extent, features: [{ props, geometry (command integers) }] }, or null. */
+/** The tile's `building` layer, its polygons: { extent, features: [{ props, geometry }] }, or null. */
 function buildingLayer(bytes) {
-  const r = new Reader(bytes);
-  let found = null;
-  r.fields(bytes.length, (field, type) => {
-    if (field !== 3 || type !== 2 || found) return;
-    const end = r.varint() + r.p; // (the length read first: then where it starts)
-    const start = r.p;
-    // the name first (it's usually first, but not necessarily)
-    let name = null;
-    r.fields(end, (f) => (f === 1 ? (name = decoder.decode(r.bytes())) : undefined));
-    if (name !== 'building') return void (r.p = end);
-    r.p = start;
-    const keys = [];
-    const values = [];
-    const raw = [];
-    let extent = 4096;
-    r.fields(end, (f, t) => {
-      if (f === 3) keys.push(decoder.decode(r.bytes()));
-      else if (f === 4) {
-        const e = r.varint() + r.p; // (the length read first: then where it starts)
-        values.push(readValue(r, e));
-        r.p = e;
-      } else if (f === 5) extent = r.varint();
-      else if (f === 2) {
-        const e = r.varint() + r.p; // (the length read first: then where it starts)
-        const feature = { tags: [], geometry: [], type: 0 };
-        r.fields(e, (ff, tt) => {
-          if (ff === 2 || ff === 4) {
-            const into = ff === 2 ? feature.tags : feature.geometry;
-            if (tt === 2) {
-              const pe = r.varint() + r.p; // (the length read first: then where it starts)
-              while (r.p < pe) into.push(r.varint());
-            } else into.push(r.varint());
-          } else if (ff === 3) feature.type = r.varint();
-          else r.skip(tt);
-        });
-        r.p = e;
-        raw.push(feature);
-      } else r.skip(t);
-    });
-    const features = [];
-    for (const f of raw) {
-      if (f.type !== 3) continue; // (polygons only)
-      const props = {};
-      for (let i = 0; i + 1 < f.tags.length; i += 2) props[keys[f.tags[i]]] = values[f.tags[i + 1]];
-      features.push({ props, geometry: f.geometry });
-    }
-    found = { extent, features };
-  });
-  return found;
+  const layer = readLayers(bytes, ['building']).building;
+  return layer ? { extent: layer.extent, features: layer.features.filter((f) => f.type === 3) } : null;
 }
 
 /** A polygon feature's geometry as polygons: [[outer ring, ...holes]], each ring [x0, y0, x1, y1, ...] (tile units). */

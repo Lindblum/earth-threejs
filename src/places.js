@@ -1,0 +1,323 @@
+import * as THREE from 'three';
+import { MERCATOR_MAX_LAT, angleDiff, geodeticToEcef, mercatorX, mercatorY, surfaceNormal } from './geo.js';
+import { BUILDINGS } from './sources.js';
+import { EARTH_ORDER } from './earthDepth.js';
+
+// Map → Location Markers: the names of places (countries, cities, towns,
+// villages…), peaks (with their heights) and waters on the ground, from
+// OpenFreeMap's vector tiles (OpenMapTiles' schema: see placeLabels.js, in
+// the tile worker). The tiles are taken at a zoom to suit your height over
+// the ground (a tile about TILE_PER_HEIGHT times it across: high up, coarse
+// tiles with only the countries and great cities; low down, fine ones down
+// to villages and peaks), REACH tiles each way round the point beneath you.
+// Until a tile loads, its loaded coarser tile's markers stand in.
+//
+// Every LAYOUT_EVERY frames the markers are laid out: those over the horizon
+// or out of view left out, the rest most important first (countries, then
+// states, cities, seas, towns, peaks by height, lakes, villages…), each kept
+// only if it doesn't overlap one already kept, MAX_SHOWN at most. Each is a
+// sprite the same size on screen however far (a dot and the name; a peak, a
+// triangle, the name and its height; a water, its name in italics), drawn
+// over the ground and clouds but under the hands and panels (EARTH_ORDER).
+
+const MIN_ZOOM = 2;
+const MAX_ZOOM = 14; // (OpenFreeMap's finest)
+const CIRCUMFERENCE_M = 40075016.7;
+const TILE_PER_HEIGHT = 12; // a tile about this many times your height over the ground across
+const REACH = 2; // tiles each way round the one beneath you
+const MAX_INFLIGHT = 4;
+const KEEP_TILES = 150; // loaded tiles kept (least recently wanted dropped first)
+const RETRY_S = 10;
+const LAYOUT_EVERY = 6; // frames between layouts
+const MAX_SHOWN = 80;
+const GAP_PX = 4; // between markers' boxes, at least
+const KEEP_SPRITES = 400; // sprites kept made (least recently shown dropped first)
+const DPR = 2; // the labels' canvases, this many pixels to a screen pixel (sharp on high-density screens)
+
+// importance: its class's place in this order first, then its rank
+const ORDER = ['continent', 'country', 'state', 'province', 'ocean', 'city', 'sea', 'town', 'island', 'peak', 'volcano', 'lake', 'bay', 'strait', 'lagoon', 'village', 'suburb', 'quarter', 'hamlet', 'neighbourhood', 'isolated_dwelling'];
+const importance = (l) => (ORDER.includes(l.cls) ? ORDER.indexOf(l.cls) : ORDER.length) * 1000 + (l.capital === 2 ? -500 : 0) + (l.kind === 'peak' ? -Math.min(999, (l.ele ?? 0) / 10) : l.rank);
+
+/** How a marker's drawn: its font (px), colour, dot or triangle, capitals. */
+function styleOf(l) {
+  if (l.kind === 'water') return { font: `italic 500 ${['ocean', 'sea'].includes(l.cls) ? 14 : 12.5}px`, color: '#b9dcff', mark: null };
+  if (l.kind === 'peak') return { font: '500 12px', color: '#f3e2c4', mark: 'peak' };
+  if (['continent', 'country'].includes(l.cls)) return { font: '700 14px', color: '#ffffff', mark: null, caps: true };
+  if (['state', 'province'].includes(l.cls)) return { font: '600 12px', color: '#e2e6ee', mark: null, caps: true };
+  if (l.cls === 'city') return { font: `700 ${l.capital === 2 ? 15 : 14}px`, color: '#ffffff', mark: 'dot' };
+  if (l.cls === 'town') return { font: '600 13px', color: '#f2f4f8', mark: 'dot' };
+  return { font: '500 12px', color: '#e8ecf2', mark: 'dot' };
+}
+
+const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
+
+/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. */
+function makeMarker(l) {
+  const style = styleOf(l);
+  const text = (style.caps ? l.name.toUpperCase() : l.name) + (l.kind === 'peak' && l.ele ? `  ${Math.round(l.ele).toLocaleString('en')} m` : '');
+  const font = `${style.font} ${FONT_FAMILY}`;
+  const measure = new OffscreenCanvas(1, 1).getContext('2d');
+  measure.font = font;
+  const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(style.font)[1]);
+  const textW = Math.ceil(measure.measureText(text).width);
+  const markW = style.mark ? 12 : 0; // (the dot or triangle, and the space after it)
+  const pad = 3; // (room for the text's dark edge)
+  const w = markW + textW + 2 * pad;
+  const h = Math.ceil(size * 1.4) + 2 * pad;
+  const canvas = new OffscreenCanvas(w * DPR, h * DPR);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(DPR, DPR);
+  ctx.font = font;
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  const cy = h / 2;
+  const mx = pad + 4; // the mark's middle
+  if (style.mark === 'dot') {
+    ctx.beginPath();
+    ctx.arc(mx, cy, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.fill();
+    ctx.stroke();
+  } else if (style.mark === 'peak') {
+    ctx.beginPath();
+    ctx.moveTo(mx, cy - 4.5);
+    ctx.lineTo(mx + 4.5, cy + 3.5);
+    ctx.lineTo(mx - 4.5, cy + 3.5);
+    ctx.closePath();
+    ctx.fillStyle = style.color;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.lineWidth = 1.5;
+    ctx.fill();
+    ctx.stroke();
+  }
+  const tx = pad + markW;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+  ctx.lineWidth = 3;
+  ctx.strokeText(text, tx, cy);
+  ctx.fillStyle = style.color;
+  ctx.fillText(text, tx, cy);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false });
+  const sprite = new THREE.Sprite(material);
+  // (anchored on its mark; a name without one, on its middle)
+  sprite.center.set(style.mark ? mx / w : 0.5, 0.5);
+  sprite.renderOrder = EARTH_ORDER.clear - 1; // (after the ground and clouds, before the depth's cleared for hands and panels)
+  sprite.raycast = () => {};
+  return { sprite, w, h, anchorX: style.mark ? mx : w / 2 };
+}
+
+const _p = [0, 0, 0];
+const _world = new THREE.Vector3();
+const _ndc = new THREE.Vector3();
+
+export class Places {
+  /** `ask(message)`: a job for the tile worker, { id, promise } (see Globe). `cancel(id)`. */
+  constructor(ask, cancel) {
+    this.ask = ask;
+    this.cancel = cancel;
+    this.group = new THREE.Group();
+    this.group.name = 'places';
+    this.tiles = new Map(); // "z/x/y" -> { z, x, y, state: 'idle' | 'loading' | 'ready' | 'failed', labels, lastUsed, jobId, retryAt }
+    this.markers = new Map(); // a marker's key -> { sprite, w, h, anchorX, label, ecef (THREE.Vector3), heightKnown, lastShown }
+    this.shown = [];
+    this.inflight = 0;
+    this.frame = 0;
+    this.sourcesKey = '';
+    this.template = null;
+    this.templateAsked = 0;
+  }
+
+  /** The vector tiles' URL template, asked of OpenFreeMap's TileJSON once (again after a failure, now and then). */
+  urlTemplate() {
+    if (this.template || this.asking) return this.template;
+    const now = performance.now() / 1000;
+    if (now - this.templateAsked < RETRY_S) return null;
+    this.templateAsked = now;
+    this.asking = fetch(BUILDINGS.tilejson, { credentials: 'omit' })
+      .then((r) => r.json())
+      .then((json) => (this.template = json.tiles?.[0] ?? null))
+      .catch(() => null)
+      .finally(() => (this.asking = null));
+    return null;
+  }
+
+  /**
+   * Per frame, after the Globe's own: `v` the viewer (Globe.update's), `camera`, `viewport`
+   * ({ width, height }, px), `heightAt(lat, lon)` (the ground's height, m, or null).
+   */
+  update(v, camera, viewport, heightAt) {
+    this.frame++;
+    const ground = heightAt(v.lat, v.lon) ?? 0;
+    const above = Math.max(1, v.h - ground);
+    const z = THREE.MathUtils.clamp(Math.round(Math.log2(CIRCUMFERENCE_M / (above * TILE_PER_HEIGHT))), MIN_ZOOM, MAX_ZOOM);
+    const lat = THREE.MathUtils.clamp(v.lat, -MERCATOR_MAX_LAT, MERCATOR_MAX_LAT);
+    const n = 2 ** z;
+    const cx = Math.floor(mercatorX(angleDiff(v.lon, 0)) * n);
+    const cy = Math.floor(mercatorY(lat) * n);
+    // the tiles wanted, and what stands in for each: it, or its nearest loaded coarser tile
+    const sources = new Set();
+    const template = this.urlTemplate();
+    const seen = new Set();
+    for (let dy = -REACH; dy <= REACH; dy++) {
+      const ty = cy + dy;
+      if (ty < 0 || ty >= n) continue;
+      for (let dx = -REACH; dx <= REACH; dx++) {
+        const tx = (((cx + dx) % n) + n) % n;
+        const key = `${z}/${tx}/${ty}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const tile = this.tileAt(z, tx, ty);
+        if (tile.state === 'failed' && performance.now() / 1000 >= tile.retryAt) tile.state = 'idle';
+        if (tile.state === 'idle' && template && this.inflight < MAX_INFLIGHT) this.load(tile, template);
+        if (tile.state === 'ready') sources.add(tile);
+        else
+          for (let k = 1; z - k >= MIN_ZOOM; k++) {
+            const parent = this.tiles.get(`${z - k}/${tx >> k}/${ty >> k}`);
+            if (parent?.state === 'ready') {
+              parent.lastUsed = this.frame;
+              sources.add(parent);
+              break;
+            }
+          }
+      }
+    }
+    const sourcesKey = [...sources].map((t) => `${t.z}/${t.x}/${t.y}`).join(' ');
+    if (sourcesKey !== this.sourcesKey || this.frame % LAYOUT_EVERY === 0) {
+      this.sourcesKey = sourcesKey;
+      this.layout(sources, v, camera, viewport, heightAt);
+    }
+    // the size on screen kept, whatever the Earth's scale: px over px per radian (the sprite's size at a distance of 1), undone of the Earth's scale
+    const scale = this.group.matrixWorld.getMaxScaleOnAxis() || 1;
+    for (const m of this.shown) m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1);
+    if (this.frame % 60 === 0) this.housekeep();
+  }
+
+  tileAt(z, x, y) {
+    const key = `${z}/${x}/${y}`;
+    let tile = this.tiles.get(key);
+    if (!tile) this.tiles.set(key, (tile = { z, x, y, state: 'idle', labels: null, lastUsed: this.frame }));
+    tile.lastUsed = this.frame;
+    return tile;
+  }
+
+  load(tile, template) {
+    tile.state = 'loading';
+    this.inflight++;
+    const { id, promise } = this.ask({ type: 'labels', z: tile.z, x: tile.x, y: tile.y, url: template.replace('{z}', tile.z).replace('{x}', tile.x).replace('{y}', tile.y) });
+    tile.jobId = id;
+    promise.then(
+      ({ labels }) => {
+        this.inflight--;
+        if (tile.jobId !== id) return;
+        tile.jobId = null;
+        tile.labels = labels;
+        tile.state = 'ready';
+      },
+      (e) => {
+        this.inflight--;
+        if (tile.jobId !== id) return;
+        tile.jobId = null;
+        if (e?.name === 'AbortError') return void (tile.state = 'idle');
+        console.warn(`[earth] markers ${tile.z}/${tile.x}/${tile.y} failed:`, e?.message ?? e);
+        tile.state = 'failed';
+        tile.retryAt = performance.now() / 1000 + RETRY_S;
+      },
+    );
+  }
+
+  /** The markers to show: in view, over the horizon left out, most important first, none overlapping. */
+  layout(sources, v, camera, viewport, heightAt) {
+    const candidates = [];
+    const keys = new Set();
+    this.group.updateMatrixWorld();
+    camera.updateMatrixWorld();
+    for (const tile of sources)
+      for (const label of tile.labels) {
+        // (the same place from a coarser and a finer tile: once)
+        const key = `${label.name}|${Math.round(label.lat * 2000)}|${Math.round(label.lon * 2000)}`;
+        if (keys.has(key)) continue;
+        keys.add(key);
+        let m = this.markers.get(key);
+        if (!m) this.markers.set(key, (m = { key, label, sprite: null, ecef: new THREE.Vector3(), heightKnown: false, lastShown: 0 }));
+        if (!m.heightKnown) {
+          // (stood on the ground there, once it's loaded; a peak at its own height)
+          const h = label.ele ?? heightAt(label.lat, label.lon);
+          m.heightKnown = h != null;
+          m.ecef.fromArray(geodeticToEcef(label.lat, label.lon, h ?? 0, _p));
+        }
+        // over the horizon: none of it to see
+        const up = surfaceNormal(label.lat, label.lon);
+        const facing = (v.ecef.x - m.ecef.x) * up[0] + (v.ecef.y - m.ecef.y) * up[1] + (v.ecef.z - m.ecef.z) * up[2];
+        if (facing < 0) continue;
+        // where on screen (px from the top left)
+        _world.copy(m.ecef).applyMatrix4(this.group.matrixWorld);
+        _ndc.copy(_world).applyMatrix4(camera.matrixWorldInverse);
+        if (_ndc.z > 0) continue; // (behind)
+        _ndc.copy(_world).project(camera);
+        if (Math.abs(_ndc.x) > 1.05 || Math.abs(_ndc.y) > 1.05) continue;
+        m.sx = ((_ndc.x + 1) / 2) * viewport.width;
+        m.sy = ((1 - _ndc.y) / 2) * viewport.height;
+        m.priority = importance(label);
+        candidates.push(m);
+      }
+    candidates.sort((a, b) => a.priority - b.priority);
+    const boxes = [];
+    const shown = [];
+    for (const m of candidates) {
+      if (shown.length >= MAX_SHOWN) break;
+      if (!m.sprite) Object.assign(m, makeMarker(m.label));
+      const box = { x0: m.sx - m.anchorX - GAP_PX, y0: m.sy - m.h / 2 - GAP_PX, x1: m.sx - m.anchorX + m.w + GAP_PX, y1: m.sy + m.h / 2 + GAP_PX };
+      if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+      boxes.push(box);
+      shown.push(m);
+    }
+    for (const m of this.shown) if (!shown.includes(m)) this.group.remove(m.sprite);
+    for (const m of shown) {
+      m.lastShown = this.frame;
+      m.sprite.position.copy(m.ecef);
+      if (m.sprite.parent !== this.group) this.group.add(m.sprite);
+    }
+    this.shown = shown;
+  }
+
+  /** Tiles past KEEP_TILES (least recently wanted first) and sprites past KEEP_SPRITES (least recently shown first) let go. */
+  housekeep() {
+    const tiles = [...this.tiles.values()].filter((t) => t.state !== 'loading').sort((a, b) => a.lastUsed - b.lastUsed);
+    for (const tile of tiles.slice(0, Math.max(0, tiles.length - KEEP_TILES))) this.tiles.delete(`${tile.z}/${tile.x}/${tile.y}`);
+    for (const tile of this.tiles.values()) if (tile.state === 'loading' && this.frame - tile.lastUsed > 120) this.dropLoad(tile);
+    const made = [...this.markers.values()].filter((m) => m.sprite && !this.shown.includes(m)).sort((a, b) => a.lastShown - b.lastShown);
+    for (const m of made.slice(0, Math.max(0, made.length - KEEP_SPRITES))) this.freeSprite(m);
+    // (markers of tiles let go, and not shown: forgotten)
+    if (this.markers.size > KEEP_SPRITES * 4) for (const m of [...this.markers.values()]) if (!m.sprite) this.markers.delete(m.key);
+  }
+
+  dropLoad(tile) {
+    if (tile.jobId) this.cancel(tile.jobId);
+    tile.jobId = null;
+    tile.state = 'idle';
+  }
+
+  freeSprite(m) {
+    this.group.remove(m.sprite);
+    m.sprite.material.map.dispose();
+    m.sprite.material.dispose();
+    m.sprite = null;
+  }
+
+  /** Terrain switched: markers stood on the ground again, as it now is. */
+  regroundAll() {
+    for (const m of this.markers.values()) if (m.label.ele == null) m.heightKnown = false;
+  }
+
+  dispose() {
+    for (const tile of this.tiles.values()) if (tile.jobId) this.cancel(tile.jobId);
+    for (const m of this.markers.values()) if (m.sprite) this.freeSprite(m);
+    this.markers.clear();
+    this.tiles.clear();
+  }
+}

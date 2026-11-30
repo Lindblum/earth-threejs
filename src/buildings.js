@@ -3,7 +3,6 @@ import { MERCATOR_MAX_LAT, WGS84_A, angleDiff, geodeticToEcef, mercatorX, mercat
 import { BUILDINGS, ELEVATION } from './sources.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
-import { GAIN_POINTS } from './tileMaterial.js';
 
 // Map → Buildings: OpenStreetMap's buildings as blocks (OpenFreeMap's vector
 // tiles; see buildingsMesh.js, in the tile worker), near the viewer only. The
@@ -14,15 +13,16 @@ import { GAIN_POINTS } from './tileMaterial.js';
 // Coloured by the ground's own image: each roof shows the photo from above,
 // each wall its footprint edge's colours stretched up it, in stripes. Each
 // tile's image is pasted together (GroundImage, below) from the ground's
-// tiles drawn over it, colour matched as they are, at the finest of their
+// tiles drawn over it, at the finest of their
 // sizes (to IMAGE_MAX px a side), and pasted again whenever they change (the
 // nearest first, COMPOSE_PER_FRAME a frame): as sharp as the ground beside
 // it. Until the ground under a tile has an image, plain grey blocks.
 //
 // Lit as the ground is (the Sun, the air between: see atmosphere.js), each
 // face flat: a roof as bright as the ground beside it (the photo has its
-// light already), a wall by how it faces the Sun, against level ground. Drawn in the Earth's depth range (see
-// earthDepth.js): `nearest(viewer)` says how close they come, for the Globe's.
+// light already), a wall by how it faces the Sun, against level ground.
+// Drawn in the Earth's depth range (see earthDepth.js): `nearest(viewer)`
+// says how close they come, for the Globe's.
 
 const RANGE_M = 3000; // tiles nearer than this (at their nearest) are loaded and drawn
 const MAX_HEIGHT_M = 6000; // above the ground: higher, none drawn (or loaded)
@@ -110,9 +110,8 @@ function buildingMaterial() {
 
 // GroundImage: a tile's ground image pasted together, in one render into its
 // own target: a quad for each ground tile, the coarse one covering it all
-// first, the finer ones drawn over their parts of it. Each looks its image up
-// as tileMaterial.js does (times its colour-matching gains), and is stored
-// sRGB-encoded by hand (8 bits, without banding in the shadows).
+// first, the finer ones drawn over their parts of it. Stored sRGB-encoded by
+// hand (8 bits, without banding in the shadows).
 
 const pasteVertex = /* glsl */ `
 uniform vec4 rect; // where the quad goes in the tile: x, y (from the north-west), width, height
@@ -127,14 +126,9 @@ void main() {
 const pasteFragment = /* glsl */ `
 uniform sampler2D map;
 uniform mat3 mapTransform; // the ground tile's uvs into its image (part of a coarser one)
-uniform sampler2D gainMap;
 varying vec2 vTile;
-const float GAIN_POINTS = ${GAIN_POINTS}.0;
 void main() {
-  vec3 uvw = vec3(vTile, 1.0);
-  vec2 g = (vTile * (GAIN_POINTS - 1.0) + 0.5) / GAIN_POINTS;
-  vec3 gain = exp2((texture2D(gainMap, g).rgb * 255.0 - 128.0) / 32.0);
-  vec3 c = clamp(texture2D(map, (mapTransform * uvw).xy).rgb * gain, 0.0, 1.0);
+  vec3 c = clamp(texture2D(map, (mapTransform * vec3(vTile, 1.0)).xy).rgb, 0.0, 1.0);
   gl_FragColor = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
 }
 `;
@@ -156,7 +150,7 @@ class GroundImage {
       const material = new THREE.ShaderMaterial({
         vertexShader: pasteVertex,
         fragmentShader: pasteFragment,
-        uniforms: { rect: { value: new THREE.Vector4() }, local: { value: new THREE.Matrix3() }, map: { value: null }, mapTransform: { value: new THREE.Matrix3() }, gainMap: { value: null } },
+        uniforms: { rect: { value: new THREE.Vector4() }, local: { value: new THREE.Matrix3() }, map: { value: null }, mapTransform: { value: new THREE.Matrix3() } },
         depthTest: false,
         depthWrite: false,
       });
@@ -189,7 +183,6 @@ class GroundImage {
       node.texture.updateMatrix();
       u.map.value = node.texture;
       u.mapTransform.value.copy(node.texture.matrix);
-      u.gainMap.value = node.gainMap;
       mesh.renderOrder = i;
       this.scene.add(mesh);
     };
@@ -330,7 +323,7 @@ export class Buildings {
       // its ground image: pasted again if what's drawn beneath has changed
       const ground = this.imagesOver(z, tile.x, tile.y);
       if (!ground.base) continue;
-      const key = [ground.base, ...ground.parts].map((n) => `${n.z}/${n.x}/${n.y}:${n.texture.id}:${n.gainVersion}`).join(' ');
+      const key = [ground.base, ...ground.parts].map((n) => `${n.z}/${n.x}/${n.y}:${n.texture.id}`).join(' ');
       if (key !== tile.groundKey) stale.push({ tile, ground, key, distance: tile.distance });
     }
     stale.sort((a, b) => a.distance - b.distance);
