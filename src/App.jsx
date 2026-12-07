@@ -28,6 +28,9 @@ import {
   VIEW_TOGGLE,
   VOLUME,
   XR_VIEWS,
+  STEREO_CONVERGENCE,
+  STEREO_DEPTH,
+  SCREEN_STEREO_VIEWS,
   availableViews,
   menuItems,
   optionsPanel,
@@ -57,7 +60,8 @@ import { Flight, heightFor } from './flight.js';
 // How the display settings work:
 //   Background (Solid / Skybox / Passthrough): what is behind the globe. Changes live.
 //   View: picks from the views this device supports (see menu.js):
-//     Normal and 3D: SBS (half side-by-side, for 3D TVs) are windowed.
+//     Normal and 3D: SBS (Half, for 3D TVs; Full, for phone viewers like
+//     Cardboard) are windowed; 3D Depth and 3D Convergence set their eyes.
 //     The XR views start a session, only from a tap, as browsers require.
 //
 // XR: HMD Stereo (headsets) starts an AR session where supported (so every
@@ -110,6 +114,7 @@ const MAP_KEY = 'earth.map';
 const MAP_VERSION = 2; // (the saved Map settings' format)
 const ACCESSIBILITY_KEY = 'earth.accessibility';
 const XR_RESOLUTION_KEY = 'earth.xrResolution';
+const STEREO_KEY = 'earth.stereo';
 const VSYNC_KEY = 'earth.vsync';
 const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
@@ -129,6 +134,15 @@ function loadMap() {
     constellations: saved.constellations === true,
     detail: snapToSlider(DETAIL, saved.detail),
     tileMemory: snapToSlider(TILE_MEMORY, saved.tileMemory ?? (isHeadsetBrowser() ? 350 : TILE_MEMORY.default)),
+  };
+}
+
+/** Display → 3D Depth and 3D Convergence: { stereoDepth, stereoConvergence }. */
+function loadStereo() {
+  const saved = loadSetting(STEREO_KEY, {}) ?? {};
+  return {
+    stereoDepth: snapToSlider(STEREO_DEPTH, saved.stereoDepth),
+    stereoConvergence: snapToSlider(STEREO_CONVERGENCE, saved.stereoConvergence),
   };
 }
 
@@ -173,6 +187,7 @@ function useViewerState() {
   const [tileStatus, setTileStatus] = useKept(TILE_STATUS_KEY, loadSetting(TILE_STATUS_KEY, false) === true);
   const [xrResolution, setXRResolution] = useKept(XR_RESOLUTION_KEY, snapToSlider(XR_RESOLUTION, loadSetting(XR_RESOLUTION_KEY, null)));
   const [xrResolutionActive, setXRResolutionActive] = useState(null);
+  const [stereo, setStereo] = useKept(STEREO_KEY, loadStereo()); // { stereoDepth, stereoConvergence }
   useEffect(() => setXRViewportScale(xrResolution, xrResolutionActive), [xrResolution, xrResolutionActive]);
   const [scale, setScale] = useState(START_SCALE);
   const [realScale, setRealScale] = useKept(SCALE_KEY, loadSetting(SCALE_KEY, false) === true);
@@ -241,6 +256,8 @@ function useViewerState() {
       toggleControllerGuide: () => setAccessibility((a) => ({ ...a, controllerGuide: !a.controllerGuide })),
       setXRResolution: (v) => setXRResolution(snapToSlider(XR_RESOLUTION, v)),
       toggleVSync: () => setVSync((v) => !v),
+      setStereoDepth: (v) => setStereo((s) => ({ ...s, stereoDepth: snapToSlider(STEREO_DEPTH, v) })),
+      setStereoConvergence: (v) => setStereo((s) => ({ ...s, stereoConvergence: snapToSlider(STEREO_CONVERGENCE, v) })),
       setXRResolutionActive,
       setKeepXRPose,
     }),
@@ -264,6 +281,7 @@ function useViewerState() {
     groups,
     dropdowns,
     ...accessibility,
+    ...stereo,
     textSizeDragged,
     vsync,
     xrResolution,
@@ -550,7 +568,7 @@ function MenuList({ items, onSelect }) {
     if (item.slider) {
       const { min, max, step, value } = item.slider;
       return (
-        <label key={item.id} className="menu-btn menu-slider" title={item.title}>
+        <label key={item.id} className={`menu-btn menu-slider${item.disabled ? ' disabled' : ''}`} title={item.title}>
           <Icon name={item.icon} />
           <Label text={item.label} />
           <input
@@ -559,6 +577,7 @@ function MenuList({ items, onSelect }) {
             max={max}
             step={step}
             value={value}
+            disabled={item.disabled}
             aria-label={splitLabel(item.label).name}
             data-id={item.id}
             onChange={(e) => onSelect(slideId(item.id, Number(e.target.value)))}
@@ -689,10 +708,10 @@ function Hud({ panels, onSelect, error, sbs, resizable }) {
   const panelProps = { panels, onSelect, error, size: resizable ? size : null, onResize: resizable ? setSize : null };
   if (!sbs) return <HudPanel {...panelProps} panelRef={panel} />;
   return (
-    <div className="sbs-eyes" ref={panel}>
+    <div className={`sbs-eyes ${sbs}`} ref={panel}>
       {[0, 1].map((eye) => (
         <div key={eye} className="sbs-eye" aria-hidden={eye === 1 || undefined}>
-          <HudPanel {...panelProps} stretch={2} />
+          <HudPanel {...panelProps} stretch={sbs === 'half' ? 2 : 1} />
         </div>
       ))}
     </div>
@@ -1202,6 +1221,8 @@ export default function App() {
     else if (id === 'detail') actions.setMap({ detail: snapToSlider(DETAIL, value) });
     else if (id === 'tileMemory') actions.setMap({ tileMemory: snapToSlider(TILE_MEMORY, value) });
     else if (id === 'xrResolution') actions.setXRResolution(value);
+    else if (id === 'stereoDepth') actions.setStereoDepth(value);
+    else if (id === 'stereoConvergence') actions.setStereoConvergence(value);
   };
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
@@ -1297,7 +1318,7 @@ export default function App() {
           </XROverlay>
         )
       ) : (
-        <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={state.view === 'sbs'} resizable />
+        <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
       )}
     </>
   );

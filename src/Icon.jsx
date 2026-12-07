@@ -60,6 +60,29 @@ const monitorSbs = monitor.replace(
 </svg>`,
 );
 
+// 3D: SBS (Full): the split screen with a whole, unsqueezed eye in each half
+const monitorSbsFull = monitor.replace(
+  '</svg>',
+  `<path d="M12 6v8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+<circle cx="7.4" cy="10.25" r="2.4" stroke="currentColor" stroke-width="1.5"/>
+<circle cx="16.6" cy="10.25" r="2.4" stroke="currentColor" stroke-width="1.5"/>
+</svg>`,
+);
+
+// 3D Depth: two frames offset, one before the other (the two eyes' views), as grid-game-threejs draws it
+const stereoDepth = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<path d="M4.57 7.87H14.48V17.78H4.57Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+<path d="M9.52 7.87V5.4H19.43V15.3H14.48" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.55"/>
+</svg>`;
+
+// 3D Convergence: two eyes' lines of sight meeting at a point, as grid-game-threejs draws it
+const stereoConvergence = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<circle cx="6.63" cy="18.19" r="1.44" stroke="currentColor" stroke-width="1.5"/>
+<circle cx="17.37" cy="18.19" r="1.44" stroke="currentColor" stroke-width="1.5"/>
+<path d="M7.25 16.54 12 5.81l4.75 10.73" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="12" cy="5.81" r="1.03" fill="currentColor"/>
+</svg>`;
+
 const phone = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <rect x="6.75" y="2.75" width="10.5" height="18.5" rx="2" stroke="currentColor" stroke-width="1.5"/>
 <path d="M10.75 18.25h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -191,6 +214,9 @@ const ICONS = {
   monitor,
   display,
   monitorSbs,
+  monitorSbsFull,
+  stereoDepth,
+  stereoConvergence,
   phone,
   phoneViewer,
   // a dropdown, closed and open, and the chosen option in its list

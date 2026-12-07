@@ -77,16 +77,19 @@ export const SOLID_BACKGROUND = '#242424';
  * Options → View, in list order. Normal and the 3D views are windowed; the
  * rest are XR sessions. Phones get the phone views, headsets the HMD one.
  */
-export const VIEWS = ['normal', 'sbs', 'hmd', 'phoneAR', 'phoneViewer'];
+export const VIEWS = ['normal', 'sbs', 'sbsFull', 'hmd', 'phoneAR', 'phoneViewer'];
 export const XR_VIEWS = ['hmd', 'phoneAR', 'phoneViewer'];
+/** The windowed stereo views (see SideBySide.jsx): 3D Depth and 3D Convergence set their eyes. */
+export const SCREEN_STEREO_VIEWS = ['sbs', 'sbsFull'];
 const VIEW_LABELS = {
   normal: 'Normal',
-  sbs: '3D: SBS',
+  sbs: '3D: SBS (Half)',
+  sbsFull: '3D: SBS (Full)',
   hmd: 'XR: HMD Stereo',
   phoneAR: 'XR: Phone AR',
   phoneViewer: 'XR: Phone Viewer',
 };
-const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
+const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
 
 /**
  * The views this device can show. `env`: { phone, headset, xrSupported }.
@@ -94,7 +97,7 @@ const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', hmd: 'vr', phoneAR: '
  */
 export function availableViews(env) {
   return VIEWS.filter((view) => {
-    if (view === 'sbs') return !env.headset;
+    if (SCREEN_STEREO_VIEWS.includes(view)) return !env.headset;
     if (view === 'hmd') return !env.phone && env.xrSupported;
     if (view === 'phoneAR' || view === 'phoneViewer') return env.phone;
     return true;
@@ -153,7 +156,17 @@ export function parseSlide(slide) {
 export const slideEndId = (id) => `${SLIDE_END_PREFIX}${id}`;
 export const parseSlideEnd = (id) => (id?.startsWith(SLIDE_END_PREFIX) ? id.slice(SLIDE_END_PREFIX.length) : null);
 
+/** Display → 3D Depth: the eyes' separation, a share of the usual 64 mm, 0 (flat) to 200%. */
+export const STEREO_DEPTH = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 });
+
+/**
+ * Display → 3D Convergence: how far away, in metres, things sit at the
+ * screen's depth; nearer ones come out of it, farther ones go behind.
+ */
+export const STEREO_CONVERGENCE = Object.freeze({ min: 0.5, max: 20, step: 0.5, default: 10 });
+
 const percent = (v) => `${Math.round(v * 100)}%`;
+const metres = (v) => `${v.toFixed(1)} m`;
 
 /**
  * A dropdown: the button shows the current choice, and when it is open
@@ -244,7 +257,7 @@ export function menuItems(state, env) {
     group('location', 'Location', 'location', ['locationInfo', 'search', ['myLocation', 'approximate']]),
     group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'locationMarkers', 'clouds', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
     controls,
-    group('display', 'Display', 'display', ['view', 'background', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
     // at the foot: the stats (Display → Stats), read-only, in a well
     ...(state.infoWell?.length ? [{ id: 'infoWell', well: state.infoWell }] : []),
@@ -255,8 +268,28 @@ const imageryIcon = (id) => (IMAGERY[id].group === 'photo' ? 'satellite' : 'map'
 
 function settingsById(state, env) {
   const xrMissing = !env.views.some((view) => XR_VIEWS.includes(view));
+  const screenStereo = SCREEN_STEREO_VIEWS.includes(state.view);
+  const inXRView = XR_VIEWS.includes(state.view);
   const search = state.search ?? { text: '', status: null, results: [] };
   const items = [
+    {
+      id: 'stereoDepth',
+      label: `3D Depth: ${percent(state.stereoDepth)}`,
+      icon: 'stereoDepth',
+      slider: { ...STEREO_DEPTH, value: state.stereoDepth },
+      disabled: !screenStereo,
+      title: screenStereo ? 'How far apart the eyes are: more for stronger 3D, 0% for flat' : 'Needs a 3D View Mode',
+    },
+    {
+      id: 'stereoConvergence',
+      label: `3D Convergence: ${metres(state.stereoConvergence)}`,
+      icon: 'stereoConvergence',
+      slider: { ...STEREO_CONVERGENCE, value: state.stereoConvergence },
+      disabled: !screenStereo,
+      title: screenStereo
+        ? "The distance that sits at the screen's depth: nearer comes out of the screen, farther goes behind it"
+        : 'Needs a 3D View Mode',
+    },
     // where you are: read-only, in a well (as grid-game-threejs's Debug → Performance)
     { id: 'locationInfo', well: state.locationInfo ?? [] },
     {
@@ -419,7 +452,8 @@ function settingsById(state, env) {
       label: `XR Resolution: ${percent(state.xrResolution)}${state.xrResolutionActive != null && state.xrResolution !== state.xrResolutionActive ? ' (on release)' : ''}`,
       icon: 'xrResolution',
       slider: { ...XR_RESOLUTION, value: state.xrResolution },
-      title: "The headset's resolution: lower draws faster",
+      disabled: !inXRView,
+      title: inXRView ? "The headset's resolution: lower draws faster" : 'Needs an XR View Mode',
     },
     {
       id: 'volume',
@@ -453,7 +487,7 @@ function settingsById(state, env) {
 
 /** Why this device can't show `view` (see availableViews). */
 function viewUnavailableReason(view, env) {
-  if (view === 'sbs') return "A headset's browser can't show 3D: SBS";
+  if (SCREEN_STEREO_VIEWS.includes(view)) return `A headset's browser can't show ${VIEW_LABELS[view]}`;
   if (view === 'phoneAR' || view === 'phoneViewer') return 'Needs a phone';
   if (env.phone) return 'Needs a headset';
   return env.checking ? 'Checking for WebXR…' : "WebXR isn't available here. Open the page in a headset browser over HTTPS for XR.";
@@ -474,7 +508,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, clouds: flag, nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, clouds: flag, nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10 };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -491,6 +525,8 @@ function labelSets(env) {
   labels.add(`Vibration: ${percent(VIBRATION.max)}`);
   labels.add(`Volume: ${percent(VOLUME.max)}`);
   labels.add(`XR Resolution: ${percent(XR_RESOLUTION.max)} (on release)`);
+  labels.add(`3D Depth: ${percent(STEREO_DEPTH.max)}`);
+  labels.add(`3D Convergence: ${metres(STEREO_CONVERGENCE.max)}`);
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   return { labels: [...labels], sliderNames: [...sliderNames], halves: [...halves] };
 }

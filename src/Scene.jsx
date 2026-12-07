@@ -7,7 +7,7 @@ import { GazeReticle } from './Gaze.jsx';
 import { ControllerGuide } from './ControllerGuide.jsx';
 import { XRPanel } from './XRMenuPanel.jsx';
 import { Probes, useControllers } from './Grab.jsx';
-import { SOLID_BACKGROUND } from './menu.js';
+import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND } from './menu.js';
 import { FramePacing } from './FramePacing.jsx';
 import { PhoneStereoCameraFeed, PhoneStereoXR } from './PhoneStereo.jsx';
 import { SideBySide } from './SideBySide.jsx';
@@ -200,7 +200,9 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       )}
       <FramePacing seeThrough={false} vsync={state.vsync} />
       <RestoreViewAfterXR />
-      {state.view === 'sbs' && !immersive && <SideBySide />}
+      {SCREEN_STEREO_VIEWS.includes(state.view) && !immersive && (
+        <SideBySide full={state.view === 'sbsFull'} depth={state.stereoDepth} convergence={state.stereoConvergence} />
+      )}
       {phoneStereo && <PhoneStereoXR />}
       {phoneStereo && state.passthrough && (
         <PhoneStereoCameraFeed onUnavailable={(reason) => console.warn(`[earth] no per-eye camera image (${reason}); the browser's camera view shows behind instead`)} />
