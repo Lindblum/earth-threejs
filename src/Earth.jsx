@@ -464,7 +464,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       pose.scaleAbout(pivot, Math.exp(zoom * KEY_ZOOM * boost * dt));
       onScale?.(pose.scale);
     }
-  });
+  }, -1); // (before the Earth's frame, which keeps the head out of the ground: so it has the last word, however these remount)
 
   return null;
 }

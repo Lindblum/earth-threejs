@@ -6,6 +6,9 @@ import { makeClouds } from './clouds.js';
 import { TileStatus } from './tileStatus.js';
 import { Buildings } from './buildings.js';
 import { Places } from './places.js';
+import { Wind } from './wind.js';
+import { Rain } from './rain.js';
+import { Borders } from './borders.js';
 import { FADE_S, endFade, fadeFrom, setLights, tileMaterial } from './tileMaterial.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
@@ -263,7 +266,7 @@ export class Globe {
     this.root.matrixAutoUpdate = false;
     this.base = baseGlobe();
     this.root.add(this.base);
-    this.groundCapture = new GroundCapture(); // (the ground round the viewer's heights, for the clouds)
+    this.groundCapture = new GroundCapture(); // (the ground round the viewer's heights, for the clouds and precipitation)
     this.shared = sharedGeometry(SEGMENTS);
     this.loop = edgeLoop(SEGMENTS);
     this.options = { imagery: 'esri', terrain: true, detail: 1, maxTiles: 450 };
@@ -281,8 +284,9 @@ export class Globe {
       else job.resolve(data);
     };
     this.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    // (a headset's memory is tighter: the smaller cloud map)
-    this.cloudWidth = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent) ? 2048 : 4096;
+    // (a headset's memory is tighter: the smaller cloud map, fewer wind streaks on a coarser grid)
+    this.light = /OculusBrowser|Quest|Pico|Wolvic/i.test(navigator.userAgent);
+    this.cloudWidth = this.light ? 2048 : 4096;
     this.stats = { drawn: 0, ready: 0, loading: 0, deepest: 0 };
     this.fading = new Map(); // node -> { start, from: [nodes] }: tiles fading in from what they replaced
     this.imageryVersion = 0; // goes up as the imagery source changes; each tile's image is of one (see switchImagery)
@@ -309,6 +313,9 @@ export class Globe {
     if (was.terrain !== this.options.terrain) (this.reset(), this.places?.regroundAll());
     else if (was.imagery !== this.options.imagery) this.switchImagery();
     if (Boolean(this.options.clouds) !== Boolean(this.clouds)) this.showClouds(this.options.clouds);
+    if ((this.options.wind ?? 'off') !== (this.wind?.mode ?? 'off')) this.showWind(this.options.wind ?? 'off');
+    if (Boolean(this.options.rain) !== Boolean(this.rain)) this.showRain(this.options.rain);
+    if (Boolean(this.options.borders) !== Boolean(this.borders)) this.showBorders(this.options.borders);
     if (Boolean(this.options.tileStatus) !== Boolean(this.tileStatus)) this.showTileStatus(this.options.tileStatus);
     if (Boolean(this.options.buildings) !== Boolean(this.buildings)) this.showBuildings(this.options.buildings);
     if (Boolean(this.options.locationMarkers) !== Boolean(this.places)) this.showPlaces(this.options.locationMarkers);
@@ -426,12 +433,54 @@ export class Globe {
   /** Map → Clouds: the cloud shell shown or taken away. */
   showClouds(on) {
     if (on && !this.clouds) {
-      this.clouds = makeClouds(this.cloudWidth, (url) => this.analyseClouds(url), this.groundCapture.uniforms);
+      this.clouds = makeClouds(this.cloudWidth, (url) => this.analyseClouds(url), this.groundCapture.uniforms, (message) => {
+        const job = this.ask({ type: 'cloudPatch', ...message });
+        this.cloudPatchJob = job.id;
+        return job.promise;
+      });
       this.root.add(this.clouds);
     } else if (!on && this.clouds) {
       this.root.remove(this.clouds);
       this.clouds.userData.dispose();
       this.clouds = null;
+      if (this.cloudPatchJob) this.cancelJob(this.cloudPatchJob);
+    }
+  }
+
+  /** Map → Wind: 'off', 'surface' or 'all' (heights): the streaks (see wind.js) made, or taken away. */
+  showWind(mode) {
+    if (this.wind) {
+      this.root.remove(this.wind.group);
+      this.wind.dispose();
+      this.wind = null;
+    }
+    if (mode === 'surface' || mode === 'all') {
+      this.wind = new Wind(mode, (message) => this.ask(message), (id) => this.cancelJob(id), this.light);
+      this.root.add(this.wind.group);
+    }
+  }
+
+  /** Map → Precipitation: the rain and snow (see rain.js), shown or taken away. */
+  showRain(on) {
+    if (on && !this.rain) {
+      this.rain = new Rain((message) => this.ask(message), (id) => this.cancelJob(id), this.groundCapture.uniforms, this.light);
+      this.root.add(this.rain.group);
+    } else if (!on && this.rain) {
+      this.root.remove(this.rain.group);
+      this.rain.dispose();
+      this.rain = null;
+    }
+  }
+
+  /** Map → Country Borders: the lines between countries (see borders.js), shown or taken away. */
+  showBorders(on) {
+    if (on && !this.borders) {
+      this.borders = new Borders();
+      this.root.add(this.borders.group);
+    } else if (!on && this.borders) {
+      this.root.remove(this.borders.group);
+      this.borders.dispose();
+      this.borders = null;
     }
   }
 
@@ -588,6 +637,9 @@ export class Globe {
 
   dispose() {
     this.showClouds(false);
+    this.showWind('off');
+    this.showRain(false);
+    this.showBorders(false);
     this.showTileStatus(false);
     this.showBuildings(false);
     this.showPlaces(false);
@@ -934,7 +986,12 @@ export class Globe {
       pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1),
     };
     this.viewer = v;
-    const clouds = this.clouds?.userData.follow(v.h) ?? Infinity;
+    const clouds = this.clouds?.userData.follow(v) ?? Infinity;
+    const now = performance.now() / 1000;
+    const dt = this.lastUpdate ? now - this.lastUpdate : 0;
+    this.lastUpdate = now;
+    this.wind?.update(v, dt, (lat, lon) => this.heightAt(lat, lon));
+    this.borders?.update(v, (lat, lon) => this.surfaceAt(lat, lon)); // (over whichever is higher: the tile drawn there, or a finer one loaded)
     const before = new Set(this.drawn ?? []);
     for (const node of before) if (node.mesh) node.mesh.visible = false;
     this.drawn = [];
@@ -951,7 +1008,7 @@ export class Globe {
     }
     this.places?.update(v, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, (lat, lon) => this.heightAt(lat, lon));
     // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds, the buildings
-    let nearest = Math.min(clouds, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
+    let nearest = Math.min(clouds, this.rain?.update(v) ?? Infinity, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);
     this.nearest = nearest;
 
@@ -988,6 +1045,8 @@ export class Globe {
     this.stats.drawn = this.drawn.length;
     this.stats.loading = this.loading.size;
     this.stats.deepest = this.drawn.reduce((m, n) => Math.max(m, n.z), 0);
+    this.stats.wind = this.wind?.status ?? null; // (the GFS run shown, or how it's going)
+    this.stats.rain = this.rain?.status ?? null;
   }
 
   /**
@@ -1065,9 +1124,9 @@ export class Globe {
       if (node.children && this.frame - node.lastUsed > 600 && node.children.every((c) => c.state === 'idle' && !c.children)) node.children = null;
   }
 
-  /** The tiles' heights round the viewer, for the clouds (now and then, with them on): after update, `scene` the one the Earth's in. */
+  /** The tiles' heights round the viewer, for the clouds and precipitation (now and then, with either on): after update, `scene` the one the Earth's in. */
   captureGround(scene, pose) {
-    if (this.clouds && this.viewer) this.groundCapture.update(this.renderer, scene, this.viewer, pose, performance.now() / 1000);
+    if ((this.clouds || this.rain) && this.viewer) this.groundCapture.update(this.renderer, scene, this.viewer, pose, performance.now() / 1000);
   }
 
   /** The ground's height (m above the ellipsoid) at (lat, lon), from the finest loaded tile there; null if none. */

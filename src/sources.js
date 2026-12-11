@@ -104,14 +104,81 @@ export const CLOUDS = {
   url: (width) =>
     `https://nowcoast.noaa.gov/geoserver/satellite/wms?service=WMS&version=1.3.0&request=GetMap&layers=global_longwave_imagery_mosaic&styles=&crs=EPSG:4326&bbox=-90,-180,90,180&width=${width}&height=${width / 2}&format=image/png&transparent=true`,
   refreshS: 1200, // asked again this often (a new mosaic each hour)
-  credit: 'Clouds: NOAA GMGSI infrared (GOES, Meteosat, Himawari) via nowCOAST',
+  credit: 'Clouds: NOAA GMGSI infrared (GOES, Meteosat, Himawari) via nowCOAST, NASA GIBS (GOES, Himawari), EUMETSAT (Meteosat MTG)',
+};
+
+/**
+ * Map → Clouds, in detail round the viewer: one geostationary satellite's
+ * own infrared (1 to 2 km, every 10 minutes), whichever's nearest overhead
+ * there (`lon`: the longitude it hangs over). Each WMS image, `url(bbox, w,
+ * h)` (bbox [south, west, north, east], degrees), is turned into temperatures
+ * in the tile worker: GIBS's by its palette (`colormap`), Meteosat's grey
+ * linearly (`grey`: K = a + b × grey, fitted against GOES-East where both see).
+ * `bounds`: [south, west, north, east] the service covers (else the world).
+ * `timed`: asked for a time (`url`'s fourth argument, ISO), one for every
+ * piece of the patch: GIBS's latest isn't always the same from one request to
+ * the next. Its images are out some 40 minutes after they're taken.
+ */
+const gibsWms = (layer) => (bbox, w, h, time) =>
+  `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=EPSG:4326&FORMAT=image/png&STYLES=&LAYERS=${layer}&BBOX=${bbox.join(',')}&WIDTH=${w}&HEIGHT=${h}&TIME=${time}`;
+const GIBS_IR_COLORMAP = 'https://gibs.earthdata.nasa.gov/colormaps/v1.3/Clean_Longwave_Infrared_Window_Band.xml';
+export const CLOUD_DETAIL = {
+  refreshS: 600,
+  sources: [
+    { id: 'goesWest', lon: -137.2, url: gibsWms('GOES-West_ABI_Band13_Clean_Infrared'), colormap: GIBS_IR_COLORMAP, timed: true },
+    { id: 'goesEast', lon: -75.2, url: gibsWms('GOES-East_ABI_Band13_Clean_Infrared'), colormap: GIBS_IR_COLORMAP, timed: true },
+    {
+      id: 'mtg',
+      lon: 0,
+      url: (bbox, w, h) =>
+        `https://view.eumetsat.int/geoserver/wms?service=WMS&version=1.3.0&request=GetMap&crs=EPSG:4326&format=image/png&layers=mtg_fd:ir105_hrfi&styles=mtg_fd_ir105_hrfi_grayscale&bbox=${bbox.join(',')}&width=${w}&height=${h}`,
+      grey: [302.45, -0.413],
+      bounds: [-70, -70, 70, 70],
+    },
+    { id: 'himawari', lon: 140.7, url: gibsWms('Himawari_AHI_Band13_Clean_Infrared'), colormap: GIBS_IR_COLORMAP, timed: true },
+  ],
+};
+
+/**
+ * Map → Wind: NOAA's GFS forecast (the analysis and its 3-hourly steps, four
+ * runs a day) from its public bucket on AWS, which allows byte ranges from any
+ * page: each field's range is read from the run's .idx file. `levels`: the
+ * 10 m wind and pressure levels (hPa) with their standard heights (m).
+ */
+export const WIND = {
+  bucket: 'https://noaa-gfs-bdp-pds.s3.amazonaws.com',
+  levels: [
+    { name: '10 m above ground', heightM: 0 },
+    { name: '925 mb', hPa: 925 },
+    { name: '850 mb', hPa: 850 },
+    { name: '700 mb', hPa: 700 },
+    { name: '500 mb', hPa: 500 },
+    { name: '300 mb', hPa: 300 },
+    { name: '250 mb', hPa: 250 },
+    { name: '200 mb', hPa: 200 },
+  ],
+  refreshS: 1800,
+  credit: 'Wind: NOAA GFS via AWS Open Data',
+};
+
+/** Map → Precipitation: GFS's rain and snow at the hour, from the same bucket and run as the wind (see tileWorker.js rain). */
+export const RAIN = {
+  bucket: WIND.bucket,
+  refreshS: 1800,
+  credit: 'Precipitation: NOAA GFS via AWS Open Data',
+};
+
+/** Map → Country Borders: Natural Earth's 1:10m countries, as TopoJSON (world-atlas); the borders are the arcs two countries share. */
+export const BORDERS = {
+  url: 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-10m.json',
+  credit: 'Borders: Natural Earth',
 };
 
 /** Who to credit for what's showing (each source's own credit line), one line. */
-export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false, markers = false) {
+export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false, markers = false, wind = false, borders = false, rain = false) {
   // (Buildings and Location Markers: both OpenFreeMap's tiles, one credit)
   const openFreeMap = buildings || markers ? BUILDINGS.credit.replace(/^Buildings/, buildings && markers ? 'Buildings, markers' : buildings ? 'Buildings' : 'Markers') : null;
-  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, openFreeMap, clouds ? CLOUDS.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
+  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, openFreeMap, borders ? BORDERS.credit : null, clouds ? CLOUDS.credit : null, wind && rain ? WIND.credit.replace(/^Wind/, 'Wind, precipitation') : wind ? WIND.credit : rain ? RAIN.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

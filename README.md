@@ -22,7 +22,10 @@ npm run preview    # the build, on http://localhost:5277
 | Maps | OpenStreetMap, Esri Streets / Topo / Ocean / Physical, National Geographic, OpenTopoMap, USGS Topo |
 | Imagery dates | Esri's citations service, shown under the location |
 | Night Lights | NASA [Black Marble](https://earthobservatory.nasa.gov/features/NightLights) 2016 (VIIRS, cloud-free annual composite, 500 m) via [GIBS](https://gibs.earthdata.nasa.gov), to zoom 8: on each tile, lit from just after sunset |
-| Clouds | NOAA GMGSI infrared mosaic via [nowCOAST](https://nowcoast.noaa.gov), hourly; cloud-top heights from infrared temperature, drawn as stacked shells |
+| Clouds | NOAA GMGSI infrared mosaic via [nowCOAST](https://nowcoast.noaa.gov), hourly, for the world; round you, finer (1 to 2 km, every 10 minutes), the nearest geostationary satellite's own infrared: GOES-East, GOES-West and Himawari via [GIBS](https://gibs.earthdata.nasa.gov), Meteosat MTG via [EUMETSAT](https://view.eumetsat.int). Cloud-top heights from infrared temperature, drawn as stacked shells |
+| Wind | NOAA [GFS](https://registry.opendata.aws/noaa-gfs-bdp-pds/) on AWS (0.5°, 1° on headsets; the latest run, the hour nearest now; with its temperatures, for the colour), read field by field with byte ranges and decoded in the tile worker (`src/grib2.js`) |
+| Precipitation | NOAA GFS, as the wind: its rate at the hour (PRATE), whether it's snow (CSNOW), and its ground (HGT) |
+| Country Borders | [Natural Earth](https://www.naturalearthdata.com) 1:10m countries (the [world-atlas](https://github.com/topojson/world-atlas) TopoJSON): the arcs two countries share |
 | Stars | `public/img/skybox.jpg`, a galactic panorama of the Milky Way |
 | Constellations | [d3-celestial](https://github.com/ofrohn/d3-celestial) (Olaf Frohn, BSD-3-Clause) |
 | Moon | [NASA SVS CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (public domain) |
@@ -43,7 +46,10 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - **The sky** (`src/sky.js`, `src/SkyLayer.jsx`): the stars, the Sun and the Moon are where they are now by the clock, including sidereal time and precession. The skybox came mirrored, so it was flipped and fitted to the brightest stars. The Sun, the Moon (lit by the Sun, so it shows its phase) and the constellations are drawn at infinity.
 - **The air** (`src/atmosphere.js`): single scattering in a spherical atmosphere (Nishita, O'Neil, Bruneton): Rayleigh scattering makes the sky blue, haze makes the glow round the Sun, and ozone keeps the dusk sky blue. The Sun's dimming through the air comes from a small table worked out at startup, and the rest is a short ray-march per pixel. It gives a blue sky by day, reds and golds at sunrise and sunset, and blue twilight, and none of it from above the air, where there's only a thin blue rim round the Earth. The same sums add haze over far ground and clouds, and redden the sunlight on them when the Sun is low. The sky fades out the stars as it brightens.
 - **Day and night**: the Sun lights the ground and the clouds. The night side is at 6%, with a dusk band about 10° wide.
-- **Clouds** (`src/clouds.js`, `src/groundCapture.js`): a layer fades out over its last few hundred metres above the ground. Near you it uses the ground as drawn (the tiles, captured from above as a height map now and then); further off, a coarse world height map.
+- **Clouds** (`src/clouds.js`, `src/groundCapture.js`): a layer fades out over its last few hundred metres above the ground. Near you it uses the ground as drawn (the tiles, captured from above as a height map now and then); further off, a coarse world height map. Within 4,000 km of the ground, a patch 30° across round you comes from one satellite's own images (`CLOUD_DETAIL` in `src/sources.js`), in four pieces at once, read into temperatures (GIBS's palette backwards, `src/irPalette.js`; Meteosat's grey linearly), softened, and analysed as the world's; it fades into the world's map at its edges. Seen from below, a layer's darkened by the cloud above it in its column (light lost through it, so tall storms have dark bases); from above, clouds stay bright, the light scattered back up. From either side, cloud taller than a column's, out toward the Sun, shades it (towers onto the decks beside them).
+- **Precipitation** (`src/rain.js`): thin shells from 100 m to 3.6 km, each a cap round the viewer out past the horizon (its rings closer toward the middle, so it lies close on the ground), the haze between them dimming what's behind by the light rain and snow are measured to take out per km, over the way the eye goes through: a faint veil looking down, thicker looking across it. GFS's 50 km grid's broken into cells and shafts that hang the same in every shell, so from the side they're columns. Grey, darker as it's heavier; snow white.
+- **Wind** (`src/wind.js`): streaks set off with the wind round you, each from a home it goes back to every few seconds, their tails traced back through it in the vertex shader (a 3D texture: the levels, from 10 m to 200 hPa). All Heights spreads them from the ground to 12 km, each moving with the wind at its height and rising and sinking with the air.
+- **Country borders** (`src/borders.js`): strips a few pixels wide, each point at the height of the ground drawn there (looked up from the tiles a few thousand points a frame), drawn a little toward the eye.
 - **Depth**: the sky is drawn first and the ground over it, so the two never fight over depth. The plain globe beneath the tiles is pushed back in the depth buffer, and the clouds pulled forward. The near plane stays at 5 cm for hands and panels, and the far plane sits just past the horizon, in powers of two. Once the Earth is out of reach, it gets a near plane of its own, out toward its nearest tile or cloud (`src/earthDepth.js`). Then the depth buffer is cleared, and hands and panels are drawn over it.
 
 ## Controls
@@ -63,7 +69,7 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 | Group | Settings |
 | --- | --- |
 | Location | Where you are (Coordinate, Altitude, Address, Imagery, read-only), Search (choose a place found to fly there), My Location and IP Location (side by side) |
-| Map | Imagery, Terrain, Buildings (OpenStreetMap's, as blocks, near you; Off: none), Location Markers (the names of places, peaks with their heights, and waters, from countries high up to villages near the ground), Clouds, Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
+| Map | Imagery, Terrain, Buildings (OpenStreetMap's, as blocks, near you; Off: none), Location Markers (the names of places, peaks with their heights, and waters, from countries high up to villages near the ground), Country Borders, Clouds, Precipitation (rain and snow now, as a haze from the ground up), Wind (Off, Surface or All Heights: streaks setting off with the wind again and again, further as it's faster, coloured by the air's temperature: light blue cold, grey mild, pink warm), Night Lights (cities glowing on the night side, over any imagery), Constellations, Detail, Tile Memory, Clear Tile Cache |
 | Controls | What the input last touched does: the mouse and keys, a gamepad or the XR controllers, drawn and labelled |
 | Display | View Mode, Background, Scale (1:1: kept at real size, the wheel moving you instead; or Variable), Stats (frame rate, tiles and zoom, in the well at the foot of Options), Tile Status (a thin outline round each tile drawn, on the ground: red at the coarsest zoom to green at the finest; while finer tiles load, a stretch in the next zoom's colour runs round it like a loading ring; click a tile to ask for its finer tiles again; a load unanswered for 20 s is asked for again anyway), VSync, XR Resolution |
 | Accessibility | Volume, Vibration, Text Size, XR Control Guides |
@@ -78,7 +84,10 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - `src/Grab.jsx`, `src/grip.js`: the XR controllers
 - `src/sky.js`, `src/SkyLayer.jsx`, `src/constellations.js`: the sky
 - `src/atmosphere.js`: the air (the sky's light, haze, sunlight through it)
-- `src/clouds.js`, `src/groundCapture.js`: the clouds
+- `src/clouds.js`, `src/groundCapture.js`, `src/irPalette.js`: the clouds
+- `src/wind.js`, `src/grib2.js`: Map → Wind: the streaks (page); GFS's fields found and decoded (tile worker)
+- `src/rain.js`: Map → Precipitation (the worker's `rain` reads GFS's fields)
+- `src/borders.js`: Map → Country Borders
 - `src/earthDepth.js`: the Earth's own depth range
 - `src/location.js`: finding where you are
 - `src/places.js`, `src/placeLabels.js`: Map → Location Markers: which tiles round you, the markers laid out without overlapping (page); the vector tile's places, peaks and waters read (tile worker)

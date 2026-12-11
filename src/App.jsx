@@ -53,6 +53,7 @@ import {
   SEARCH_SUBMIT,
   parseSearchText,
   searchTextId,
+  WIND_MODES,
 } from './menu.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, heightFor } from './flight.js';
@@ -120,7 +121,7 @@ const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 
-/** Map settings: { imagery, terrain, buildings, locationMarkers, clouds, nightLights, constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, terrain, buildings, locationMarkers, borders, clouds, rain, wind, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -129,7 +130,10 @@ function loadMap() {
     buildings: saved.buildings !== false,
     locationMarkers: saved.locationMarkers !== false,
     version: MAP_VERSION,
+    borders: saved.borders === true,
     clouds: saved.clouds === true,
+    rain: saved.rain === true,
+    wind: WIND_MODES.includes(saved.wind) ? saved.wind : 'off',
     nightLights: saved.nightLights === true,
     constellations: saved.constellations === true,
     detail: snapToSlider(DETAIL, saved.detail),
@@ -1141,7 +1145,7 @@ export default function App() {
   }, [state.handheld, actions]);
 
   // who to credit for what's showing: at the bottom right (in XR, under Options' title)
-  const creditLine = `${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings, state.locationMarkers)} · ${GEOCODE_CREDIT}`;
+  const creditLine = `${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain)} · ${GEOCODE_CREDIT}`;
   // the status lines: where you're being found; which XR; the credits, in XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
@@ -1157,6 +1161,8 @@ export default function App() {
           ['Frame rate', `${fps ?? '–'} fps`],
           ['Tiles', `${where.stats.drawn} drawn · ${where.stats.ready} loaded · ${where.stats.loading} loading`, 2],
           ['Finest zoom', String(where.stats.deepest)],
+          ...(where.stats.wind ? [['Wind', where.stats.wind]] : []),
+          ...(where.stats.rain ? [['Precipitation', where.stats.rain]] : []),
         ]
       : [];
   // Location's well: where you are, how high, the address there, the imagery's date
@@ -1199,6 +1205,8 @@ export default function App() {
     else if (id === 'terrain') actions.setMap({ terrain: !state.terrain });
     else if (id === 'buildings') actions.setMap({ buildings: !state.buildings });
     else if (id === 'locationMarkers') actions.setMap({ locationMarkers: !state.locationMarkers });
+    else if (id === 'borders') actions.setMap({ borders: !state.borders });
+    else if (id === 'rain') actions.setMap({ rain: !state.rain });
     else if (id === 'clouds') actions.setMap({ clouds: !state.clouds });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
@@ -1227,6 +1235,7 @@ export default function App() {
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
+    else if (id === 'wind') actions.setMap({ wind: value });
     else if (id === 'background') actions.setBackground(value);
     else if (id === 'view') selectView(value);
   };
@@ -1251,8 +1260,8 @@ export default function App() {
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, clouds: state.clouds, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.terrain, state.buildings, state.locationMarkers, state.clouds, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);

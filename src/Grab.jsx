@@ -540,7 +540,7 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
         y += (b.top - b.bottom) * sc + DOCK_GAP;
       });
     }
-  });
+  }, -1); // (before the Earth's frame, which keeps the head out of the ground: so it has the last word)
 }
 
 /** Each controller's probe, a 2 cm orange ball (blue while its stick works the panels); placed by useControllers. */

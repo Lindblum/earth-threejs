@@ -10,6 +10,10 @@
 // Message out: { id, positions, heights, center, radius, minH, maxH } | { id, error }
 //
 // Map → Location Markers: { type: 'labels', id, z, x, y, url } → { id, labels: [...] } (see placeLabels.js)
+// Map → Clouds: { type: 'clouds', id, url, elevationUrl } (the world) and { type: 'cloudPatch', id, parts, width, height,
+//   colormap | grey, blockX, blockY } (round the viewer) → { id, clouds (RGBA bytes), width, height, … }
+// Map → Wind: { type: 'wind', id, bucket, res, levels, vertical } → { id, ni, nj, levels, u, v, w, texture, valid, run }
+// Map → Precipitation: { type: 'rain', id, bucket, res } → { id, ni, nj, data, valid, run }
 // Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
 //   → { id, mesh: { positions, normals, uvs, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
@@ -17,6 +21,8 @@ import { fetchTile } from './tileCache.js';
 import { edgeLoop, geodeticToEcef, tileLat, tileLon } from './geo.js';
 import { buildBuildings } from './buildingsMesh.js';
 import { placeLabels } from './placeLabels.js';
+import { decodeGrib2 } from './grib2.js';
+import { paletteReader, parsePalette } from './irPalette.js';
 
 const SIZE = 256; // an elevation tile's pixels a side
 const MAX_KEPT = 48; // decoded elevation tiles kept in memory (256 KB each)
@@ -159,79 +165,98 @@ async function build({ id, z, x, y, ez, ex, ey, terrain, segments: n, url }) {
   return { id, positions, heights, center, radius, minH, maxH };
 }
 
-// Clouds (Map → Clouds), from a world image of longwave infrared (NOAA's
-// geostationary mosaic): grey brightness rises as the temperature falls,
-// calibrated on clear tropical ocean (GREY_TROPICS, ~299 K) and the coldest
-// storm tops (255, ~190 K). Clear ground's temperature is estimated locally:
-// the warmest few percent (BACKGROUND_PERCENTILE) of the (3 × BLOCK)² pixels
-// round each BLOCK (about 8°): even under a big storm, some of that is clear.
-// So cold land in winter isn't taken for cloud, nor warm tropics for clear. Colder than that background by CLOUD_K and
-// more is cloud; its top is as high as the air is that much colder
-// (LAPSE_K_PER_KM). Out: RGBA bytes, R the cloud's cover (0 to 1), G its
-// top's height (0 to MAX_TOP_KM).
-const GREY_TROPICS = 60;
-const K_PER_GREY = (299 - 190) / (255 - GREY_TROPICS);
-const BLOCK = 32;
+// Clouds (Map → Clouds), from images of longwave infrared, as brightness
+// temperatures (K): the world from NOAA's geostationary mosaic (its grey
+// falls 0.504 K a step, 83 at 20 °C: fitted against GOES-East's calibrated
+// palette), and round the viewer one satellite's own, finer (see
+// sources.js CLOUD_DETAIL). Clear ground's temperature is estimated
+// locally: the warmest few percent (BACKGROUND_PERCENTILE) of the pixels in
+// the 3 × 3 blocks (BLOCK_DEG each) round each block: even under a big storm,
+// some of that is clear. So cold land in winter isn't taken for cloud, nor
+// warm tropics for clear. Colder than that background by CLOUD_K and more is
+// cloud; its top is as high as the air is that much colder (LAPSE_K_PER_KM).
+// Out: RGBA bytes, R the cloud's cover (0 to 1), G its top's height (0 to
+// MAX_TOP_KM), B 255 where there's data (clear or not).
+const gmgsiKelvin = (grey) => 293.15 - (grey - 83) * 0.504;
+const BLOCK_DEG = 2.8;
 const BACKGROUND_PERCENTILE = 0.05;
 const CLOUD_K = [8, 24]; // colder than clear ground by this: from no cloud to full cover
 const LAPSE_K_PER_KM = 6.5;
 export const MAX_TOP_KM = 15;
+const BIN_K0 = 160; // (temperatures binned by half kelvins from this, for the background)
+const BINS = 400;
 
-async function clouds({ id, url, elevationUrl: elevationTemplate }) {
-  const elevationUrl = (z, x, y) => elevationTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+/** An image's pixels (RGBA bytes), fetched: { px, w, h }. */
+async function fetchPixels(url) {
   const response = await fetch(url, { credentials: 'omit', cache: 'no-cache' });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for clouds`);
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${new URL(url).host}`);
+  const type = response.headers.get('content-type') ?? '';
+  if (!type.startsWith('image/')) throw new Error(`not an image from ${new URL(url).host}: ${(await response.text()).slice(0, 200)}`);
   const bitmap = await createImageBitmap(await response.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
   const { width: w, height: h } = bitmap;
   const ctx = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bitmap, 0, 0);
   bitmap.close?.();
-  const px = ctx.getImageData(0, 0, w, h).data;
-  // each block's histogram of greys (pixels with data)...
-  const bw = Math.ceil(w / BLOCK);
-  const bh = Math.ceil(h / BLOCK);
-  const histograms = new Uint32Array(bw * bh * 256);
+  return { px: ctx.getImageData(0, 0, w, h).data, w, h };
+}
+
+/**
+ * Cloud cover and top heights from temperatures `K` (w × h, NaN where no
+ * satellite sees), blocks `bx` × `by` pixels; `wrap`: the image goes round
+ * the world east to west.
+ */
+function analyseTemperatures(K, w, h, bx, by, wrap) {
+  const bw = Math.ceil(w / bx);
+  const bh = Math.ceil(h / by);
+  const histograms = new Uint32Array(bw * bh * BINS);
+  const bins = new Int16Array(w * h).fill(-1);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      if (px[i + 3] > 0) histograms[(Math.floor(y / BLOCK) * bw + Math.floor(x / BLOCK)) * 256 + px[i]]++;
+      const t = K[y * w + x];
+      if (Number.isNaN(t)) continue;
+      const b = Math.min(BINS - 1, Math.max(0, Math.round((t - BIN_K0) * 2)));
+      bins[y * w + x] = b;
+      histograms[(Math.floor(y / by) * bw + Math.floor(x / bx)) * BINS + b]++;
     }
-  // ...and each block's clear-ground grey: the low percentile of it and its eight neighbours together (round the world east and west)
+  // each block's clear-ground temperature: the warm percentile of it and its eight neighbours together
   const background = new Float32Array(bw * bh).fill(NaN);
-  const sum = new Uint32Array(256);
-  for (let by = 0; by < bh; by++)
-    for (let bx = 0; bx < bw; bx++) {
+  const sum = new Uint32Array(BINS);
+  for (let j = 0; j < bh; j++)
+    for (let i = 0; i < bw; i++) {
       sum.fill(0);
       let count = 0;
       for (let dy = -1; dy <= 1; dy++) {
-        const yy = by + dy;
-        if (yy < 0 || yy >= bh) continue;
+        const jj = j + dy;
+        if (jj < 0 || jj >= bh) continue;
         for (let dx = -1; dx <= 1; dx++) {
-          const base = (yy * bw + ((bx + dx + bw) % bw)) * 256;
-          for (let v = 0; v < 256; v++) {
+          let ii = i + dx;
+          if (wrap) ii = (ii + bw) % bw;
+          else if (ii < 0 || ii >= bw) continue;
+          const base = (jj * bw + ii) * BINS;
+          for (let v = 0; v < BINS; v++) {
             sum[v] += histograms[base + v];
             count += histograms[base + v];
           }
         }
       }
-      if (count < BLOCK) continue;
+      if (count < Math.min(bx * by, 32)) continue;
       const want = count * BACKGROUND_PERCENTILE;
       let seen = 0;
-      for (let v = 0; v < 256; v++) {
+      for (let v = BINS - 1; v >= 0; v--) {
         seen += sum[v];
         if (seen >= want) {
-          background[by * bw + bx] = v;
+          background[j * bw + i] = BIN_K0 + v / 2;
           break;
         }
       }
     }
-  // (blocks with no data: their neighbours' background)
+  // (between blocks' middles, bilinearly; blocks with no data: their neighbours')
   const bgAt = (x, y) => {
-    const fx = Math.min(bw - 1, Math.max(0, x / BLOCK - 0.5));
-    const fy = Math.min(bh - 1, Math.max(0, y / BLOCK - 0.5));
+    const fx = Math.min(bw - 1, Math.max(0, x / bx - 0.5));
+    const fy = Math.min(bh - 1, Math.max(0, y / by - 0.5));
     const x0 = Math.floor(fx);
     const y0 = Math.floor(fy);
-    let sum = 0;
+    let total = 0;
     let weight = 0;
     for (const [xx, yy, wgt] of [
       [x0, y0, (1 - (fx - x0)) * (1 - (fy - y0))],
@@ -241,18 +266,20 @@ async function clouds({ id, url, elevationUrl: elevationTemplate }) {
     ]) {
       const b = background[Math.min(bh - 1, yy) * bw + Math.min(bw - 1, xx)];
       if (!Number.isNaN(b)) {
-        sum += b * wgt;
+        total += b * wgt;
         weight += wgt;
       }
     }
-    return weight ? sum / weight : GREY_TROPICS;
+    return weight ? total / weight : 299;
   };
   const out = new Uint8Array(w * h * 4);
   for (let y = 0; y < h; y++)
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      if (px[i + 3] === 0) continue; // (no satellite sees there: the poles)
-      const colder = (px[i] - bgAt(x, y)) * K_PER_GREY; // K colder than clear ground
+      const k = y * w + x;
+      if (bins[k] < 0) continue; // (no satellite sees there: the poles, or past the disc's edge)
+      const i = k * 4;
+      out[i + 2] = 255;
+      const colder = bgAt(x, y) - K[k]; // K colder than clear ground
       const t = Math.min(1, Math.max(0, (colder - CLOUD_K[0]) / (CLOUD_K[1] - CLOUD_K[0])));
       const cover = t * t * (3 - 2 * t);
       if (cover <= 0) continue;
@@ -261,8 +288,139 @@ async function clouds({ id, url, elevationUrl: elevationTemplate }) {
       out[i + 1] = Math.round((top / MAX_TOP_KM) * 255);
       out[i + 3] = 255;
     }
+  return out;
+}
+
+async function clouds({ id, url, elevationUrl: elevationTemplate }) {
+  const elevationUrl = (z, x, y) => elevationTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+  const { px, w, h } = await fetchPixels(url);
+  const K = new Float32Array(w * h);
+  for (let k = 0; k < w * h; k++) K[k] = px[k * 4 + 3] > 0 ? gmgsiKelvin(px[k * 4]) : NaN;
+  const out = analyseTemperatures(K, w, h, Math.max(4, Math.round((BLOCK_DEG * w) / 360)), Math.max(4, Math.round((BLOCK_DEG * h) / 180)), true);
   const ground = await groundMap(elevationUrl);
   self.postMessage({ id, clouds: out, width: w, height: h, ground: ground.slice(), groundWidth: GROUND_W }, [out.buffer]);
+}
+
+// GIBS's infrared palette, colour to temperature (see irPalette.js), read once per palette
+const palettes = new Map(); // url -> Promise<(r, g, b, out) => [warm, cold]>
+function palette(url) {
+  if (!palettes.has(url))
+    palettes.set(
+      url,
+      fetch(url, { credentials: 'omit' })
+        .then((r) => {
+          if (!r.ok) throw new Error(`HTTP ${r.status} for the infrared palette`);
+          return r.text();
+        })
+        .then((xml) => {
+          const entries = parsePalette(xml);
+          if (entries.length < 50) throw new Error('the infrared palette is unreadable');
+          return paletteReader(entries);
+        }),
+    );
+  return palettes.get(url);
+}
+
+/**
+ * The clouds round the viewer in detail: `parts` ({ urls, x, y, w, h }: the
+ * image's quarters (each's address, and others to fall back on), fetched at once, each at its place in the whole `width` ×
+ * `height`), `colormap` (GIBS's palette) or `grey` ([a, b]: K = a + b × grey).
+ * A grey that's either warm or cold in GIBS's palette is cold only with
+ * colours of -55 °C or colder round it, as the coldest tops always have (a
+ * cloud's edge, -20 °C or so, is next to warm grey ground).
+ * → { id, clouds (RGBA bytes, as the world's), width, height }.
+ */
+const AROUND_PX = 3;
+const COLD_NEIGHBOUR_K = 273.15 - 55; // (the colours round the coldest greys)
+const anyOpaque = (px) => {
+  for (let i = 3; i < px.length; i += 4) if (px[i] > 0) return true;
+  return false;
+};
+
+/**
+ * `K` (w × h) softened in place, NaN kept out of it: a binomial blur (1 4 6 4 1),
+ * `passes` times each way. The services hand out their pixels enlarged as
+ * hard squares (Himawari's are 4 to 5 km by Japan); softened, they're clouds.
+ */
+function soften(K, w, h, passes) {
+  const taps = [1, 4, 6, 4, 1];
+  const tmp = new Float32Array(w * h);
+  for (let pass = 0; pass < passes; pass++)
+    for (const [src, dst, along] of [
+      [K, tmp, 1],
+      [tmp, K, w],
+    ]) {
+      const n = along === 1 ? w : h;
+      for (let k = 0; k < w * h; k++) {
+        if (Number.isNaN(src[k])) {
+          dst[k] = NaN;
+          continue;
+        }
+        const at = along === 1 ? k % w : Math.floor(k / w);
+        let sum = 0;
+        let weight = 0;
+        for (let t = -2; t <= 2; t++) {
+          if (at + t < 0 || at + t >= n) continue;
+          const v = src[k + t * along];
+          if (Number.isNaN(v)) continue;
+          sum += v * taps[t + 2];
+          weight += taps[t + 2];
+        }
+        dst[k] = sum / weight;
+      }
+    }
+}
+async function cloudPatch({ id, parts, width, height, colormap, grey, blockX, blockY }) {
+  const toKelvin = colormap ? await palette(colormap) : null;
+  const K = new Float32Array(width * height).fill(NaN);
+  const both = [0, 0];
+  await Promise.all(
+    parts.map(async (part) => {
+      // (now and then a piece comes back with nothing in it: its other addresses tried, before it's taken as past the satellite's view)
+      let image = await fetchPixels(part.urls[0]);
+      for (let k = 1; k < part.urls.length && !cancelled.has(id) && !anyOpaque(image.px); k++) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        image = await fetchPixels(part.urls[k]);
+      }
+      const { px, w, h } = image;
+      if (cancelled.has(id)) return;
+      const pw = Math.min(w, part.w);
+      const ph = Math.min(h, part.h);
+      // (which pixels are surely very cold, for the greys that could be either)
+      let coloured = null;
+      if (toKelvin) {
+        coloured = new Uint8Array(pw * ph);
+        for (let y = 0; y < ph; y++)
+          for (let x = 0; x < pw; x++) {
+            const i = (y * w + x) * 4;
+            if (px[i + 3] === 0) continue;
+            toKelvin(px[i], px[i + 1], px[i + 2], both);
+            coloured[y * pw + x] = Math.abs(both[0] - both[1]) < 3 && both[0] < COLD_NEIGHBOUR_K ? 1 : 0;
+          }
+      }
+      const colourNear = (x, y) => {
+        for (let yy = Math.max(0, y - AROUND_PX); yy <= Math.min(ph - 1, y + AROUND_PX); yy++)
+          for (let xx = Math.max(0, x - AROUND_PX); xx <= Math.min(pw - 1, x + AROUND_PX); xx++) if (coloured[yy * pw + xx]) return true;
+        return false;
+      };
+      for (let y = 0; y < ph; y++)
+        for (let x = 0; x < pw; x++) {
+          const i = (y * w + x) * 4;
+          if (px[i + 3] === 0) continue;
+          const r = px[i];
+          let t;
+          if (toKelvin) {
+            toKelvin(r, px[i + 1], px[i + 2], both);
+            t = Math.abs(both[0] - both[1]) < 3 || !colourNear(x, y) ? both[0] : both[1];
+          } else t = r === 0 ? NaN : grey[0] + grey[1] * r; // (Meteosat's: 0 is no data)
+          K[(part.y + y) * width + part.x + x] = t;
+        }
+    }),
+  );
+  if (cancelled.delete(id)) return;
+  soften(K, width, height, 2);
+  const out = analyseTemperatures(K, width, height, blockX, blockY, false);
+  self.postMessage({ id, clouds: out, width, height }, [out.buffer]);
 }
 
 // The world's ground, coarsely, for the clouds (so their layers fade out
@@ -312,6 +470,187 @@ function groundMap(url) {
   return groundPromise;
 }
 
+// Map → Wind: NOAA's GFS from its bucket on AWS (see sources.js WIND). The
+// latest run that's out, at the forecast hour nearest now; each field's
+// bytes found in the run's .idx and read alone (a range). The horizontal
+// wind (UGRD, VGRD) at each level, and in 3D the vertical (VVEL, in Pa/s,
+// from the 1° file: it's noisy, and four times the size at 0.5°), made m/s
+// by the air's standard density at that pressure (w = -ω / ρg), and
+// spread to the finer grid; and the air's temperature (TMP: at the surface
+// level, 2 m up), for the streaks' colour.
+// → { id, ni, nj, levels, u, v, w (Float32Array, level after level, rows
+// from the north, columns east from 0°), texture (Uint16Array halves:
+// u, v, w, the temperature (°C) for each), valid (ms: the time it's for), run (its name) }.
+const HOUR = 3600000;
+const G = 9.80665;
+
+/** The standard atmosphere at `hPa`: { heightM, density }. */
+export function standardAir(hPa) {
+  const p = hPa * 100;
+  // (the troposphere: 6.5 K/km down to 11 km, then 216.65 K)
+  let z = (288.15 / 0.0065) * (1 - (p / 101325) ** (1 / 5.25588));
+  let T = 288.15 - 0.0065 * z;
+  if (z > 11000) {
+    T = 216.65;
+    z = 11000 + (-Math.log(p / 22632.1) * 287.053 * T) / G;
+  }
+  return { heightM: z, density: p / (287.053 * T) };
+}
+
+const pad = (n, k) => String(n).padStart(k, '0');
+
+/** The .idx's lines: [{ field ('UGRD:850 mb'), now (true: at the hour, not an average or sum over hours), start, end (exclusive; null: to the file's end) }]. */
+function parseIdx(text) {
+  const lines = text.trim().split('\n').map((l) => l.split(':'));
+  return lines.map((l, i) => ({ field: `${l[3]}:${l[4]}`, now: !/ave|acc/.test(l[5] ?? ''), start: +l[1], end: i + 1 < lines.length ? +lines[i + 1][1] : null }));
+}
+
+/** The latest run with this hour out: { url (the GRIB file's, without .idx), idx, valid, run }. */
+async function latestRun(bucket, res, wanted) {
+  const now = Date.now();
+  for (let back = 0; back < 6; back++) {
+    const cycle = Math.floor(now / (6 * HOUR)) * 6 * HOUR - back * 6 * HOUR;
+    const hours = Math.max(0, Math.round((now - cycle) / (3 * HOUR)) * 3);
+    const d = new Date(cycle);
+    const day = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1, 2)}${pad(d.getUTCDate(), 2)}`;
+    const hh = pad(d.getUTCHours(), 2);
+    const url = (r) => `${bucket}/gfs.${day}/${hh}/atmos/gfs.t${hh}z.pgrb2.${r}.f${pad(hours, 3)}`;
+    const response = await fetch(`${url(res)}.idx`, { credentials: 'omit', cache: 'no-cache' });
+    if (!response.ok) continue; // (not out yet)
+    const idx = parseIdx(await response.text());
+    if (!wanted.every((f) => idx.some((l) => l.field === f))) continue; // (still being written)
+    return { url, idx, valid: cycle + hours * HOUR, run: `GFS ${day} ${hh}Z +${hours} h` };
+  }
+  throw new Error('no GFS run found in the last 36 hours');
+}
+
+/** The fields `fields` of GRIB file `url` (its `idx`), each decoded: Map field -> message. */
+async function readFields(url, idx, fields) {
+  const lines = fields.map((f) => {
+    // (some fields come twice: at the hour, and averaged over the hours before: the first wanted)
+    const line = idx.find((l) => l.field === f && l.now) ?? idx.find((l) => l.field === f);
+    if (!line) throw new Error(`GFS has no ${f}`);
+    return line;
+  });
+  const out = new Map();
+  await Promise.all(
+    lines.map(async (line) => {
+      const response = await fetch(url, { credentials: 'omit', headers: { Range: `bytes=${line.start}-${line.end == null ? '' : line.end - 1}` } });
+      if (!response.ok) throw new Error(`HTTP ${response.status} for GFS ${line.field}`);
+      const [message] = decodeGrib2(await response.arrayBuffer());
+      out.set(line.field, message);
+    }),
+  );
+  return out;
+}
+
+/** `src` (ni × nj, a coarser grid of the same extent) spread bilinearly to `ni` × `nj`, into `dst` at `o`. */
+function regrid(src, sni, snj, dst, o, ni, nj, scale) {
+  for (let j = 0; j < nj; j++) {
+    const fy = (j * (snj - 1)) / (nj - 1);
+    const y0 = Math.min(snj - 2, Math.floor(fy));
+    const ty = fy - y0;
+    for (let i = 0; i < ni; i++) {
+      const fx = (i * sni) / ni;
+      const x0 = Math.floor(fx) % sni;
+      const x1 = (x0 + 1) % sni;
+      const tx = fx - Math.floor(fx);
+      const a = src[y0 * sni + x0] * (1 - tx) + src[y0 * sni + x1] * tx;
+      const b = src[(y0 + 1) * sni + x0] * (1 - tx) + src[(y0 + 1) * sni + x1] * tx;
+      dst[o + j * ni + i] = (a * (1 - ty) + b * ty) * scale;
+    }
+  }
+}
+
+// float to half (IEEE 754 binary16), for the texture
+const f32 = new Float32Array(1);
+const u32 = new Uint32Array(f32.buffer);
+function toHalf(v) {
+  f32[0] = v;
+  const x = u32[0];
+  const sign = (x >>> 16) & 0x8000;
+  const e = ((x >>> 23) & 0xff) - 127 + 15;
+  if (e <= 0) return sign;
+  if (e >= 31) return sign | 0x7bff;
+  return sign | (e << 10) | ((x >>> 13) & 0x3ff);
+}
+
+async function wind({ id, bucket, res, levels, vertical }) {
+  const horizontal = levels.flatMap((l) => [`UGRD:${l.name}`, `VGRD:${l.name}`]);
+  const temperature = (l) => `TMP:${l.hPa ? l.name : '2 m above ground'}`;
+  const run = await latestRun(bucket, res, horizontal);
+  const fieldsWanted = [...horizontal, ...levels.map(temperature)]; // (the temperatures not waited for when finding the run)
+  const coarse = vertical && res !== '1p00';
+  const omegaFields = vertical ? levels.filter((l) => l.hPa).map((l) => `VVEL:${l.name}`) : [];
+  const [fields, omegas] = await Promise.all([
+    readFields(run.url(res), run.idx, vertical && !coarse ? [...fieldsWanted, ...omegaFields] : fieldsWanted),
+    coarse && omegaFields.length
+      ? fetch(`${run.url('1p00')}.idx`, { credentials: 'omit' })
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status} for GFS's 1° index`);
+            return r.text();
+          })
+          .then((text) => readFields(run.url('1p00'), parseIdx(text), omegaFields))
+      : null,
+  ]);
+  if (cancelled.delete(id)) return;
+  const first = fields.get(horizontal[0]);
+  const { ni, nj } = first;
+  const n = ni * nj;
+  const t = new Float32Array(n * levels.length);
+  levels.forEach((level, k) => t.set(fields.get(temperature(level)).values, k * n));
+  const u = new Float32Array(n * levels.length);
+  const v = new Float32Array(n * levels.length);
+  const w = new Float32Array(n * levels.length);
+  levels.forEach((level, k) => {
+    u.set(fields.get(`UGRD:${level.name}`).values, k * n);
+    v.set(fields.get(`VGRD:${level.name}`).values, k * n);
+    if (!vertical || !level.hPa) return;
+    const omega = (omegas ?? fields).get(`VVEL:${level.name}`);
+    const scale = -1 / (standardAir(level.hPa).density * G);
+    if (omega.ni === ni) for (let i = 0; i < n; i++) w[k * n + i] = omega.values[i] * scale;
+    else regrid(omega.values, omega.ni, omega.nj, w, k * n, ni, nj, scale);
+  });
+  for (const a of [u, v, w]) for (let i = 0; i < a.length; i++) if (Number.isNaN(a[i])) a[i] = 0;
+  const texture = new Uint16Array(n * levels.length * 4);
+  for (let i = 0; i < n * levels.length; i++) {
+    texture[i * 4] = toHalf(u[i]);
+    texture[i * 4 + 1] = toHalf(v[i]);
+    texture[i * 4 + 2] = toHalf(w[i]);
+    texture[i * 4 + 3] = Number.isNaN(t[i]) ? 0 : toHalf(t[i] - 273.15);
+  }
+  self.postMessage({ id, ni, nj, levels: levels.length, u, v, w, texture, valid: run.valid, run: run.run }, [u.buffer, v.buffer, w.buffer, texture.buffer]);
+}
+
+
+// Map → Precipitation: GFS's rate at the hour (PRATE, kg/m²/s: mm/s), whether
+// it's snow (CSNOW, 0 or 1), and the ground's height in the model (HGT, m),
+// from the same run as the wind. → { id, ni, nj, data (RGBA bytes, rows
+// from the north, columns east from 0°): R the rate, log2(1 + mm/h) /
+// log2(1 + RAIN_MAX_MMH); G snow; B the ground, 0 to 255 for 0 to
+// RAIN_GROUND_KM), valid, run }.
+const RAIN_MAX_MMH = 64;
+const RAIN_GROUND_KM = 6;
+async function rain({ id, bucket, res }) {
+  const wanted = ['PRATE:surface', 'CSNOW:surface', 'HGT:surface'];
+  const run = await latestRun(bucket, res, wanted);
+  const fields = await readFields(run.url(res), run.idx, wanted);
+  if (cancelled.delete(id)) return;
+  const [rate, snow, ground] = wanted.map((f) => fields.get(f));
+  const { ni, nj } = rate;
+  const n = ni * nj;
+  const data = new Uint8Array(n * 4);
+  const top = Math.log2(1 + RAIN_MAX_MMH);
+  for (let i = 0; i < n; i++) {
+    const mmh = rate.values[i] * 3600;
+    data[i * 4] = mmh > 0.02 ? Math.min(255, Math.round((Math.log2(1 + mmh) / top) * 255)) : 0; // (NaN: 0)
+    data[i * 4 + 1] = snow.values[i] > 0.5 ? 255 : 0;
+    data[i * 4 + 2] = Math.min(255, Math.max(0, Math.round((ground.values[i] / 1000 / RAIN_GROUND_KM) * 255))) || 0;
+    data[i * 4 + 3] = 255;
+  }
+  self.postMessage({ id, ni, nj, data, valid: run.valid, run: run.run }, [data.buffer]);
+}
+
 /** A tile's buildings (see buildingsMesh.js), stood on the elevation tile at its zoom. */
 async function buildings({ id, z, x, y, url, elevationUrl }) {
   const pixelM = (2 * Math.PI * 6378137 * Math.cos(tileLat(y + 0.5, z))) / 2 ** z / SIZE;
@@ -344,6 +683,18 @@ self.onmessage = async ({ data }) => {
   }
   if (data.type === 'clouds') {
     clouds(data).catch((e) => self.postMessage({ id: data.id, error: e?.message ?? String(e) }));
+    return;
+  }
+  if (data.type === 'cloudPatch') {
+    cloudPatch(data).catch((e) => (cancelled.delete(data.id), self.postMessage({ id: data.id, error: e?.message ?? String(e) })));
+    return;
+  }
+  if (data.type === 'rain') {
+    rain(data).catch((e) => (cancelled.delete(data.id), self.postMessage({ id: data.id, error: e?.message ?? String(e) })));
+    return;
+  }
+  if (data.type === 'wind') {
+    wind(data).catch((e) => (cancelled.delete(data.id), self.postMessage({ id: data.id, error: e?.message ?? String(e) })));
     return;
   }
   if (data.type === 'cancel') {

@@ -29,9 +29,9 @@ const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its 
 // A head that goes nearer the ground than this (or under it) is pushed back
 // out: past the camera's near plane (5 cm, its corners up to about 10 cm off
 // in a headset's wide view), so the ground's never cut open to show the void.
-const HEAD_CLEARANCE = 0.15; // world m
-const AROUND = 0.25; // world m: the ground this far round the head counts too (a slope rising beside it)
-const AROUND_POINTS = 6;
+const HEAD_CLEARANCE = 0.3; // world m (twice the near plane's corners: the ground as drawn can stand a little off its heights)
+const AROUND = 0.35; // world m: the ground this far round the head counts too (a slope rising beside it)
+const AROUND_POINTS = 12; // (on two rings: half of them at half the way out)
 
 const _y = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3();
@@ -272,8 +272,16 @@ export class EarthPose {
     const apart = Math.acos(THREE.MathUtils.clamp(ux * hx + uy * hy + uz * hz, -1, 1));
     const near = apart < REANCHOR_MAX;
     if (!near && !upright) {
+      // (too far round the Earth from the anchor to move it here: the world pushed away from the head along the
+      // ground's up there instead, if the head's come too near it or under it, swinging fast round a small globe)
       this.anchored = false;
-      this.clearance = (geo.h - (heightAt(geo.lat, geo.lon) ?? 0)) * this.scale;
+      const floor = Math.max(heightAt(geo.lat, geo.lon) ?? 0, this.floorNear(geo, surfaceAt ?? heightAt));
+      const short = HEAD_CLEARANCE - (geo.h - floor) * this.scale;
+      if (short > 0) {
+        this.anchor.addScaledVector(_n.set(hx, hy, hz).applyQuaternion(this.q), -short);
+        this.update();
+      }
+      this.clearance = Math.max(HEAD_CLEARANCE, (geo.h - (heightAt(geo.lat, geo.lon) ?? 0)) * this.scale);
       return;
     }
     const ground = heightAt(geo.lat, geo.lon) ?? (near ? this.height : 0);
@@ -306,7 +314,8 @@ export class EarthPose {
     const cosLat = Math.max(Math.cos(geo.lat), 1e-6);
     for (let i = 0; i < AROUND_POINTS; i++) {
       const a = (i / AROUND_POINTS) * 2 * Math.PI;
-      const h = surfaceAt(geo.lat + r * Math.cos(a), geo.lon + (r * Math.sin(a)) / cosLat);
+      const out = i % 2 ? r : r / 2;
+      const h = surfaceAt(geo.lat + out * Math.cos(a), geo.lon + (out * Math.sin(a)) / cosLat);
       if (h != null && h > top) top = h;
     }
     return top;

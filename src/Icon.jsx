@@ -160,6 +160,13 @@ const drawn = (d) =>
 const satellite = drawn('M9.5 9.5l5 5M12 7l5 5-2.5 2.5-5-5ZM4.25 9.25 7.75 5.75l2.5 2.5-3.5 3.5ZM13.75 18.75l3.5-3.5 2.5 2.5-3.5 3.5ZM17 4.75a2.25 2.25 0 0 1 2.25 2.25');
 const map = drawn('M3.75 6.25 9 4.25l6 2 5.25-2v13.5L15 19.75l-6-2-5.25 2ZM9 4.25v13.5M15 6.25v13.5');
 
+// Wind: three gusts, two curling at their ends (Lineicons has none)
+const rain = drawn('M7 14.5a4 4 0 0 1 .4-7.98A5.5 5.5 0 0 1 17.9 8.6 3.5 3.5 0 0 1 17 14.5H7M8.5 17.5l-1 2.5M12.5 17.5l-1 2.5M16.5 17.5l-1 2.5');
+const wind = drawn('M3 9.25h11a2.75 2.75 0 1 0-2.75-2.75M3 13h15.25a2.75 2.75 0 1 1-2.75 2.75M3 17h6.5');
+
+// Country Borders: a land's outline, a dashed border winding across it
+const borders = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect x="3.25" y="4" width="17.5" height="16" rx="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M11.5 4c-1.75 2.75 1.75 5.25 0 8s1.75 5.25 0 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="2 2.5"/></svg>`;
+
 // Tile Status: four tiles outlined, one with a loading stretch (thicker) running round its corner
 const tileStatus = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><rect x="3.75" y="3.75" width="16.5" height="16.5" rx="1" stroke="currentColor" stroke-width="1.5"/><path d="M12 3.75v16.5M3.75 12h16.5" stroke="currentColor" stroke-width="1.5"/><path d="M15.5 3.75h4.75v4.75" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
@@ -191,6 +198,12 @@ const ICONS = {
   nightLightsOn: recolour(bulb),
   nightLightsOff: struck(recolour(bulb)),
   cloudsOff: struck(recolour(cloud)),
+  windOn: wind,
+  windOff: struck(wind),
+  rainOn: rain,
+  rainOff: struck(rain),
+  bordersOn: borders,
+  bordersOff: struck(borders),
   constellationsOn: constellation,
   constellationsOff: struck(constellation),
   realSize: recolour(ruler),
