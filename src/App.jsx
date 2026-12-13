@@ -1144,15 +1144,14 @@ export default function App() {
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
   }, [state.handheld, actions]);
 
-  // who to credit for what's showing: at the bottom right (in XR, under Options' title)
-  const creditLine = `${credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain)} · ${GEOCODE_CREDIT}`;
-  // the status lines: where you're being found; which XR; the credits, in XR
+  // who to credit for what's showing: in a well at the very foot of Options
+  const creditsWell = credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
   const status = [
     !where && state.locating ? 'Finding where you are…' : null,
     xrStatus,
-    inXR ? creditLine : null,
   ];
   // the well at the foot of Options: the stats (Display → Stats), or none
   const infoWell =
@@ -1174,7 +1173,7 @@ export default function App() {
     ['Imagery', dataDate ?? IMAGERY[state.imagery].label],
   ];
 
-  const menuState = { ...state, search, locationInfo, infoWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
+  const menuState = { ...state, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
   const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone });
   const onSelect = (id) => {
     const slide = parseSlide(id);
@@ -1300,7 +1299,6 @@ export default function App() {
           </Suspense>
         </XR>
       </Canvas>
-      {!inXR && <p className="credits">{creditLine}</p>}
       {/* in XR, Location → Search's text: the headset's keyboard types here (pressing the search row focuses it) */}
       <input
         ref={searchField}

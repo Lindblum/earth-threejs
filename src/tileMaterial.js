@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, earthDepthUniforms } from './earthDepth.js';
+import { CLOUD_GLSL, MAX_TOP_KM, cloudUniforms } from './cloudShared.js';
 
 // A tile's look: its image, lit by the Sun and seen through the air (see atmosphere.js), and while it's newly
 // shown, faded in from what it replaced: the part of a coarser tile over it
@@ -21,8 +22,15 @@ import { EARTH_DEPTH, EARTH_DEPTH_PARS, earthDepthUniforms } from './earthDepth.
 // tile (NASA's Black Marble; `lightsTransform` its part of it), glowing where
 // the Sun has set (`vNight`, from a little after sunset), unlit by it, and seen
 // through the air as the ground is. `lightsOn`: 0 (none yet, or off) to 1.
+//
+// Map → Clouds: the clouds' shadows (CLOUD_SHADOW), where cloud lies between
+// here and the Sun: the clouds' map (see cloudShared.js) looked up out toward
+// the Sun, as far as a cloud halfway up to its top would hang (asked twice: at
+// a guess, then at the height found there); not on ground above the cloud.
+// Only the Sun's light is taken; the sky's stays.
 
 export const FADE_S = 0.35; // how long a tile takes to fade in
+const CLOUD_SHADOW = { strength: 0.45, farKm: 80 };
 
 const vertexShader = /* glsl */ `
 ${ATMOSPHERE_GLSL}
@@ -35,11 +43,13 @@ varying vec3 vLight;
 varying vec3 vInscatter;
 varying vec3 vTransmit;
 varying float vNight;
+varying vec3 vEcef;
 void main() {
   vUv = uv;
   vec3 up = normalize(tileCenter + position);
   vec3 p = position + up * heightDelta * (1.0 - fade);
-  vec3 stretched = atmoStretch(tileCenter + p);
+  vEcef = tileCenter + p;
+  vec3 stretched = atmoStretch(vEcef);
   vLight = sunlightAt(stretched, 0.0);
   vNight = 1.0 - smoothstep(-0.1, 0.0, dot(normalize(stretched), atmoSun())); // (on as the Sun goes 0 to 6 degrees below the horizon)
   // the air between the eye and here
@@ -74,6 +84,25 @@ uniform mat3 fromTransform1;
 uniform mat3 fromTransform2;
 uniform mat3 fromTransform3;
 varying vec2 vUv;
+varying vec3 vEcef;
+${CLOUD_GLSL}
+
+// how much the clouds shade the ground here from the Sun (0 to 1)
+float cloudShadow() {
+  vec3 up = normalize(vEcef);
+  vec3 sun = normalize(sunDirection);
+  float sinSun = dot(up, sun);
+  if (cloudShadowOn < 0.5 || sinSun < 0.01) return 0.0;
+  vec3 toSun = normalize(sun - up * sinSun + 1e-6 * up.yzx);
+  float along = sqrt(max(0.0, 1.0 - sinSun * sinSun)) / sinSun; // (km toward the Sun, for each km up)
+  vec2 c = cloudColumn(cloudUv(vEcef + toSun * min(3.0 * along, ${CLOUD_SHADOW.farKm.toFixed(1)}) * 1000.0));
+  float midKm = c.x > 0.02 ? max(0.5, 0.6 * c.y * ${MAX_TOP_KM.toFixed(1)}) : 3.0;
+  c = cloudColumn(cloudUv(vEcef + toSun * min(midKm * along, ${CLOUD_SHADOW.farKm.toFixed(1)}) * 1000.0));
+  // (not on ground as high as the cloud's top: a peak above a deck)
+  float lat = atan(vEcef.z, length(vEcef.xy) * (1.0 - 0.00669438));
+  float groundKm = length(vEcef) / 1000.0 - 6378.137 * (1.0 - 0.0033528 * sin(lat) * sin(lat));
+  return c.x * smoothstep(groundKm, groundKm + 0.5, c.y * ${MAX_TOP_KM.toFixed(1)}) * smoothstep(0.01, 0.08, sinSun);
+}
 
 vec3 lookUp(sampler2D image, mat3 transform) {
   return texture2D(image, (transform * vec3(vUv, 1.0)).xy).rgb;
@@ -95,7 +124,7 @@ void main() {
     }
     color = mix(before, color, fade);
   }
-  vec3 lit = color * vLight;
+  vec3 lit = color * vLight * (1.0 - ${CLOUD_SHADOW.strength.toFixed(2)} * cloudShadow());
   if (lightsOn > 0.0 && vNight > 0.0) lit += texture2D(lights, (lightsTransform * vec3(vUv, 1.0)).xy).rgb * (LIGHTS_GAIN * lightsOn * vNight);
   gl_FragColor = vec4(atmoOver(lit, vInscatter, vTransmit), 1.0);
   #include <colorspace_fragment>
@@ -129,6 +158,7 @@ export function tileMaterial(map, center) {
     lightsOn: { value: 0 },
     ...atmosphereUniforms, // (shared: one value for every tile)
     ...earthDepthUniforms,
+    ...cloudUniforms, // (shared: the clouds' shadows)
   };
   for (let i = 0; i < 4; i++) {
     uniforms[`from${i}`] = { value: map };

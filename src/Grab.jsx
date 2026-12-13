@@ -28,7 +28,7 @@ import { focusables, parseSlide, slideEndId, slideId } from './menu.js';
 // panel not docked there, the other controller's) steps through it: the lit
 // control starts at the one pointed at, up and down go through its buttons,
 // settings and choices (left and right set a slider), A / X presses the one
-// lit, B / Y goes up a level. Pressed in (L3 / R3), a stick steps through the
+// lit, B / Y goes up a level (at the top, closes the panel). Pressed in (L3 / R3), a stick steps through the
 // panels docked on its controller wherever it points (its probe turns blue);
 // pressed again, back to moving.
 //
@@ -441,6 +441,13 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
       if (pressedNow(hand, 'secondary') && item.parent) {
         onSelect?.(item.parent);
         lit = { key: item.key, id: item.parent };
+        buzz(hand, PULSE.detach);
+        stepped = true;
+      } else if (pressedNow(hand, 'secondary') && menus.current[item.key]?.open) {
+        // at the top level (or on the toggle): back closes the panel
+        const toggle = menus.current[item.key].toggle.id;
+        onSelect?.(toggle);
+        lit = { key: item.key, id: toggle };
         buzz(hand, PULSE.detach);
         stepped = true;
       }

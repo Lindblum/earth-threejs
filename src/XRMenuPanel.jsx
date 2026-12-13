@@ -83,6 +83,17 @@ const KV_ROW = 42;
 const KV_FONT = `600 28px ${FONT}`;
 const KV_VALUE_FONT = `400 28px ${FONT}`;
 const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + (row[2] ?? 1), 0) * KV_ROW;
+const WELL_NAME_GAP = 28;
+/** A well's names' column, `w` wide: as wide as its widest name, at most 40 % of it. */
+const wellNameWidth = (rows, w) => Math.min(w * 0.4, Math.max(0, ...rows.map(([name]) => textWidth(name, KV_FONT))));
+/** A well's rows, `w` wide, a row's lines 0 (as many as its value takes: the credits') counted. */
+function wellRows(rows, w) {
+  if (!rows.some((row) => row[2] === 0)) return rows;
+  const room = w - 2 * WELL_PAD - wellNameWidth(rows, w) - WELL_NAME_GAP;
+  measureCtx ??= document.createElement('canvas').getContext('2d');
+  measureCtx.font = KV_VALUE_FONT;
+  return rows.map((row) => (row[2] === 0 ? [row[0], row[1], wrap(measureCtx, String(row[1]), room, 99).length] : row));
+}
 
 let measureCtx;
 function textWidth(text, font) {
@@ -152,8 +163,9 @@ function layout(toggleId, open, items, lines, panelW, lists = true) {
         continue;
       }
       if (item.well) {
-        const h = wellHeight(item.well);
-        rects.push({ id: item.id, well: item.well, x, y, w, h });
+        const well = wellRows(item.well, w);
+        const h = wellHeight(well);
+        rects.push({ id: item.id, well, x, y, w, h });
         y += h + GAP;
         continue;
       }
@@ -221,8 +233,8 @@ function drawWell(ctx, r) {
   ctx.stroke();
   ctx.textAlign = 'left';
   ctx.font = KV_FONT;
-  const nameW = Math.min(r.w * 0.4, Math.max(0, ...r.well.map(([name]) => ctx.measureText(name).width)));
-  const vx = r.x + WELL_PAD + nameW + 28;
+  const nameW = wellNameWidth(r.well, r.w);
+  const vx = r.x + WELL_PAD + nameW + WELL_NAME_GAP;
   const room = r.x + r.w - WELL_PAD - vx;
   let line = 0;
   for (const [name, value, lines = 1] of r.well) {

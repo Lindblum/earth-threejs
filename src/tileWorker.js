@@ -177,12 +177,29 @@ async function build({ id, z, x, y, ez, ex, ey, terrain, segments: n, url }) {
 // cloud; its top is as high as the air is that much colder (LAPSE_K_PER_KM).
 // Out: RGBA bytes, R the cloud's cover (0 to 1), G its top's height (0 to
 // MAX_TOP_KM), B 255 where there's data (clear or not).
+//
+// By day, visible light (the same satellites' red or visible channel, where
+// there's one: `vis`, 0 to 1, NaN where none) adds to it: the low, warm cloud
+// the infrared barely sees (fog, stratocumulus) is bright, and a little colder
+// than clear ground (VIS_COVER). Its brightness is taken as if the Sun were
+// high (dim near sunset, it's brightened: see visNormal).
+//
+// And a second image, the clouds' shading (see clouds.js), every SHADE_STEP
+// pixels (`step`): R, G the cloud tops' slope east and north (128 flat, ±127
+// SLOPE_ENC: the tops' heights, cover × top, smoothed), B how far a top lies
+// in a hollow below the tops round it (0 to 255 for 0 to HOLLOW_KM), A by day
+// the visible light's fine detail (its difference from its own blur, × DETAIL_GAIN:
+// 128 none, 0 for no visible light at all where `noVis` is 0).
 const gmgsiKelvin = (grey) => 293.15 - (grey - 83) * 0.504;
 const BLOCK_DEG = 2.8;
 const BACKGROUND_PERCENTILE = 0.05;
 const CLOUD_K = [8, 24]; // colder than clear ground by this: from no cloud to full cover
 const LAPSE_K_PER_KM = 6.5;
 export const MAX_TOP_KM = 15;
+const VIS_COVER = { bright: [0.38, 0.62], colder: [2, 6], max: 0.85, topKm: 1.5 };
+const SLOPE_ENC = 4; // (a slope of 1 / SLOPE_ENC, or steeper, is the most the bytes hold)
+const HOLLOW_KM = 1.5;
+const DETAIL_GAIN = 3;
 const BIN_K0 = 160; // (temperatures binned by half kelvins from this, for the background)
 const BINS = 400;
 
@@ -205,7 +222,7 @@ async function fetchPixels(url) {
  * satellite sees), blocks `bx` × `by` pixels; `wrap`: the image goes round
  * the world east to west.
  */
-function analyseTemperatures(K, w, h, bx, by, wrap) {
+function analyseTemperatures(K, w, h, bx, by, wrap, vis = null, geo = null) {
   const bw = Math.ceil(w / bx);
   const bh = Math.ceil(h / by);
   const histograms = new Uint32Array(bw * bh * BINS);
@@ -273,7 +290,9 @@ function analyseTemperatures(K, w, h, bx, by, wrap) {
     return weight ? total / weight : 299;
   };
   const out = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++)
+  const sun = geo ? sunAt(geo.time) : null;
+  for (let y = 0; y < h; y++) {
+    const lat = geo ? geo.north - ((y + 0.5) / h) * (geo.north - geo.south) : 0;
     for (let x = 0; x < w; x++) {
       const k = y * w + x;
       if (bins[k] < 0) continue; // (no satellite sees there: the poles, or past the disc's edge)
@@ -281,24 +300,188 @@ function analyseTemperatures(K, w, h, bx, by, wrap) {
       out[i + 2] = 255;
       const colder = bgAt(x, y) - K[k]; // K colder than clear ground
       const t = Math.min(1, Math.max(0, (colder - CLOUD_K[0]) / (CLOUD_K[1] - CLOUD_K[0])));
-      const cover = t * t * (3 - 2 * t);
+      let cover = t * t * (3 - 2 * t);
+      let top = Math.min(MAX_TOP_KM, Math.max(0.5, colder / LAPSE_K_PER_KM));
+      // by day, bright and a little colder than clear ground: low cloud the infrared misses
+      if (vis && !Number.isNaN(vis[k])) {
+        const sinSun = sunHeight(sun, lat, geo.west + ((x + 0.5) / w) * (geo.east - geo.west));
+        const low = smooth(0.03, 0.2, sinSun) * smooth(...VIS_COVER.bright, visNormal(vis[k], sinSun)) * smooth(...VIS_COVER.colder, colder) * VIS_COVER.max;
+        if (low > cover) {
+          cover = low;
+          top = Math.max(top, VIS_COVER.topKm);
+        }
+      }
       if (cover <= 0) continue;
-      const top = Math.min(MAX_TOP_KM, Math.max(0.5, colder / LAPSE_K_PER_KM));
       out[i] = Math.round(cover * 255);
       out[i + 1] = Math.round((top / MAX_TOP_KM) * 255);
       out[i + 3] = 255;
     }
+  }
   return out;
 }
 
-async function clouds({ id, url, elevationUrl: elevationTemplate }) {
+const smooth = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** The Sun at time `ms`: { sinDec, cosDec, lon (degrees, where it's overhead) }. */
+function sunAt(ms) {
+  const d = new Date(ms);
+  const day = (ms - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5;
+  const dec = (-23.44 * Math.PI / 180) * Math.cos((2 * Math.PI * (day + 10)) / 365);
+  return { sinDec: Math.sin(dec), cosDec: Math.cos(dec), lon: (12 - (d.getUTCHours() + d.getUTCMinutes() / 60)) * 15 };
+}
+/** The sine of the Sun's height over the horizon at (lat, lon) (degrees). */
+const sunHeight = (sun, lat, lon) => {
+  const p = lat * (Math.PI / 180);
+  return Math.sin(p) * sun.sinDec + Math.cos(p) * sun.cosDec * Math.cos((lon - sun.lon) * (Math.PI / 180));
+};
+/** Visible brightness (0 to 1) as if the Sun were high: dim near sunset, brightened. */
+const visNormal = (v, sinSun) => Math.min(1, v / (0.4 + 0.6 * smooth(0, 0.5, sinSun)));
+
+/**
+ * `src` (w × h) box-blurred, radius `r`, `passes` times (twice: near a
+ * Gaussian), into a new array; NaN left out (where all of a box is NaN, NaN).
+ * `wrap`: east and west edges meet.
+ */
+function blur(src, w, h, r, passes, wrap) {
+  let a = src;
+  const idx = new Int32Array(Math.max(w, h) + 2 * r + 1); // (a line's indices, r past each end: clamped, or wrapped)
+  const sum = new Float64Array(w);
+  const count = new Int32Array(w);
+  for (let pass = 0; pass < passes; pass++) {
+    // across: each row, a running sum along it
+    for (let j = -r; j < w + r + 1; j++) idx[j + r] = wrap ? ((j % w) + w) % w : Math.min(w - 1, Math.max(0, j));
+    let out = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      const base = y * w;
+      let s = 0;
+      let c = 0;
+      for (let j = 0; j <= 2 * r; j++) {
+        const v = a[base + idx[j]];
+        if (v === v) (s += v), c++; // (not NaN)
+      }
+      for (let x = 0; x < w; x++) {
+        out[base + x] = c ? s / c : NaN;
+        const gone = a[base + idx[x]];
+        const come = a[base + idx[x + 2 * r + 1]];
+        if (gone === gone) (s -= gone), c--;
+        if (come === come) (s += come), c++;
+      }
+    }
+    a = out;
+    // down: every column at once, a row at a time (running sums per column: the memory's read in order)
+    for (let j = -r; j < h + r + 1; j++) idx[j + r] = Math.min(h - 1, Math.max(0, j)) * w;
+    out = new Float32Array(w * h);
+    sum.fill(0);
+    count.fill(0);
+    for (let j = 0; j <= 2 * r; j++)
+      for (let x = 0, row = idx[j]; x < w; x++) {
+        const v = a[row + x];
+        if (v === v) (sum[x] += v), count[x]++;
+      }
+    for (let y = 0; y < h; y++) {
+      const base = y * w;
+      const gone = idx[y];
+      const come = idx[y + 2 * r + 1];
+      for (let x = 0; x < w; x++) {
+        out[base + x] = count[x] ? sum[x] / count[x] : NaN;
+        const g = a[gone + x];
+        const k = a[come + x];
+        if (g === g) (sum[x] -= g), count[x]--;
+        if (k === k) (sum[x] += k), count[x]++;
+      }
+    }
+    a = out;
+  }
+  return a;
+}
+
+/**
+ * The clouds' shading (see above) from `out` (the clouds, w × h) and `vis`
+ * (or null), every `step` pixels: { shade (RGBA bytes), width, height }.
+ * `geo`: { north, south, west, east (degrees), time (ms) }; `noVis`: A where there's no visible light.
+ */
+function cloudShading(out, vis, w, h, step, wrap, geo, noVis) {
+  const sw = Math.floor(w / step);
+  const sh = Math.floor(h / step);
+  const H = new Float32Array(sw * sh);
+  const V = new Float32Array(sw * sh).fill(NaN);
+  for (let y = 0; y < sh; y++)
+    for (let x = 0; x < sw; x++) {
+      let height = 0;
+      let v = 0;
+      let seen = 0;
+      for (let dy = 0; dy < step; dy++)
+        for (let dx = 0; dx < step; dx++) {
+          const k = (y * step + dy) * w + x * step + dx;
+          height += (out[k * 4] / 255) * (out[k * 4 + 1] / 255) * MAX_TOP_KM;
+          if (vis && !Number.isNaN(vis[k])) (v += vis[k]), seen++;
+        }
+      H[y * sw + x] = height / (step * step);
+      if (seen) V[y * sw + x] = v / seen;
+    }
+  const narrow = blur(H, sw, sh, 1, 2, wrap);
+  const wide = blur(H, sw, sh, 5, 2, wrap);
+  const visBlur = vis ? blur(V, sw, sh, 4, 1, wrap) : null;
+  const sun = sunAt(geo.time);
+  const kmY = ((geo.north - geo.south) / sh) * 111.32;
+  const shade = new Uint8Array(sw * sh * 4);
+  const enc = (s) => Math.round(128 + 127 * Math.min(1, Math.max(-1, s)));
+  for (let y = 0; y < sh; y++) {
+    const lat = geo.north - ((y + 0.5) / sh) * (geo.north - geo.south);
+    const kmX = Math.max(1, ((geo.east - geo.west) / sw) * 111.32 * Math.cos(lat * (Math.PI / 180)));
+    const up = Math.max(0, y - 1) * sw;
+    const down = Math.min(sh - 1, y + 1) * sw;
+    for (let x = 0; x < sw; x++) {
+      const k = y * sw + x;
+      const left = wrap ? (x + sw - 1) % sw : Math.max(0, x - 1);
+      const right = wrap ? (x + 1) % sw : Math.min(sw - 1, x + 1);
+      const i = k * 4;
+      shade[i] = enc(((narrow[y * sw + right] - narrow[y * sw + left]) / (2 * kmX)) * SLOPE_ENC);
+      shade[i + 1] = enc(((narrow[up + x] - narrow[down + x]) / (2 * kmY)) * SLOPE_ENC);
+      shade[i + 2] = Math.round(255 * Math.min(1, Math.max(0, (wide[k] - narrow[k]) / HOLLOW_KM)));
+      if (!vis || Number.isNaN(V[k]) || Number.isNaN(visBlur[k])) {
+        shade[i + 3] = noVis;
+        continue;
+      }
+      const sinSun = sunHeight(sun, lat, geo.west + ((x + 0.5) / sw) * (geo.east - geo.west));
+      const day = smooth(0.03, 0.2, sinSun);
+      // (night: none; by day the detail, at least 1 so it's told from none)
+      shade[i + 3] = day > 0 ? Math.max(1, enc((visNormal(V[k], sinSun) - visNormal(visBlur[k], sinSun)) * DETAIL_GAIN * day)) : noVis;
+    }
+  }
+  return { shade, width: sw, height: sh };
+}
+
+/** A visible image's pixels as brightness, 0 to 1 (NaN where transparent); null if `image` is null or not w × h. */
+function visibleOf(image, w, h) {
+  if (!image || image.w !== w || image.h !== h) return null;
+  const v = new Float32Array(w * h);
+  for (let k = 0; k < w * h; k++) v[k] = image.px[k * 4 + 3] > 0 ? image.px[k * 4] / 255 : NaN;
+  return v;
+}
+
+async function clouds({ id, url, visUrl, time, elevationUrl: elevationTemplate }) {
   const elevationUrl = (z, x, y) => elevationTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-  const { px, w, h } = await fetchPixels(url);
+  // (the visible mosaic: by day, and only if it comes)
+  const [{ px, w, h }, visImage] = await Promise.all([
+    fetchPixels(url),
+    visUrl
+      ? fetchPixels(visUrl).catch((e) => {
+          console.warn('[earth] visible clouds unavailable:', e?.message ?? e);
+          return null;
+        })
+      : null,
+  ]);
   const K = new Float32Array(w * h);
   for (let k = 0; k < w * h; k++) K[k] = px[k * 4 + 3] > 0 ? gmgsiKelvin(px[k * 4]) : NaN;
-  const out = analyseTemperatures(K, w, h, Math.max(4, Math.round((BLOCK_DEG * w) / 360)), Math.max(4, Math.round((BLOCK_DEG * h) / 180)), true);
+  const vis = visibleOf(visImage, w, h);
+  const geo = { north: 90, south: -90, west: -180, east: 180, time };
+  const out = analyseTemperatures(K, w, h, Math.max(4, Math.round((BLOCK_DEG * w) / 360)), Math.max(4, Math.round((BLOCK_DEG * h) / 180)), true, vis, geo);
+  const { shade, width: shadeWidth, height: shadeHeight } = cloudShading(out, vis, w, h, 2, true, geo, 128);
   const ground = await groundMap(elevationUrl);
-  self.postMessage({ id, clouds: out, width: w, height: h, ground: ground.slice(), groundWidth: GROUND_W }, [out.buffer]);
+  self.postMessage({ id, clouds: out, width: w, height: h, shade, shadeWidth, shadeHeight, ground: ground.slice(), groundWidth: GROUND_W }, [out.buffer, shade.buffer]);
 }
 
 // GIBS's infrared palette, colour to temperature (see irPalette.js), read once per palette
@@ -370,12 +553,34 @@ function soften(K, w, h, passes) {
       }
     }
 }
-async function cloudPatch({ id, parts, width, height, colormap, grey, blockX, blockY }) {
+async function cloudPatch({ id, parts, width, height, colormap, grey, blockX, blockY, box, time }) {
   const toKelvin = colormap ? await palette(colormap) : null;
   const K = new Float32Array(width * height).fill(NaN);
+  // (the satellite's visible light, where it has some: its pieces' as they come, NaN where none)
+  const hasVis = parts.some((part) => part.visUrls);
+  const vis = hasVis ? new Float32Array(width * height).fill(NaN) : null;
   const both = [0, 0];
-  await Promise.all(
-    parts.map(async (part) => {
+  const visParts = hasVis
+    ? parts.map(async (part) => {
+        let image = null;
+        for (const url of part.visUrls ?? []) {
+          if (cancelled.has(id)) return;
+          image = await fetchPixels(url).catch(() => null);
+          if (image && anyOpaque(image.px)) break;
+        }
+        if (!image || cancelled.has(id)) return;
+        const pw = Math.min(image.w, part.w);
+        const ph = Math.min(image.h, part.h);
+        for (let y = 0; y < ph; y++)
+          for (let x = 0; x < pw; x++) {
+            const i = (y * image.w + x) * 4;
+            if (image.px[i + 3] > 0) vis[(part.y + y) * width + part.x + x] = image.px[i] / 255;
+          }
+      })
+    : [];
+  await Promise.all([
+    ...visParts,
+    ...parts.map(async (part) => {
       // (now and then a piece comes back with nothing in it: its other addresses tried, before it's taken as past the satellite's view)
       let image = await fetchPixels(part.urls[0]);
       for (let k = 1; k < part.urls.length && !cancelled.has(id) && !anyOpaque(image.px); k++) {
@@ -416,11 +621,14 @@ async function cloudPatch({ id, parts, width, height, colormap, grey, blockX, bl
           K[(part.y + y) * width + part.x + x] = t;
         }
     }),
-  );
+  ]);
   if (cancelled.delete(id)) return;
   soften(K, width, height, 2);
-  const out = analyseTemperatures(K, width, height, blockX, blockY, false);
-  self.postMessage({ id, clouds: out, width, height }, [out.buffer]);
+  const [south, west, north, east] = box;
+  const geo = { north, south, west, east, time };
+  const out = analyseTemperatures(K, width, height, blockX, blockY, false, vis, geo);
+  const { shade, width: shadeWidth, height: shadeHeight } = cloudShading(out, vis, width, height, 1, false, geo, 0);
+  self.postMessage({ id, clouds: out, width, height, shade, shadeWidth, shadeHeight }, [out.buffer, shade.buffer]);
 }
 
 // The world's ground, coarsely, for the clouds (so their layers fade out

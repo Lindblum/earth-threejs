@@ -19,6 +19,10 @@ import { EARTH_ORDER } from './earthDepth.js';
 // sprite the same size on screen however far (a dot and the name; a peak, a
 // triangle, the name and its height; a water, its name in italics), drawn
 // over the ground and clouds but under the hands and panels (EARTH_ORDER).
+// A country's name has its flag on its left: the flag emoji, drawn with
+// Twemoji's flags as a font (public/fonts: Windows draws no flag emoji of its
+// own, only the two letters); until the font's in, none, and once it is, the
+// countries' sprites are drawn again with it.
 
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 14; // (OpenFreeMap's finest)
@@ -32,6 +36,23 @@ const LAYOUT_EVERY = 6; // frames between layouts
 const MAX_SHOWN = 80;
 const GAP_PX = 4; // between markers' boxes, at least
 const KEEP_SPRITES = 400; // sprites kept made (least recently shown dropped first)
+const FLAG_FONT = 'Twemoji Country Flags';
+let flagsReady = false;
+/** The flag font, asked once: resolves when it's in (or false if it can't be had). */
+let flagFontLoad = null;
+const loadFlagFont = () =>
+  (flagFontLoad ??= new FontFace(FLAG_FONT, `url(${import.meta.env.BASE_URL}fonts/TwemojiCountryFlags.woff2)`)
+    .load()
+    .then((face) => {
+      document.fonts.add(face);
+      return (flagsReady = true);
+    })
+    .catch((e) => {
+      console.warn('[earth] flag font unavailable:', e?.message ?? e);
+      return false;
+    }));
+/** A country's two letters as its flag emoji (two regional indicator letters). */
+const flagEmoji = (iso) => String.fromCodePoint(...[...iso].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
 const DPR = 2; // the labels' canvases, this many pixels to a screen pixel (sharp on high-density screens)
 
 // importance: its class's place in this order first, then its rank
@@ -60,7 +81,11 @@ function makeMarker(l) {
   measure.font = font;
   const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(style.font)[1]);
   const textW = Math.ceil(measure.measureText(text).width);
-  const markW = style.mark ? 12 : 0; // (the dot or triangle, and the space after it)
+  const flag = l.iso && flagsReady ? flagEmoji(l.iso) : null;
+  const flagFont = `${size}px '${FLAG_FONT}'`;
+  if (flag) measure.font = flagFont;
+  const flagW = flag ? Math.ceil(measure.measureText(flag).width) + 5 : 0; // (the flag, and the space after it)
+  const markW = (style.mark ? 12 : 0) + flagW; // (the dot or triangle, and the space after it)
   const pad = 3; // (room for the text's dark edge)
   const w = markW + textW + 2 * pad;
   const h = Math.ceil(size * 1.4) + 2 * pad;
@@ -91,6 +116,11 @@ function makeMarker(l) {
     ctx.lineWidth = 1.5;
     ctx.fill();
     ctx.stroke();
+  }
+  if (flag) {
+    ctx.font = flagFont;
+    ctx.fillText(flag, pad + markW - flagW, cy);
+    ctx.font = font;
   }
   const tx = pad + markW;
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
@@ -130,6 +160,11 @@ export class Places {
     this.sourcesKey = '';
     this.template = null;
     this.templateAsked = 0;
+    // the flag font in: the countries drawn again, with their flags
+    loadFlagFont().then((ok) => {
+      if (!ok || this.gone) return;
+      for (const m of this.markers.values()) if (m.sprite && m.label.iso) this.freeSprite(m, true);
+    });
   }
 
   /** The vector tiles' URL template, asked of OpenFreeMap's TileJSON once (again after a failure, now and then). */
@@ -302,11 +337,17 @@ export class Places {
     tile.state = 'idle';
   }
 
-  freeSprite(m) {
+  /** `redraw`: made again at once, where it was (shown, it stays shown). */
+  freeSprite(m, redraw = false) {
+    const shown = m.sprite.parent === this.group;
     this.group.remove(m.sprite);
     m.sprite.material.map.dispose();
     m.sprite.material.dispose();
     m.sprite = null;
+    if (!redraw) return;
+    Object.assign(m, makeMarker(m.label));
+    m.sprite.position.copy(m.ecef);
+    if (shown) this.group.add(m.sprite);
   }
 
   /** Terrain switched: markers stood on the ground again, as it now is. */
@@ -315,6 +356,7 @@ export class Places {
   }
 
   dispose() {
+    this.gone = true;
     for (const tile of this.tiles.values()) if (tile.jobId) this.cancel(tile.jobId);
     for (const m of this.markers.values()) if (m.sprite) this.freeSprite(m);
     this.markers.clear();

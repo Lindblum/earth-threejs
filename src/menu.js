@@ -264,6 +264,8 @@ export function menuItems(state, env) {
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
     // at the foot: the stats (Display → Stats), read-only, in a well
     ...(state.infoWell?.length ? [{ id: 'infoWell', well: state.infoWell }] : []),
+    // and last, who to credit for what's showing (sources.js credits), read-only, in a well of its own
+    ...(state.creditsWell?.length ? [{ id: 'creditsWell', well: state.creditsWell }] : []),
   ];
 }
 

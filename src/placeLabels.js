@@ -16,7 +16,7 @@ const nameOf = (p) => p.name_en || p['name:en'] || p['name:latin'] || p.name_int
 
 /**
  * Tile (z, x, y)'s markers, from its bytes: [{ name, kind ('place' | 'peak' | 'water'), cls (its
- * class: city, town, sea, …), rank (lower: more important), capital, ele (m, peaks), lat, lon (rad) }].
+ * class: city, town, sea, …), rank (lower: more important), capital, ele (m, peaks), iso (a country's two letters, else null), lat, lon (rad) }].
  */
 export function placeLabels(bytes, z, x, y) {
   const layers = readLayers(bytes, Object.keys(LAYERS));
@@ -42,6 +42,7 @@ export function placeLabels(bytes, z, x, y) {
         rank: Number(props.rank ?? 99),
         capital: Number(props.capital ?? 0),
         ele: props.ele != null ? Number(props.ele) : null,
+        iso: props.class === 'country' && /^[A-Z]{2}$/.test(props.iso_a2 ?? '') ? props.iso_a2 : null, // (for its flag; Natural Earth's -99 left out)
         lat: tileLat(y + py / e, z),
         lon: tileLon(x + px / e, z),
       });

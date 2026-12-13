@@ -103,8 +103,11 @@ export const CLOUDS = {
   // infrared, hourly: one world image (latitude / longitude), brighter where colder (see the tile worker's clouds)
   url: (width) =>
     `https://nowcoast.noaa.gov/geoserver/satellite/wms?service=WMS&version=1.3.0&request=GetMap&layers=global_longwave_imagery_mosaic&styles=&crs=EPSG:4326&bbox=-90,-180,90,180&width=${width}&height=${width / 2}&format=image/png&transparent=true`,
+  // ...and its visible mosaic, the same size (grey brightness; dark at night): by day, low cloud and fine detail
+  visUrl: (width) =>
+    `https://nowcoast.noaa.gov/geoserver/satellite/wms?service=WMS&version=1.3.0&request=GetMap&layers=global_visible_imagery_mosaic&styles=&crs=EPSG:4326&bbox=-90,-180,90,180&width=${width}&height=${width / 2}&format=image/png&transparent=true`,
   refreshS: 1200, // asked again this often (a new mosaic each hour)
-  credit: 'Clouds: NOAA GMGSI infrared (GOES, Meteosat, Himawari) via nowCOAST, NASA GIBS (GOES, Himawari), EUMETSAT (Meteosat MTG)',
+  credit: 'Clouds: NOAA GMGSI infrared and visible (GOES, Meteosat, Himawari) via nowCOAST, NASA GIBS (GOES, Himawari), EUMETSAT (Meteosat MTG)',
 };
 
 /**
@@ -118,6 +121,8 @@ export const CLOUDS = {
  * `timed`: asked for a time (`url`'s fourth argument, ISO), one for every
  * piece of the patch: GIBS's latest isn't always the same from one request to
  * the next. Its images are out some 40 minutes after they're taken.
+ * `vis`: the satellite's visible (red) channel, asked as `url` is, where
+ * there's one (by day: low cloud and fine detail; Meteosat's comes back black).
  */
 const gibsWms = (layer) => (bbox, w, h, time) =>
   `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=EPSG:4326&FORMAT=image/png&STYLES=&LAYERS=${layer}&BBOX=${bbox.join(',')}&WIDTH=${w}&HEIGHT=${h}&TIME=${time}`;
@@ -125,8 +130,8 @@ const GIBS_IR_COLORMAP = 'https://gibs.earthdata.nasa.gov/colormaps/v1.3/Clean_L
 export const CLOUD_DETAIL = {
   refreshS: 600,
   sources: [
-    { id: 'goesWest', lon: -137.2, url: gibsWms('GOES-West_ABI_Band13_Clean_Infrared'), colormap: GIBS_IR_COLORMAP, timed: true },
-    { id: 'goesEast', lon: -75.2, url: gibsWms('GOES-East_ABI_Band13_Clean_Infrared'), colormap: GIBS_IR_COLORMAP, timed: true },
+    { id: 'goesWest', lon: -137.2, url: gibsWms('GOES-West_ABI_Band13_Clean_Infrared'), vis: gibsWms('GOES-West_ABI_Band2_Red_Visible_1km'), colormap: GIBS_IR_COLORMAP, timed: true },
+    { id: 'goesEast', lon: -75.2, url: gibsWms('GOES-East_ABI_Band13_Clean_Infrared'), vis: gibsWms('GOES-East_ABI_Band2_Red_Visible_1km'), colormap: GIBS_IR_COLORMAP, timed: true },
     {
       id: 'mtg',
       lon: 0,
@@ -135,7 +140,7 @@ export const CLOUD_DETAIL = {
       grey: [302.45, -0.413],
       bounds: [-70, -70, 70, 70],
     },
-    { id: 'himawari', lon: 140.7, url: gibsWms('Himawari_AHI_Band13_Clean_Infrared'), colormap: GIBS_IR_COLORMAP, timed: true },
+    { id: 'himawari', lon: 140.7, url: gibsWms('Himawari_AHI_Band13_Clean_Infrared'), vis: gibsWms('Himawari_AHI_Band3_Red_Visible_1km'), colormap: GIBS_IR_COLORMAP, timed: true },
   ],
 };
 
@@ -174,11 +179,28 @@ export const BORDERS = {
   credit: 'Borders: Natural Earth',
 };
 
-/** Who to credit for what's showing (each source's own credit line), one line. */
-export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false, markers = false, wind = false, borders = false, rain = false) {
+/** The countries' flags beside their names (Location Markers): Twemoji's, as a font (public/fonts). */
+const FLAGS_CREDIT = 'Flags: Twemoji (CC BY 4.0)';
+
+/** A credit line "Name: who" (or "Name © who") as a well's row: [name, who, 0 (as many lines as it takes)]. */
+const creditRow = (credit) => {
+  const m = /^([A-Z][\w ,]*?)(?:: | (?=©))(.*)$/.exec(credit);
+  return m ? [m[1], m[2], 0] : ['Data', credit, 0];
+};
+
+/**
+ * Who to credit for what's showing (each source's own credit line), as the
+ * rows of the credits' well at Options' foot: [name, who, 0]. `extra`: more
+ * credit lines, after them (the address lookup's).
+ */
+export function credits(imagery, terrain, clouds = false, nightLights = false, buildings = false, markers = false, wind = false, borders = false, rain = false, extra = []) {
+  const source = IMAGERY[imagery];
+  // (the imagery's credit names no part of its own, or "Imagery ©" / "Map ©": named here)
+  const base = source ? [[source.group === 'map' ? 'Map' : 'Imagery', source.credit.replace(/^(Imagery|Map) (?=©)/, ''), 0]] : [];
   // (Buildings and Location Markers: both OpenFreeMap's tiles, one credit)
   const openFreeMap = buildings || markers ? BUILDINGS.credit.replace(/^Buildings/, buildings && markers ? 'Buildings, markers' : buildings ? 'Buildings' : 'Markers') : null;
-  return [IMAGERY[imagery]?.credit, terrain ? ELEVATION.credit : null, openFreeMap, borders ? BORDERS.credit : null, clouds ? CLOUDS.credit : null, wind && rain ? WIND.credit.replace(/^Wind/, 'Wind, precipitation') : wind ? WIND.credit : rain ? RAIN.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null].filter(Boolean).join(' · ');
+  const lines = [terrain ? ELEVATION.credit : null, openFreeMap, markers ? FLAGS_CREDIT : null, borders ? BORDERS.credit : null, clouds ? CLOUDS.credit : null, wind && rain ? WIND.credit.replace(/^Wind/, 'Wind, precipitation') : wind ? WIND.credit : rain ? RAIN.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null, ...extra];
+  return [...base, ...lines.filter(Boolean).map(creditRow)];
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

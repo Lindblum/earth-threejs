@@ -301,18 +301,3 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
 /* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
 .controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; } /* (wider, its text would outgrow the menu's) */
 
-/* who the imagery and terrain come from: bottom right, over the globe */
-.credits {
-  position: fixed;
-  right: max(8px, env(safe-area-inset-right));
-  bottom: max(6px, env(safe-area-inset-bottom));
-  max-width: calc(100vw - 16px);
-  margin: 0;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(0, 0, 0, 0.45);
-  color: rgba(232, 236, 242, 0.75);
-  font-size: 11px;
-  text-align: right;
-  pointer-events: none;
-}

@@ -22,7 +22,7 @@ Its menu pointed at: step through
 Press: this hand's menus / back
 Holding a menu: push / pull, roll`,
     'x-button': 'In menus: choose',
-    'y-button': 'In menus: back a level',
+    'y-button': 'In menus: back a level / close',
   },
   right: {
     'xr-standard-trigger': TRIGGER,
@@ -34,7 +34,7 @@ Its menu pointed at: step through
 Press: this hand's menus / back
 Holding a menu: push / pull, roll`,
     'a-button': 'In menus: choose',
-    'b-button': 'In menus: back a level',
+    'b-button': 'In menus: back a level / close',
   },
 };
 /** Each input's controls (see controlsGuide.js): no gamepad controls yet. */

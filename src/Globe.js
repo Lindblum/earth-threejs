@@ -433,7 +433,7 @@ export class Globe {
   /** Map → Clouds: the cloud shell shown or taken away. */
   showClouds(on) {
     if (on && !this.clouds) {
-      this.clouds = makeClouds(this.cloudWidth, (url) => this.analyseClouds(url), this.groundCapture.uniforms, (message) => {
+      this.clouds = makeClouds(this.cloudWidth, (message) => this.analyseClouds(message), this.groundCapture.uniforms, (message) => {
         const job = this.ask({ type: 'cloudPatch', ...message });
         this.cloudPatchJob = job.id;
         return job.promise;
@@ -484,12 +484,12 @@ export class Globe {
     }
   }
 
-  /** The tile worker's cloud analysis of infrared image `url`: { clouds (RGBA bytes), width, height }. */
-  analyseClouds(url) {
+  /** The tile worker's cloud analysis of the world's infrared image `url` (and visible `visUrl`, at `time`): { clouds (RGBA bytes), width, height, shade, … }. */
+  analyseClouds({ url, visUrl, time }) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.jobs.set(id, { resolve, reject });
-      this.worker.postMessage({ type: 'clouds', id, url, elevationUrl: ELEVATION.url('{z}', '{x}', '{y}') });
+      this.worker.postMessage({ type: 'clouds', id, url, visUrl, time, elevationUrl: ELEVATION.url('{z}', '{x}', '{y}') });
     });
   }
 
