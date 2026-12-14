@@ -70,6 +70,8 @@ export function viewPanel(inXR) {
 export const BACKGROUNDS = ['solid', 'skybox', 'passthrough'];
 const BACKGROUND_LABELS = { solid: 'Solid', skybox: 'Skybox', passthrough: 'Passthrough (XR Only)' };
 /** Map → Wind: none, the wind near the ground, or the wind from the ground to about 12 km (see wind.js). */
+export const CLOUD_MODES = ['off', 'layered', 'surface'];
+const CLOUD_LABELS = { off: 'Off', layered: 'Layered', surface: 'Surface' };
 export const WIND_MODES = ['off', 'surface', 'all'];
 const WIND_LABELS = { off: 'Off', surface: 'Surface', all: 'All Heights' };
 
@@ -368,9 +370,16 @@ function settingsById(state, env) {
     },
     {
       id: 'clouds',
-      label: `Clouds: ${state.clouds ? 'On' : 'Off'}`,
-      icon: state.clouds ? 'cloudsOn' : 'cloudsOff',
-      title: "The world's clouds as they are now, each at its height: NOAA's hourly mosaic of the geostationary satellites' infrared, and round you, finer (1 to 2 km, every 10 minutes), the satellite nearest overhead's own (GOES, Himawari or Meteosat)",
+      label: `Clouds: ${CLOUD_LABELS[state.clouds ?? 'off']}`,
+      icon: state.clouds && state.clouds !== 'off' ? 'cloudsOn' : 'cloudsOff',
+      dropdown: dropdown(
+        state,
+        'clouds',
+        CLOUD_MODES.map((mode) => ({ value: mode, label: CLOUD_LABELS[mode], icon: mode === 'off' ? 'cloudsOff' : 'cloudsOn' })),
+        state.clouds ?? 'off',
+      ),
+      title:
+        "The world's clouds as they are now, each at its height: NOAA's hourly mosaic of the geostationary satellites' infrared, and round you, finer (1 to 2 km, every 10 minutes), the satellite nearest overhead's own (GOES, Himawari or Meteosat). Layered: stacked layers you can fly under and through; Surface: one sheet over their tops (as osirisai.live draws them)",
     },
     {
       id: 'rain',
@@ -389,7 +398,7 @@ function settingsById(state, env) {
         state.wind ?? 'off',
       ),
       title:
-        "The wind as it blows now (NOAA's GFS forecast for this hour), as streaks setting off with it again and again, further as it's faster, coloured by the air's temperature (light blue cold, grey mild, pink warm): Surface, 10 m over the ground; All Heights, from the ground to about 12 km (the pressure levels to 200 hPa, the jet streams), each streak at its height, rising and sinking with the air",
+        "The wind as it blows now (NOAA's GFS forecast for this hour), as see-through air with waves flowing through it with the wind, more opaque as it's stronger, coloured by its temperature (light blue cold, grey mild, orange warm): Surface, the wind 10 m up, on the ground; All Heights, that and a layer of air at each height up to about 12 km (the pressure levels to 200 hPa, the jet streams), each with its own wind",
     },
     {
       id: 'nightLights',
@@ -538,7 +547,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag, rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10 };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10 };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -559,6 +568,7 @@ function labelSets(env) {
   labels.add(`3D Convergence: ${metres(STEREO_CONVERGENCE.max)}`);
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   for (const mode of WIND_MODES) labels.add(`Wind: ${WIND_LABELS[mode]}`);
+  for (const mode of CLOUD_MODES) labels.add(`Clouds: ${CLOUD_LABELS[mode]}`);
   return { labels: [...labels], sliderNames: [...sliderNames], halves: [...halves] };
 }
 

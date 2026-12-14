@@ -312,7 +312,10 @@ export class Globe {
     this.options = { ...was, ...options };
     if (was.terrain !== this.options.terrain) (this.reset(), this.places?.regroundAll());
     else if (was.imagery !== this.options.imagery) this.switchImagery();
-    if (Boolean(this.options.clouds) !== Boolean(this.clouds)) this.showClouds(this.options.clouds);
+    // (switched Off, the clouds fade out before they go: see update)
+    const cloudMode = this.options.clouds ?? 'off';
+    if (cloudMode !== 'off' && !this.clouds) this.showClouds(true);
+    this.clouds?.userData.setModes({ layered: cloudMode === 'layered', surface: cloudMode === 'surface' });
     if ((this.options.wind ?? 'off') !== (this.wind?.mode ?? 'off')) this.showWind(this.options.wind ?? 'off');
     if (Boolean(this.options.rain) !== Boolean(this.rain)) this.showRain(this.options.rain);
     if (Boolean(this.options.borders) !== Boolean(this.borders)) this.showBorders(this.options.borders);
@@ -430,14 +433,16 @@ export class Globe {
     this.jobs.delete(id);
   }
 
-  /** Map → Clouds: the cloud shell shown or taken away. */
+  /** Map → Clouds (Layered or Surface): the clouds (their data, and whichever shows: see setOptions) made or taken away. */
   showClouds(on) {
     if (on && !this.clouds) {
-      this.clouds = makeClouds(this.cloudWidth, (message) => this.analyseClouds(message), this.groundCapture.uniforms, (message) => {
-        const job = this.ask({ type: 'cloudPatch', ...message });
-        this.cloudPatchJob = job.id;
-        return job.promise;
-      });
+      this.clouds = makeClouds(this.cloudWidth, (message) => this.analyseClouds(message), this.groundCapture.uniforms, (message) =>
+        this.keptCloud('patch', message.parts[0].urls[0], () => {
+          const job = this.ask({ type: 'cloudPatch', ...message });
+          this.cloudPatchJob = job.id;
+          return job.promise;
+        }),
+      );
       this.root.add(this.clouds);
     } else if (!on && this.clouds) {
       this.root.remove(this.clouds);
@@ -447,7 +452,7 @@ export class Globe {
     }
   }
 
-  /** Map → Wind: 'off', 'surface' or 'all' (heights): the streaks (see wind.js) made, or taken away. */
+  /** Map → Wind: 'off', 'surface' or 'all' (heights): the air and its waves (see wind.js) made, or taken away. */
   showWind(mode) {
     if (this.wind) {
       this.root.remove(this.wind.group);
@@ -455,7 +460,7 @@ export class Globe {
       this.wind = null;
     }
     if (mode === 'surface' || mode === 'all') {
-      this.wind = new Wind(mode, (message) => this.ask(message), (id) => this.cancelJob(id), this.light);
+      this.wind = new Wind(mode, (message) => this.ask(message), (id) => this.cancelJob(id), this.light, this.groundCapture.uniforms);
       this.root.add(this.wind.group);
     }
   }
@@ -486,11 +491,25 @@ export class Globe {
 
   /** The tile worker's cloud analysis of the world's infrared image `url` (and visible `visUrl`, at `time`): { clouds (RGBA bytes), width, height, shade, … }. */
   analyseClouds({ url, visUrl, time }) {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      this.jobs.set(id, { resolve, reject });
-      this.worker.postMessage({ type: 'clouds', id, url, visUrl, time, elevationUrl: ELEVATION.url('{z}', '{x}', '{y}') });
+    return this.keptCloud('world', url, () => this.ask({ type: 'clouds', url, visUrl, time, elevationUrl: ELEVATION.url('{z}', '{x}', '{y}') }).promise);
+  }
+
+  /**
+   * The clouds' last analyses (`kind`: 'world', or 'patch' round the viewer),
+   * kept while clouds are off: turned on again, the same image (`key`: its
+   * address, the hour's or the 10 minutes' in it) isn't fetched and analysed
+   * again. `make()` makes it otherwise; one that fails isn't kept.
+   */
+  keptCloud(kind, key, make) {
+    this.cloudKept ??= {};
+    const kept = this.cloudKept[kind];
+    if (kept?.key === key) return kept.promise;
+    const promise = make();
+    this.cloudKept[kind] = { key, promise };
+    promise.catch(() => {
+      if (this.cloudKept[kind]?.promise === promise) delete this.cloudKept[kind];
     });
+    return promise;
   }
 
   /** The imagery zoom shown at (lat, lon) (radians): the drawn tile's there, or null. */
@@ -987,10 +1006,8 @@ export class Globe {
     };
     this.viewer = v;
     const clouds = this.clouds?.userData.follow(v) ?? Infinity;
-    const now = performance.now() / 1000;
-    const dt = this.lastUpdate ? now - this.lastUpdate : 0;
-    this.lastUpdate = now;
-    this.wind?.update(v, dt, (lat, lon) => this.heightAt(lat, lon));
+    if (this.clouds?.userData.faded()) this.showClouds(false); // (switched Off, and faded out)
+    this.wind?.update(v);
     this.borders?.update(v, (lat, lon) => this.surfaceAt(lat, lon)); // (over whichever is higher: the tile drawn there, or a finer one loaded)
     const before = new Set(this.drawn ?? []);
     for (const node of before) if (node.mesh) node.mesh.visible = false;
@@ -1008,7 +1025,7 @@ export class Globe {
     }
     this.places?.update(v, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, (lat, lon) => this.heightAt(lat, lon));
     // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds, the buildings
-    let nearest = Math.min(clouds, this.rain?.update(v) ?? Infinity, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
+    let nearest = Math.min(clouds, this.wind?.nearest(v) ?? Infinity, this.rain?.update(v) ?? Infinity, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);
     this.nearest = nearest;
 
@@ -1126,7 +1143,7 @@ export class Globe {
 
   /** The tiles' heights round the viewer, for the clouds and precipitation (now and then, with either on): after update, `scene` the one the Earth's in. */
   captureGround(scene, pose) {
-    if ((this.clouds || this.rain) && this.viewer) this.groundCapture.update(this.renderer, scene, this.viewer, pose, performance.now() / 1000);
+    if ((this.clouds || this.rain || this.wind) && this.viewer) this.groundCapture.update(this.renderer, scene, this.viewer, pose, performance.now() / 1000);
   }
 
   /** The ground's height (m above the ellipsoid) at (lat, lon), from the finest loaded tile there; null if none. */

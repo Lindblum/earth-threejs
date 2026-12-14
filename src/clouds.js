@@ -3,7 +3,8 @@ import { CLOUDS, CLOUD_DETAIL } from './sources.js';
 import { geodeticToEcef } from './geo.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, OVER_BLENDING, earthDepthUniforms } from './earthDepth.js';
-import { CLOUD_GLSL, MAX_TOP_KM, NO_CLOUDS, NO_SHADE, SLOPE_ENC, cloudUniforms } from './cloudShared.js';
+import { CLOUD_GLSL, CLOUD_LOOK_GLSL, LAYERS_KM, MAX_TOP_KM, NEAR_KM, NO_CLOUDS, NO_SHADE, SHADOW, WHITE, cloudUniforms } from './cloudShared.js';
+import { makeSurface } from './cloudSurface.js';
 
 // Map → Clouds: the world's clouds as they are now, at their height.
 //
@@ -39,35 +40,25 @@ import { CLOUD_GLSL, MAX_TOP_KM, NO_CLOUDS, NO_SHADE, SLOPE_ENC, cloudUniforms }
 // with the viewer, or newer), each layer fading from what it showed to what it
 // shows now, rather than jumping; and the first map fades in from clear sky.
 //
-// Seen from above, the tops are shaded as relief (RELIEF): the worker works
-// out their slopes from their heights, lit here by the Sun, darker in
+// Seen from above, the tops are shaded as relief (cloudShared.js RELIEF): the
+// worker works out their slopes from their heights, lit by the Sun, darker in
 // hollows, with the visible light's fine detail by day (see tileWorker.js
 // cloudShading); shade goes toward slate blue-grey (SLATE), not grey. By
 // day the visible light also adds the low cloud the infrared misses. And the
 // clouds shade the ground beneath them (see tileMaterial.js, cloudShared.js).
+//
+// Map → Clouds (Surface) draws the same data as one raised sheet instead (see
+// cloudSurface.js); this keeps the data while either shows (setModes).
 
-const LAYERS_KM = [1, 2.5, 4, 5.5, 7, 8.5, 10, 11.5];
-const SPACING_KM = 1.5;
 const SEGMENTS = [256, 128]; // a shell's grid: around, and pole to pole
 const BLOCK_DEG = 2.8; // (the patch's clear-ground blocks, as the world's: see tileWorker.js)
 const angleDeg = (d) => ((((d + 180) % 360) + 360) % 360) - 180; // (a difference of longitudes, -180 to 180)
-const OPACITY = 0.95;
-// Shading: seen from below, a layer's dimmed by the cloud above it in its column (light's lost through
-// it: Beer–Lambert; from above, clouds are bright whatever their depth, the light scattered back up),
-// and from either side shaded where cloud taller than its column's lies toward the Sun (sampled SHADOW_KM above
-// its top, out along the Sun's way: towers onto the decks beside them, a dome's far side; not a deck by itself)
+// Seen from below, a layer's dimmed by the cloud above it in its column (light's lost through it:
+// Beer–Lambert; from above, clouds are bright whatever their depth, the light scattered back up); from
+// either side shaded by taller cloud toward the Sun, and from above the tops in relief (see cloudShared.js)
 const DIM = { perKm: 0.28, floor: 0.28, below: 0.75 }; // (the cloud within `below` km of its top's left bright)
-const SHADOW_KM = [1.5, 4];
-const SHADOW = { strength: 0.4, farKm: 60 };
-// Seen from above, the tops in relief (the worker's shading: see tileWorker.js cloudShading): lit by the
-// Sun as slopes, steepened RELIEF.steep times, brighter facing it, darker turned away, against a
-// flat top's light (so a low Sun brings them out, a high one barely); darker in hollows; and by day,
-// the visible light's fine detail
-const RELIEF = { steep: 3, gain: 1.6, min: 0.35, max: 1.15, hollow: 0.5, detail: 1 };
-// the shaded parts toward slate blue-grey, not grey: a flat white goes no darker than this
-const SLATE = [0.3, 0.34, 0.43];
-const WHITE = 0.93;
 const FADE_S = 4;
+const SWITCH_S = 1; // Off, Layered and Surface crossfade into each other over this
 const PATCH = { spanDeg: 30, belowM: 4e6, snapDeg: 5, moveDeg: 7.5 };
 
 const vertexShader = /* glsl */ `
@@ -83,65 +74,19 @@ void main() {
   ${EARTH_DEPTH}
 }
 `;
-const GROUND_MAX_KM = 6; // (as the worker encodes the ground: 0 to 255 for 0 to this)
-const COARSE_PEAKS = 1.4; // the coarse map's ground, raised: its peaks are averaged down (the Alps' by 2 km)
-const CLEARANCE_KM = { coarse: [0.3, 1.5], local: [0.05, 0.6] }; // a layer fades out as the ground comes within this of it
-const NEAR_KM = [0.2, 1.5]; // ...and as the eye does
 const AIR_STEPS = 4;
 
 const f = (x) => x.toFixed(3);
 const fragmentShader = /* glsl */ `
-uniform sampler2D ground;
 uniform float layerKm;
-uniform sampler2D localGround;
-uniform vec3 localCenter;
-uniform vec3 localEast;
-uniform vec3 localNorth;
-uniform float localHalf;
-uniform float localOn;
+uniform float cloudShow; // (0 to 1: fading in or out as Clouds is switched)
 varying vec2 vUv;
 varying vec3 vEcef;
 varying vec3 vWorld;
 ${ATMOSPHERE_GLSL}
 ${CLOUD_GLSL}
-// how much of a column's cloud this layer shows (before the ground's and the eye's fades)
-float layerAlpha(vec2 t) {
-  float top = t.y * ${MAX_TOP_KM.toFixed(1)};
-  // this layer shows where the cloud's top reaches it (softly, over a layer's spacing)...
-  float here = smoothstep(layerKm - ${SPACING_KM.toFixed(2)}, layerKm, top);
-  // ...sharing the column's cover with the layers below it (how many: smoothly, not in steps, so no bands)
-  float layers = clamp((top - ${LAYERS_KM[0].toFixed(1)}) / ${SPACING_KM.toFixed(1)} + 1.0, 1.0, ${LAYERS_KM.length}.0);
-  return (1.0 - pow(1.0 - t.x * ${OPACITY}, 1.0 / layers)) * here;
-}
-// how much taller cloud shades this column from the Sun (0 to 1): the cloud SHADOW_KM above its top, out toward the Sun
-float shadowed(vec3 up, float sinSun, vec3 toSun, float top) {
-  vec3 east = normalize(vec3(-up.y, up.x, 0.0));
-  vec3 north = cross(up, east);
-  float lat = 1.5707963 - vUv.y * 3.14159265;
-  float shade = 0.0;
-  float rise, away;
-  vec2 offset, c;
-  ${SHADOW_KM.map((km) => `rise = ${km.toFixed(2)};
-  {
-    away = min(rise / max(sinSun, 0.05) * sqrt(max(0.0, 1.0 - sinSun * sinSun)), ${SHADOW.farKm.toFixed(1)}); // km along the ground
-    offset = vec2(dot(toSun, east) / (6371.0 * max(cos(lat), 0.05) * 6.2831853), -dot(toSun, north) / (6371.0 * 3.14159265)) * away;
-    c = cloudColumn(vUv + offset);
-    shade = max(shade, c.x * smoothstep(top + 0.3, top + rise, c.y * ${MAX_TOP_KM.toFixed(1)}));
-  }`).join('\n  ')}
-  return shade;
-}
-// the tops seen from above, in relief: a factor for the light (RELIEF)
-float tops(vec3 up, vec3 sun, float sinSun) {
-  vec4 s = cloudShadeAt(vUv);
-  vec2 slope = (s.xy * 255.0 - 128.0) / (127.0 * ${f(SLOPE_ENC)}); // (east, north: km up per km along)
-  vec3 east = normalize(vec3(-up.y, up.x, 0.0));
-  vec3 north = cross(up, east);
-  vec3 n = normalize(up - ${f(RELIEF.steep)} * (slope.x * east + slope.y * north));
-  float lit = clamp(1.0 + ${f(RELIEF.gain)} * (dot(n, sun) - sinSun), ${f(RELIEF.min)}, ${f(RELIEF.max)});
-  float hollow = 1.0 - ${f(RELIEF.hollow)} * s.z;
-  float detail = s.w > 0.5 / 255.0 ? (s.w * 255.0 - 128.0) / 127.0 : 0.0;
-  return lit * hollow * (1.0 + ${f(RELIEF.detail)} * detail);
-}
+${CLOUD_LOOK_GLSL}
+float layerAlpha(vec2 t) { return cloudLayerAlpha(t, layerKm); }
 void main() {
   // mid-fade, each layer's cloud goes from what it showed to what it shows now (not the tops' heights mixed:
   // a cloud doesn't rise through the layers as it fades in)
@@ -155,17 +100,10 @@ void main() {
   }
   float cover = t.r;
   float top = t.g * ${MAX_TOP_KM.toFixed(1)};
-  // ...and not where the ground rises into it (mountains through a cloud deck: no hard cut line): the ground
-  // as drawn round the viewer, or the world's coarse map
+  // ...and not where the ground rises into it
   vec3 p = atmoStretch(vEcef);
   float altitude = altitudeKm(p);
-  float coarse = texture2D(ground, vUv).r * ${(GROUND_MAX_KM * COARSE_PEAKS).toFixed(2)};
-  vec2 at = 0.5 + 0.5 * vec2(dot(vEcef - localCenter, localEast), dot(vEcef - localCenter, localNorth)) / localHalf;
-  vec4 local = texture2D(localGround, clamp(at, 0.0, 1.0));
-  float edge = max(abs(at.x - 0.5), abs(at.y - 0.5));
-  float drawn = localOn * smoothstep(0.5, 0.95, local.a) * (1.0 - smoothstep(0.4, 0.49, edge));
-  float groundKm = mix(coarse, local.r / max(local.a, 1e-3), drawn);
-  a *= smoothstep(groundKm + mix(${CLEARANCE_KM.coarse[0].toFixed(2)}, ${CLEARANCE_KM.local[0].toFixed(2)}, drawn), groundKm + mix(${CLEARANCE_KM.coarse[1].toFixed(2)}, ${CLEARANCE_KM.local[1].toFixed(2)}, drawn), altitude);
+  a *= cloudClearance(vUv, vEcef, altitude) * cloudShow;
   // the eye's way: from here, through the air
   vec3 toHere = mat3(ecefFromWorld) * (vWorld - cameraPosition) * (STRETCH / 1000.0);
   float distance = length(toHere);
@@ -181,11 +119,11 @@ void main() {
   vec3 sun = normalize(sunDirection);
   float sinSun = dot(up, sun);
   vec3 toSun = normalize(sun - up * sinSun + 1e-6 * up.yzx);
-  shade *= 1.0 - ${SHADOW.strength.toFixed(2)} * shadowed(up, sinSun, toSun, top) * smoothstep(-0.02, 0.06, sinSun);
+  shade *= 1.0 - ${SHADOW.strength.toFixed(2)} * cloudShadowed(vUv, up, sinSun, toSun, top) * smoothstep(-0.02, 0.06, sinSun);
   // ...and from above, the tops in relief
-  if (fromBelow < 1.0) shade *= mix(tops(up, sun, sinSun), 1.0, fromBelow);
+  if (fromBelow < 1.0) shade *= mix(cloudTops(vUv, up, sun, sinSun), 1.0, fromBelow);
   // (shaded toward slate blue-grey; a sunlit slope a little brighter than a flat top)
-  vec3 tone = mix(vec3(${SLATE.map(f).join(', ')}), vec3(1.0), clamp(shade, 0.0, 1.0)) * max(shade, 1.0);
+  vec3 tone = cloudTone(shade);
   vec3 L, T;
   atmosphere(atmoCamera(), toHere / max(distance, 1e-9), distance, ${AIR_STEPS}, L, T);
   gl_FragColor = vec4(atmoOver(${f(WHITE)} * light * tone, L, T), a);
@@ -193,9 +131,9 @@ void main() {
 }
 `;
 
-/** A shell `km` above the ellipsoid, uvs of longitude and latitude. */
-function shell(km) {
-  const [nu, nv] = SEGMENTS;
+/** A shell `km` above the ellipsoid, uvs of longitude and latitude (`segments`: around, and pole to pole). */
+export function shell(km, segments = SEGMENTS) {
+  const [nu, nv] = segments;
   const positions = new Float32Array((nu + 1) * (nv + 1) * 3);
   const uvs = new Float32Array((nu + 1) * (nv + 1) * 2);
   const p = [0, 0, 0];
@@ -250,6 +188,12 @@ function dataTexture(bytes, w, h, wrap) {
 export function makeClouds(width, analyse, localGround, analysePatch) {
   const group = new THREE.Group();
   group.name = 'clouds';
+  const ground = { value: NO_CLOUDS }; // (the world's coarse ground: the layers' and the surface's)
+  let modes = { layered: true, surface: false };
+  let ready = false; // (the first data's in)
+  // each mode's fade: `p` 0 to 1 (linear, toward its mode being on or off), and its uniform, eased
+  const fades = { layered: { p: 0, show: { value: 0 } }, surface: { p: 0, show: { value: 0 } } };
+  let lastFollow = performance.now();
   const u = cloudUniforms; // (the data now, and before it while it fades out)
   const blank = [NO_CLOUDS, NO_SHADE];
   let fadeStart = 0;
@@ -280,7 +224,7 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
       name: 'Clouds',
       vertexShader,
       fragmentShader,
-      uniforms: { ground: { value: NO_CLOUDS }, layerKm: { value: km }, ...cloudUniforms, ...atmosphereUniforms, ...localGround, ...earthDepthUniforms },
+      uniforms: { ground, cloudShow: fades.layered.show, layerKm: { value: km }, ...cloudUniforms, ...atmosphereUniforms, ...localGround, ...earthDepthUniforms },
       transparent: false, // (drawn with the Earth, before the rest: see earthDepth.js)
       ...OVER_BLENDING,
       depthWrite: false,
@@ -296,6 +240,14 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
     group.add(mesh);
     return material;
   });
+  const layers = [...group.children];
+  const surface = makeSurface(ground, localGround, width, fades.surface.show);
+  surface.mesh.visible = false;
+  group.add(surface.mesh);
+  const showModes = () => {
+    for (const mesh of layers) mesh.visible = ready && fades.layered.p > 0;
+    surface.mesh.visible = ready && fades.surface.p > 0;
+  };
   let groundTexture = null;
   let gone = false;
   const load = () => {
@@ -308,12 +260,13 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
           groundTexture = new THREE.DataTexture(ground, groundWidth, groundWidth / 2, THREE.RedFormat);
           groundTexture.magFilter = groundTexture.minFilter = THREE.LinearFilter;
           groundTexture.needsUpdate = true;
-          for (const m of materials) m.uniforms.ground.value = groundTexture;
+          ground.value = groundTexture;
         }
         const map = dataTexture(clouds, w, h, true);
         const shading = dataTexture(shade, shadeWidth, shadeHeight, true);
         crossfade(() => ((u.cloudMap.value = map), (u.cloudShade.value = shading))); // (the old ones freed when the fade's done)
-        for (const mesh of group.children) mesh.visible = true;
+        ready = true;
+        showModes();
       },
       (e) => console.warn('[earth] clouds unavailable:', e?.message ?? e),
     );
@@ -331,12 +284,13 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
     const latC = THREE.MathUtils.clamp(Math.round(lat / snap) * snap, -75, 75);
     const lonC = Math.round(lon / snap) * snap;
     const source = CLOUD_DETAIL.sources.reduce((a, b) => (Math.abs(angleDeg(b.lon - lonC)) < Math.abs(angleDeg(a.lon - lonC)) ? b : a));
-    // its edges: square on the ground (wider in longitude away from the equator), kept within the world (no wrap) and what the source covers
+    // its edges: square on the ground (wider in longitude away from the equator), within what the source covers;
+    // it may cross the date line (its west edge from -180 to 180, its east past 180 then)
     const halfLat = PATCH.spanDeg / 2;
     const halfLon = Math.min(60, halfLat / Math.cos(latC * (Math.PI / 180)));
-    const lonMid = THREE.MathUtils.clamp(lonC, -180 + halfLon, 180 - halfLon);
-    const [s0, w0, n0, e0] = source.bounds ?? [-90, -180, 90, 180];
-    const box = [Math.max(s0, latC - halfLat), Math.max(w0, lonMid - halfLon), Math.min(n0, latC + halfLat), Math.min(e0, lonMid + halfLon)];
+    const west = ((((lonC - halfLon + 180) % 360) + 360) % 360) - 180;
+    const [s0, w0, n0, e0] = source.bounds ?? [-90, -180, 90, 540];
+    const box = [Math.max(s0, latC - halfLat), Math.max(w0, west), Math.min(n0, latC + halfLat), Math.min(e0, west + 2 * halfLon)];
     if (box[2] - box[0] < 5 || box[3] - box[1] < 5) return;
     const at = Date.now();
     asking = { lat: latC, lon: lonC };
@@ -345,16 +299,24 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
     const midLat = (box[0] + box[2]) / 2;
     const midLon = (box[1] + box[3]) / 2;
     const times = [50, 70, 90].map((minutes) => new Date(Math.floor((at - minutes * 60000) / 600000) * 600000).toISOString().replace('.000', ''));
-    const parts = [0, 1, 2, 3].map((q) => {
-      const x = q & 1;
-      const y = q >> 1;
-      const bbox = [y ? box[0] : midLat, x ? midLon : box[1], y ? midLat : box[2], x ? box[3] : midLon];
+    const piece = (bbox, x, y, w) => {
       // (each piece's address, and others to fall back on if it comes back empty: older images, or asked again)
       const urls = source.timed
-        ? times.map((time) => source.url(bbox, half, half, time))
-        : [0, 1, 2].map((retry) => `${source.url(bbox, half, half)}&_=${Math.floor(at / 1000 / CLOUD_DETAIL.refreshS)}${retry ? `&retry=${retry}` : ''}`);
-      const visUrls = source.vis ? times.map((time) => source.vis(bbox, half, half, time)) : undefined;
-      return { urls, visUrls, x: x * half, y: y * half, w: half, h: half };
+        ? times.map((time) => source.url(bbox, w, half, time))
+        : [0, 1, 2].map((retry) => `${source.url(bbox, w, half)}&_=${Math.floor(at / 1000 / CLOUD_DETAIL.refreshS)}${retry ? `&retry=${retry}` : ''}`);
+      const visUrls = source.vis ? times.map((time) => source.vis(bbox, w, half, time)) : undefined;
+      return { urls, visUrls, x, y, w, h: half };
+    };
+    const parts = [0, 1, 2, 3].flatMap((q) => {
+      const x = q & 1;
+      const y = q >> 1;
+      const [s, n] = [y ? box[0] : midLat, y ? midLat : box[2]];
+      const [w, e] = [x ? midLon : box[1], x ? box[3] : midLon];
+      // (past the date line: asked as the longitudes the servers know, a piece across it as two)
+      if (w >= 180) return [piece([s, w - 360, n, e - 360], x * half, y * half, half)];
+      const split = Math.round((half * (180 - w)) / (e - w));
+      if (split <= 0 || split >= half) return [piece([s, w, n, e], x * half, y * half, half)];
+      return [piece([s, w, n, 180], x * half, y * half, split), piece([s, -180, n, e - 360], x * half + split, y * half, half - split)];
     });
     const degPerPxX = (box[3] - box[1]) / patchSize;
     const degPerPxY = (box[2] - box[0]) / patchSize;
@@ -399,6 +361,15 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
 
   group.userData.follow = (v) => {
     const viewerHeight = v.h;
+    // (Off, Layered and Surface fading into each other: only once the data's in)
+    const now = performance.now();
+    const step = ready ? (now - lastFollow) / (SWITCH_S * 1000) : 0;
+    lastFollow = now;
+    for (const [mode, fade] of Object.entries(fades)) {
+      fade.p = THREE.MathUtils.clamp(fade.p + (modes[mode] ? step : -step), 0, 1);
+      fade.show.value = fade.p * fade.p * (3 - 2 * fade.p);
+    }
+    showModes();
     if (u.cloudFade.value < 1) {
       const t = (performance.now() - fadeStart) / (FADE_S * 1000);
       if (t >= 1) endFade();
@@ -408,19 +379,28 @@ export function makeClouds(width, analyse, localGround, analysePatch) {
     LAYERS_KM.forEach((km, i) => {
       materials[i].side = viewerHeight > km * 1000 ? THREE.FrontSide : THREE.BackSide;
     });
-    const shown = group.visible && group.children[0].visible;
-    u.cloudShadowOn.value = shown ? 1 : 0; // (the ground's shadows: see tileMaterial.js)
+    const shown = group.visible && ready;
+    u.cloudShadowOn.value = shown ? Math.max(fades.layered.show.value, fades.surface.show.value) : 0; // (the ground's shadows: see tileMaterial.js)
     if (!shown) return Infinity;
     // (a layer's gone within NEAR_KM[0] of the eye)
-    return Math.max(NEAR_KM[0] * 1000, Math.min(...LAYERS_KM.map((km) => Math.abs(viewerHeight - km * 1000))));
+    const layered = fades.layered.p > 0 ? Math.max(NEAR_KM[0] * 1000, Math.min(...LAYERS_KM.map((km) => Math.abs(viewerHeight - km * 1000)))) : Infinity;
+    return Math.min(layered, fades.surface.p > 0 ? surface.follow(v) : Infinity);
+  };
+  /** Both faded out (switched Off): the clouds can go. */
+  group.userData.faded = () => !modes.layered && !modes.surface && (!ready || (fades.layered.p === 0 && fades.surface.p === 0));
+  /** Which show: { layered, surface } (the data's kept while either does). */
+  group.userData.setModes = (next) => {
+    modes = { ...next };
+    showModes();
   };
   group.userData.dispose = () => {
     gone = true;
     clearInterval(timer);
-    for (const mesh of group.children) {
+    for (const mesh of layers) {
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
+    surface.dispose();
     const used = [u.cloudMap, u.cloudShade, u.cloudPatchMap, u.cloudPatchShade, u.cloudPrevMap, u.cloudPrevShade, u.cloudPrevPatchMap, u.cloudPrevPatchShade];
     for (const t of new Set(used.map((x) => x.value))) if (!blank.includes(t)) t.dispose();
     // (the shared uniforms back to no clouds: the ground's shadows gone with them)

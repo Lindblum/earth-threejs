@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, earthDepthUniforms } from './earthDepth.js';
 import { CLOUD_GLSL, MAX_TOP_KM, cloudUniforms } from './cloudShared.js';
+import { WIND_GLSL, WIND_NIGHT, windUniforms } from './windShared.js';
 
 // A tile's look: its image, lit by the Sun and seen through the air (see atmosphere.js), and while it's newly
 // shown, faded in from what it replaced: the part of a coarser tile over it
@@ -31,6 +32,8 @@ import { CLOUD_GLSL, MAX_TOP_KM, cloudUniforms } from './cloudShared.js';
 
 export const FADE_S = 0.35; // how long a tile takes to fade in
 const CLOUD_SHADOW = { strength: 0.45, farKm: 80 };
+// Map → Wind: the 10 m wind's waves on the ground (see windShared.js), at most this opaque
+const GROUND_WIND = 0.55;
 
 const vertexShader = /* glsl */ `
 ${ATMOSPHERE_GLSL}
@@ -86,22 +89,32 @@ uniform mat3 fromTransform3;
 varying vec2 vUv;
 varying vec3 vEcef;
 ${CLOUD_GLSL}
+${WIND_GLSL}
+
+// the uvs of a point, u kept near this pixel's (set in main: whichever way of counting it is smooth across
+// this pixel's neighbours), so a mipmapped lookup doesn't see the date line as a jump (a line along it)
+float hereU;
+vec2 cloudUvHere(vec3 p) {
+  vec2 uv = cloudUv(p);
+  uv.x = hereU + fract(uv.x - hereU + 0.5) - 0.5;
+  return uv;
+}
 
 // how much the clouds shade the ground here from the Sun (0 to 1)
 float cloudShadow() {
   vec3 up = normalize(vEcef);
   vec3 sun = normalize(sunDirection);
   float sinSun = dot(up, sun);
-  if (cloudShadowOn < 0.5 || sinSun < 0.01) return 0.0;
+  if (cloudShadowOn <= 0.0 || sinSun < 0.01) return 0.0;
   vec3 toSun = normalize(sun - up * sinSun + 1e-6 * up.yzx);
   float along = sqrt(max(0.0, 1.0 - sinSun * sinSun)) / sinSun; // (km toward the Sun, for each km up)
-  vec2 c = cloudColumn(cloudUv(vEcef + toSun * min(3.0 * along, ${CLOUD_SHADOW.farKm.toFixed(1)}) * 1000.0));
+  vec2 c = cloudColumn(cloudUvHere(vEcef + toSun * min(3.0 * along, ${CLOUD_SHADOW.farKm.toFixed(1)}) * 1000.0));
   float midKm = c.x > 0.02 ? max(0.5, 0.6 * c.y * ${MAX_TOP_KM.toFixed(1)}) : 3.0;
-  c = cloudColumn(cloudUv(vEcef + toSun * min(midKm * along, ${CLOUD_SHADOW.farKm.toFixed(1)}) * 1000.0));
+  c = cloudColumn(cloudUvHere(vEcef + toSun * min(midKm * along, ${CLOUD_SHADOW.farKm.toFixed(1)}) * 1000.0));
   // (not on ground as high as the cloud's top: a peak above a deck)
   float lat = atan(vEcef.z, length(vEcef.xy) * (1.0 - 0.00669438));
   float groundKm = length(vEcef) / 1000.0 - 6378.137 * (1.0 - 0.0033528 * sin(lat) * sin(lat));
-  return c.x * smoothstep(groundKm, groundKm + 0.5, c.y * ${MAX_TOP_KM.toFixed(1)}) * smoothstep(0.01, 0.08, sinSun);
+  return cloudShadowOn * c.x * smoothstep(groundKm, groundKm + 0.5, c.y * ${MAX_TOP_KM.toFixed(1)}) * smoothstep(0.01, 0.08, sinSun);
 }
 
 vec3 lookUp(sampler2D image, mat3 transform) {
@@ -109,6 +122,9 @@ vec3 lookUp(sampler2D image, mat3 transform) {
 }
 
 void main() {
+  float u1 = cloudUv(vEcef).x;
+  float u2 = fract(u1 + 0.5) - 0.5;
+  hereU = fwidth(u2) < fwidth(u1) ? u2 : u1;
   vec3 color = lookUp(map, mapTransform);
   if (fade < 1.0) {
     vec3 before;
@@ -126,6 +142,10 @@ void main() {
   }
   vec3 lit = color * vLight * (1.0 - ${CLOUD_SHADOW.strength.toFixed(2)} * cloudShadow());
   if (lightsOn > 0.0 && vNight > 0.0) lit += texture2D(lights, (lightsTransform * vec3(vUv, 1.0)).xy).rgb * (LIGHTS_GAIN * lightsOn * vNight);
+  if (windGroundOn > 0.0) {
+    vec4 wind = windLook(cloudUvHere(vEcef), 0.0, vEcef, 0.0);
+    lit = mix(lit, wind.rgb * max(vLight, vec3(${WIND_NIGHT.toFixed(2)})), wind.a * windGroundOn * ${GROUND_WIND.toFixed(2)});
+  }
   gl_FragColor = vec4(atmoOver(lit, vInscatter, vTransmit), 1.0);
   #include <colorspace_fragment>
 }
@@ -159,6 +179,7 @@ export function tileMaterial(map, center) {
     ...atmosphereUniforms, // (shared: one value for every tile)
     ...earthDepthUniforms,
     ...cloudUniforms, // (shared: the clouds' shadows)
+    ...windUniforms, // (shared: the 10 m wind)
   };
   for (let i = 0; i < 4; i++) {
     uniforms[`from${i}`] = { value: map };

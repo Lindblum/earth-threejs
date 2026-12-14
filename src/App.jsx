@@ -54,6 +54,7 @@ import {
   parseSearchText,
   searchTextId,
   WIND_MODES,
+  CLOUD_MODES,
 } from './menu.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, heightFor } from './flight.js';
@@ -121,7 +122,7 @@ const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 
-/** Map settings: { imagery, terrain, buildings, locationMarkers, borders, clouds, rain, wind, nightLights, constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -131,7 +132,7 @@ function loadMap() {
     locationMarkers: saved.locationMarkers !== false,
     version: MAP_VERSION,
     borders: saved.borders === true,
-    clouds: saved.clouds === true,
+    clouds: CLOUD_MODES.includes(saved.clouds) ? saved.clouds : saved.clouds === true ? 'layered' : 'off', // (true: On, before the dropdown)
     rain: saved.rain === true,
     wind: WIND_MODES.includes(saved.wind) ? saved.wind : 'off',
     nightLights: saved.nightLights === true,
@@ -1145,7 +1146,7 @@ export default function App() {
   }, [state.handheld, actions]);
 
   // who to credit for what's showing: in a well at the very foot of Options
-  const creditsWell = credits(state.imagery, state.terrain, state.clouds, state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  const creditsWell = credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
@@ -1206,7 +1207,6 @@ export default function App() {
     else if (id === 'locationMarkers') actions.setMap({ locationMarkers: !state.locationMarkers });
     else if (id === 'borders') actions.setMap({ borders: !state.borders });
     else if (id === 'rain') actions.setMap({ rain: !state.rain });
-    else if (id === 'clouds') actions.setMap({ clouds: !state.clouds });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
     else if (id === 'clearCache')
@@ -1235,6 +1235,7 @@ export default function App() {
     if (id === 'search') flyToFound(search.results[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
     else if (id === 'wind') actions.setMap({ wind: value });
+    else if (id === 'clouds') actions.setMap({ clouds: value });
     else if (id === 'background') actions.setBackground(value);
     else if (id === 'view') selectView(value);
   };
