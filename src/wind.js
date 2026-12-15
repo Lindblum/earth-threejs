@@ -4,7 +4,7 @@ import { WGS84_A } from './geo.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, OVER_BLENDING, earthDepthUniforms } from './earthDepth.js';
 import { RADIAL_GLSL, followRadial, radialGrid, radialUniforms } from './radialGrid.js';
-import { NO_WIND, WIND_GLSL, WIND_NIGHT, windUniforms } from './windShared.js';
+import { NO_WIND, WIND_GLSL, WIND_NIGHT, makeWindNoise, windUniforms } from './windShared.js';
 
 // Map → Wind: the wind as it blows now (NOAA's GFS forecast for this hour:
 // see sources.js WIND and tileWorker.js wind), as see-through air with waves
@@ -29,12 +29,14 @@ const CROSS_S = 5;
 const NEAR_SPEED = 2.5;
 const AREA_M = 400; // the circle's as from at least this high
 const MAX_FREQ = 32; // the waves no finer than 1/this km (the noise's precision, on the Earth's scale)
-const SHELL_OPACITY = 0.4; // a shell at most (the waves; a strong wind's veil much less)
+const SHELL_OPACITY = { full: 0.4, light: 0.5 }; // a shell at most (the waves; a strong wind's veil much less); light: fewer shells, each a little denser
 const NEAR_KM = [0.2, 1.5]; // a shell fades out as the eye comes within this
-const GRID = { rings: 160, spokes: 192 }; // (each shell's: see radialGrid.js)
+const GRID = { full: { rings: 160, spokes: 192 }, light: { rings: 96, spokes: 128 } }; // (each shell's: see radialGrid.js)
+const LIGHT_LEVELS = ['10 m above ground', '850 mb', '700 mb', '500 mb', '250 mb']; // headsets: these of WIND.levels (low, middle, the jet streams)
+const BLEND = [0.35, 0.65]; // two octaves shown together only over this part of each (the rest, one: half the work)
 const TOP_KM = 12;
 
-const vertexShader = /* glsl */ `
+const vertexShader = (spokes) => /* glsl */ `
 ${EARTH_DEPTH_PARS}
 ${RADIAL_GLSL}
 uniform float windHeightM;
@@ -42,7 +44,7 @@ varying vec2 vUv;
 varying vec3 vEcef;
 varying vec3 vWorld;
 void main() {
-  radialPoint(${GRID.spokes}.0, vUv);
+  radialPoint(${spokes}.0, vUv);
   vEcef = radialEcef(vUv, windHeightM);
   vWorld = (modelMatrix * vec4(vEcef, 1.0)).xyz;
   gl_Position = projectionMatrix * modelViewMatrix * vec4(vEcef, 1.0);
@@ -50,7 +52,7 @@ void main() {
 }
 `;
 
-const fragmentShader = /* glsl */ `
+const fragmentShader = (opacity) => /* glsl */ `
 uniform float windLevel;
 uniform sampler2D localGround;
 uniform vec3 localCenter;
@@ -64,8 +66,8 @@ varying vec3 vWorld;
 ${ATMOSPHERE_GLSL}
 ${WIND_GLSL}
 void main() {
-  vec4 look = windLook(vUv, windLevel, vEcef, windLevel * 31.7);
-  float a = look.a * ${SHELL_OPACITY.toFixed(2)};
+  // (what hides the shell first, so no waves are worked out where it doesn't show)
+  float a = ${opacity.toFixed(2)};
   // not where the ground comes up to it (round the viewer, where it's drawn)
   float lat = atan(vEcef.z, length(vEcef.xy) * (1.0 - 0.00669438));
   float altitude = length(vEcef) / 1000.0 - 6378.137 * (1.0 - 0.0033528 * sin(lat) * sin(lat));
@@ -79,6 +81,9 @@ void main() {
   float distance = length(mat3(ecefFromWorld) * (vWorld - cameraPosition)) / 1000.0;
   a *= smoothstep(${NEAR_KM[0].toFixed(2)}, ${NEAR_KM[1].toFixed(2)}, distance);
   if (a < 0.003) discard;
+  vec4 look = windLook(vUv, windLevel, vEcef, windLevel * 31.7);
+  a *= look.a;
+  if (a < 0.003) discard;
   // lit by the Sun as the ground is (dim at night, not gone)
   vec3 light = max(sunlightAt(atmoStretch(vEcef), 0.02), vec3(${WIND_NIGHT.toFixed(2)}));
   gl_FragColor = vec4(look.rgb * light, a);
@@ -89,26 +94,31 @@ void main() {
 export class Wind {
   /**
    * `mode`: 'surface' or 'all'; `ask(message)`: a tile worker job ({ id,
-   * promise }); `cancel(id)`; `light`: a coarser grid (headsets);
+   * promise }); `cancel(id)`; `light`: fewer shells on a coarser grid, and coarser data (headsets);
    * `localGround`: the ground round the viewer's uniforms (GroundCapture's).
    */
   constructor(mode, ask, cancel, light, localGround) {
     this.mode = mode;
+    makeWindNoise();
     this.ask = ask;
     this.cancel = cancel;
-    this.levels = mode === 'all' ? WIND.levels : WIND.levels.slice(0, 1);
+    const levels = light ? WIND.levels.filter((l) => LIGHT_LEVELS.includes(l.name)) : WIND.levels;
+    this.levels = mode === 'all' ? levels : WIND.levels.slice(0, 1);
     this.res = light ? '1p00' : '0p50';
     this.heights = this.levels.map((l) => l.heightM ?? standardHeight(l.hPa));
     this.group = new THREE.Group();
     this.group.name = 'wind';
-    this.grid = radialGrid(GRID.rings, GRID.spokes); // (one, for every shell)
+    const grid = light ? GRID.light : GRID.full;
+    this.grid = radialGrid(grid.rings, grid.spokes); // (one, for every shell)
+    const shellVertex = vertexShader(grid.spokes);
+    const shellFragment = fragmentShader(light ? SHELL_OPACITY.light : SHELL_OPACITY.full);
     this.radial = radialUniforms();
     // the shells: every level but the 10 m wind's (that's on the ground)
     this.shells = this.heights.slice(1).map((h, i) => {
       const material = new THREE.ShaderMaterial({
         name: 'Wind',
-        vertexShader,
-        fragmentShader,
+        vertexShader: shellVertex,
+        fragmentShader: shellFragment,
         uniforms: { windLevel: { value: i + 1 }, windHeightM: { value: h }, ...this.radial, ...atmosphereUniforms, ...windUniforms, ...localGround, ...earthDepthUniforms },
         transparent: false, // (drawn with the Earth: see earthDepth.js)
         ...OVER_BLENDING,
@@ -175,7 +185,7 @@ export class Wind {
     const octave = Math.min(Math.log2(MAX_FREQ), Math.log2(FEATURES / radiusKm));
     const whole = Math.floor(octave);
     u.windFreq.value = 2 ** whole;
-    u.windBlend.value = octave - whole;
+    u.windBlend.value = THREE.MathUtils.smoothstep(octave - whole, ...BLEND);
     // ...and speed: a 10 m/s wind carries a wave its own size every CROSS_S
     u.windDrift.value = Math.max(0.001, radiusKm / FEATURES / (10 * CROSS_S)); // (0.001: the real speed, km a second per m/s)
     followRadial(this.radial, v, TOP_KM);
