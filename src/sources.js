@@ -91,6 +91,18 @@ export const ELEVATION = {
   credit: 'Terrain: Mapzen Terrain Tiles on AWS (SRTM, GMTED2010, ETOPO1 and others)',
 };
 
+/**
+ * The Moon (moonGlobe.js): NASA Trek's tiles, equirectangular (2 × 1 at zoom
+ * 0, {z}/{row}/{col}), CORS-enabled, no key. Its images the Lunar
+ * Reconnaissance Orbiter's wide-angle camera mosaic (about 100 m a pixel);
+ * its heights LOLA's laser altimetry (see tileWorker.js moonBuild).
+ */
+const trek = (layer, ext) => (z, x, y) => `https://trek.nasa.gov/tiles/Moon/EQ/${layer}/1.0.0/default/default028mm/${z}/${y}/${x}.${ext}`;
+export const MOON_TILES = {
+  imagery: { url: trek('LRO_WAC_Mosaic_Global_303ppd_v02', 'jpg'), maxZoom: 8, credit: 'Moon: NASA/GSFC/Arizona State University, LRO WAC mosaic, via NASA Moon Trek' },
+  elevation: { url: trek('LRO_LOLA_DEM_Global_128ppd_v04', 'png'), maxZoom: 5, credit: 'Moon terrain: NASA LRO LOLA, via NASA Moon Trek' },
+};
+
 /** Map → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
 export const BUILDINGS = {
   tilejson: 'https://tiles.openfreemap.org/planet',
@@ -201,6 +213,11 @@ export function credits(imagery, terrain, clouds = false, nightLights = false, b
   const openFreeMap = buildings || markers ? BUILDINGS.credit.replace(/^Buildings/, buildings && markers ? 'Buildings, markers' : buildings ? 'Buildings' : 'Markers') : null;
   const lines = [terrain ? ELEVATION.credit : null, openFreeMap, markers ? FLAGS_CREDIT : null, borders ? BORDERS.credit : null, clouds ? CLOUDS.credit : null, wind && rain ? WIND.credit.replace(/^Wind/, 'Wind, precipitation') : wind ? WIND.credit : rain ? RAIN.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null, ...extra];
   return [...base, ...lines.filter(Boolean).map(creditRow)];
+}
+
+/** At the Moon: its imagery's credit, its terrain's, and the Earth's in its sky (NASA's Blue and Black Marble, from GIBS). */
+export function moonCredits(terrain, markers) {
+  return [creditRow(MOON_TILES.imagery.credit), terrain ? creditRow(MOON_TILES.elevation.credit) : null, markers ? creditRow('Moon names: IAU / USGS Gazetteer of Planetary Nomenclature') : null, creditRow('The Earth: NASA Blue Marble and Black Marble, via NASA GIBS')].filter(Boolean);
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

@@ -72,9 +72,9 @@ function styleOf(l) {
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
-/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. */
-function makeMarker(l) {
-  const style = styleOf(l);
+/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf). */
+export function makeMarker(l) {
+  const style = l.style ?? styleOf(l);
   const text = (style.caps ? l.name.toUpperCase() : l.name) + (l.kind === 'peak' && l.ele ? `  ${Math.round(l.ele).toLocaleString('en')} m` : '');
   const font = `${style.font} ${FONT_FAMILY}`;
   const measure = new OffscreenCanvas(1, 1).getContext('2d');
@@ -145,6 +145,59 @@ const _p = [0, 0, 0];
 const _world = new THREE.Vector3();
 const _ndc = new THREE.Vector3();
 
+const FADE_S = 0.35; // a marker's fade in or out, s
+
+/**
+ * Markers fading in and out rather than popping: each marker's `fade` (0–1) its sprite's opacity.
+ * After a layout, `shift(before, shown)`: those no longer shown fade out (kept in the group till
+ * gone), those new fade in. Each frame, `step(shown, size)`, `size(m)` setting a sprite's scale.
+ */
+export class MarkerFader {
+  constructor(group) {
+    this.group = group;
+    this.fading = new Set(); // (fading out)
+    this.last = performance.now();
+  }
+
+  shift(before, shown) {
+    const now = new Set(shown);
+    for (const m of before) if (!now.has(m) && m.sprite) this.fading.add(m);
+    for (const m of shown) {
+      this.fading.delete(m);
+      if (m.sprite.parent !== this.group) {
+        m.fade = 0;
+        m.sprite.material.opacity = 0;
+        this.group.add(m.sprite);
+      }
+    }
+  }
+
+  step(shown, size) {
+    const t = performance.now();
+    const d = Math.min(0.1, (t - this.last) / 1000) / FADE_S; // (a long pause, at most a little fade)
+    this.last = t;
+    for (const m of shown) {
+      m.fade = Math.min(1, (m.fade ?? 1) + d);
+      m.sprite.material.opacity = m.fade;
+      size(m);
+    }
+    for (const m of this.fading) {
+      m.fade = Math.max(0, (m.fade ?? 1) - d);
+      if (!m.sprite || m.fade === 0) {
+        if (m.sprite) this.group.remove(m.sprite);
+        this.fading.delete(m);
+        continue;
+      }
+      m.sprite.material.opacity = m.fade;
+      size(m);
+    }
+  }
+
+  clear() {
+    this.fading.clear();
+  }
+}
+
 export class Places {
   /** `ask(message)`: a job for the tile worker, { id, promise } (see Globe). `cancel(id)`. */
   constructor(ask, cancel) {
@@ -155,6 +208,7 @@ export class Places {
     this.tiles = new Map(); // "z/x/y" -> { z, x, y, state: 'idle' | 'loading' | 'ready' | 'failed', labels, lastUsed, jobId, retryAt }
     this.markers = new Map(); // a marker's key -> { sprite, w, h, anchorX, label, ecef (THREE.Vector3), heightKnown, lastShown }
     this.shown = [];
+    this.fader = new MarkerFader(this.group);
     this.inflight = 0;
     this.frame = 0;
     this.sourcesKey = '';
@@ -228,7 +282,7 @@ export class Places {
     }
     // the size on screen kept, whatever the Earth's scale: px over px per radian (the sprite's size at a distance of 1), undone of the Earth's scale
     const scale = this.group.matrixWorld.getMaxScaleOnAxis() || 1;
-    for (const m of this.shown) m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1);
+    this.fader.step(this.shown, (m) => m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1));
     if (this.frame % 60 === 0) this.housekeep();
   }
 
@@ -252,6 +306,7 @@ export class Places {
         tile.jobId = null;
         tile.labels = labels;
         tile.state = 'ready';
+        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
       },
       (e) => {
         this.inflight--;
@@ -311,12 +366,11 @@ export class Places {
       boxes.push(box);
       shown.push(m);
     }
-    for (const m of this.shown) if (!shown.includes(m)) this.group.remove(m.sprite);
     for (const m of shown) {
       m.lastShown = this.frame;
       m.sprite.position.copy(m.ecef);
-      if (m.sprite.parent !== this.group) this.group.add(m.sprite);
     }
+    this.fader.shift(this.shown, shown); // (gone ones fade out, new ones in)
     this.shown = shown;
   }
 
@@ -325,7 +379,7 @@ export class Places {
     const tiles = [...this.tiles.values()].filter((t) => t.state !== 'loading').sort((a, b) => a.lastUsed - b.lastUsed);
     for (const tile of tiles.slice(0, Math.max(0, tiles.length - KEEP_TILES))) this.tiles.delete(`${tile.z}/${tile.x}/${tile.y}`);
     for (const tile of this.tiles.values()) if (tile.state === 'loading' && this.frame - tile.lastUsed > 120) this.dropLoad(tile);
-    const made = [...this.markers.values()].filter((m) => m.sprite && !this.shown.includes(m)).sort((a, b) => a.lastShown - b.lastShown);
+    const made = [...this.markers.values()].filter((m) => m.sprite && !this.shown.includes(m) && !this.fader.fading.has(m)).sort((a, b) => a.lastShown - b.lastShown);
     for (const m of made.slice(0, Math.max(0, made.length - KEEP_SPRITES))) this.freeSprite(m);
     // (markers of tiles let go, and not shown: forgotten)
     if (this.markers.size > KEEP_SPRITES * 4) for (const m of [...this.markers.values()]) if (!m.sprite) this.markers.delete(m.key);

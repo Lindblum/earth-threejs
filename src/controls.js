@@ -10,7 +10,8 @@ On a menu: take it
 Tap twice: dock / undock
 Tap 3 times: menus here`;
 const TRIGGER = `Point and press a menu
-Pull while moving: faster`;
+Pull while moving: faster
+Twice at the Moon / Earth: fly there`;
 export const XR_CONTROLS = {
   left: {
     'xr-standard-trigger': TRIGGER,
@@ -41,7 +42,7 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
+      left: 'Drag: move over the Earth\nDouble-click the Moon / Earth:\nfly there\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
       middle: 'Drag: look round, on the spot',
       right: 'Drag: swing round the point\n(across: turn; up / down: tilt)',
       wheel: 'Scale, about the mouse',

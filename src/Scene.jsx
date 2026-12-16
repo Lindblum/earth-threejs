@@ -226,9 +226,9 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
         {immersive && !menuOverlay && <XRPanel panel={options} onSelect={onSelect} groupRef={menuPanel} focusKey={stickFocus.menu} />}
         {inSession && view && <XRPanel panel={view} onSelect={onSelect} groupRef={viewPanel} focusKey={stickFocus.view} />}
       </Player>
-      <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} />
+      <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} stats={state.stats} />
       {/* (after the Earth's placed for the frame) */}
-      <SkyLayer pose={pose} stars={showStars} constellations={state.constellations} bodies={!seeThrough} />
+      <SkyLayer pose={pose} stars={showStars} constellations={state.constellations} bodies={!seeThrough} markers={state.locationMarkers} />
       {inSession && hasControllers && state.controllerGuide && <ControllerGuide textSize={state.textSize} />}
       {immersive && !hasControllers && <GazeReticle />}
       {state.handheld && <CardboardRig split={state.stereo} />}

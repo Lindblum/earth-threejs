@@ -12,6 +12,7 @@ import layers from 'lineicons/assets/svgs/regular/layers-1.svg?raw';
 import cloud from 'lineicons/assets/svgs/regular/cloud-2.svg?raw';
 import bulb from 'lineicons/assets/svgs/regular/bulb-2.svg?raw';
 import mapMarker from 'lineicons/assets/svgs/regular/map-marker-1.svg?raw';
+import bookmark from 'lineicons/assets/svgs/regular/bookmark-1.svg?raw';
 import mapPin from 'lineicons/assets/svgs/regular/map-pin-5.svg?raw';
 import locationArrow from 'lineicons/assets/svgs/regular/location-arrow-right.svg?raw';
 import searchPlus from 'lineicons/assets/svgs/regular/search-plus.svg?raw';
@@ -152,6 +153,8 @@ const constellation = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" f
 <circle cx="4.75" cy="18" r="1.75" fill="currentColor"/><circle cx="9.75" cy="8.5" r="1.75" fill="currentColor"/><circle cx="16.75" cy="12.75" r="1.5" fill="currentColor"/><circle cx="19.75" cy="5.25" r="1.25" fill="currentColor"/>
 </svg>`;
 
+// a bookmark with a plus or a minus inside it (Save This Location, Forget This Location)
+const marked = (svg, d) => svg.replace('</svg>', `<path d="${d}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`);
 const struck = (svg) => svg.replace('</svg>', '<path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>');
 const drawn = (d) =>
   `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="${d}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -184,6 +187,9 @@ ${vibrationBody}
 const ICONS = {
   location: recolour(mapMarker),
   myLocation: recolour(locationArrow),
+  bookmark: recolour(bookmark),
+  bookmarkAdd: marked(recolour(bookmark), 'M12.5 6.75v5.5M9.75 9.5h5.5'),
+  bookmarkRemove: marked(recolour(bookmark), 'M9.75 9.5h5.5'),
   search: recolour(search),
   layers: recolour(layers),
   satellite,

@@ -1,10 +1,14 @@
 import * as THREE from 'three';
-import { WGS84_A, ecefToGeodetic, geodeticToEcef, surfaceNormal } from './geo.js';
+import { surfaceNormal } from './geo.js';
+import { EARTH, turnFromEcef } from './bodies.js';
 
 // Where the Earth is in the world. The viewer stays put (the XR origin is
 // never moved or scaled); the Earth moves, turns and scales round them, so
 // everything near them stays near the world's origin, where 32-bit floats
 // are precise.
+//
+// The body placed: `body` (bodies.js), the Earth or the Moon: "ECEF" below is
+// its own frame (the Moon's, there), "the Earth" it.
 //
 // The pose: a point on the ground, `p` (ECEF, on the ellipsoid, at the
 // ground's `height` there), shows at world point `anchor`; `q` turns the
@@ -23,7 +27,7 @@ import { WGS84_A, ecefToGeodetic, geodeticToEcef, surfaceNormal } from './geo.js
 // ground's up is always theirs, and it's the ground beneath them that's
 // followed as finer heights load.
 
-export const SCALE = Object.freeze({ min: 5e-8, max: 10 }); // the smallest (a globe about 60 cm across) and biggest the world gets
+export const SCALE = Object.freeze({ min: 5e-8, max: 10, flight: 1e-9 }); // the smallest (a globe about 60 cm across) and biggest the world gets; flying between the Earth and the Moon, this small
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
 // A head that goes nearer the ground than this (or under it) is pushed back
@@ -37,11 +41,12 @@ const _y = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _s = new THREE.Matrix4();
 const _arr = [0, 0, 0];
 
-/** The rotation turning the Earth's frame at (lat, lon) into the world's: east to +X, up to +Y, north to -Z. */
+/** The rotation turning the Earth's (or Moon's) frame at (lat, lon) into the world's: east to +X, up to +Y, north to -Z. */
 export function enuQuaternion(lat, lon) {
   const [ux, uy, uz] = surfaceNormal(lat, lon);
   const east = new THREE.Vector3(-Math.sin(lon), Math.cos(lon), 0);
@@ -57,6 +62,7 @@ export const START_PITCH = -0.55;
 
 export class EarthPose {
   constructor() {
+    this.body = EARTH; // (bodies.js)
     this.p = new THREE.Vector3(); // ECEF, on the ellipsoid
     this.lat = 0;
     this.lon = 0;
@@ -81,7 +87,7 @@ export class EarthPose {
   setLocation(lat, lon, heading = 0, anchor = this.anchor, height = 0) {
     this.lat = lat;
     this.lon = lon;
-    this.p.fromArray(geodeticToEcef(lat, lon, 0, _arr));
+    this.p.fromArray(this.body.toCartesian(lat, lon, 0, _arr));
     this.height = height;
     this.q.copy(enuQuaternion(lat, lon)).premultiply(_q.setFromAxisAngle(_y, heading));
     this.anchor.copy(anchor);
@@ -97,7 +103,7 @@ export class EarthPose {
   }
 
   update() {
-    const [ux, uy, uz] = surfaceNormal(this.lat, this.lon);
+    const [ux, uy, uz] = this.body.normal(this.lat, this.lon);
     _v.set(ux, uy, uz).multiplyScalar(this.height).add(this.p);
     this.matrix.makeTranslation(-_v.x, -_v.y, -_v.z);
     this.matrix.premultiply(_m.makeRotationFromQuaternion(this.q));
@@ -105,6 +111,11 @@ export class EarthPose {
     this.matrix.premultiply(_m.makeTranslation(this.anchor.x, this.anchor.y, this.anchor.z));
     this.inverse.copy(this.matrix).invert();
     return this;
+  }
+
+  /** The turn from the Earth's own frame (ECEF, whichever body's home) into the world, into `out`: for the sky. */
+  ecefTurn(out = new THREE.Quaternion()) {
+    return out.multiplyQuaternions(this.q, turnFromEcef(this.body, _q2));
   }
 
   /** ECEF point `ecef` into the world, into `out`. */
@@ -121,21 +132,46 @@ export class EarthPose {
   rotateEarth(r) {
     // world = … R(q) T(-p) r⁻¹ · ecef  ==  … R(q r⁻¹) T(-r p) · ecef
     this.p.applyQuaternion(r);
-    const geo = ecefToGeodetic(this.p.x, this.p.y, this.p.z);
+    const geo = this.body.toGeodetic(this.p.x, this.p.y, this.p.z);
     this.lat = geo.lat;
     this.lon = geo.lon;
-    this.p.fromArray(geodeticToEcef(geo.lat, geo.lon, 0, _arr));
+    this.p.fromArray(this.body.toCartesian(geo.lat, geo.lon, 0, _arr));
     this.q.multiply(_q.copy(r).invert());
     this.level();
   }
 
   /** The anchor's up turned onto the world's +Y (a hair's turn about the anchor, after moving). */
   level() {
-    const [ux, uy, uz] = surfaceNormal(this.lat, this.lon);
+    const [ux, uy, uz] = this.body.normal(this.lat, this.lon);
     const up = _n.set(ux, uy, uz).applyQuaternion(this.q);
     this.q.premultiply(_q.setFromUnitVectors(up, _y));
     this.q.normalize();
     this.update();
+  }
+
+  /**
+   * The anchor moved to the ground straight beneath world point `head` (standing at the anchor's
+   * height), and the world levelled there, turned about the head. Returns the levelling's turn about the world's x (rad),
+   * for a camera tilted only about x to follow (its view of the world kept).
+   */
+  reanchor(head) {
+    const e = this.toEcef(head, new THREE.Vector3());
+    const geo = this.body.toGeodetic(e.x, e.y, e.z);
+    const [ux, uy, uz] = this.body.normal(geo.lat, geo.lon);
+    const g = new THREE.Vector3().fromArray(this.body.toCartesian(geo.lat, geo.lon, 0, _arr));
+    this.toWorld(_n.set(ux, uy, uz).multiplyScalar(this.height).add(g), this.anchor);
+    this.p.copy(g);
+    this.lat = geo.lat;
+    this.lon = geo.lon;
+    const up = _n.set(ux, uy, uz).applyQuaternion(this.q);
+    const turn = -Math.atan2(up.z, up.y); // (the turn about x taking that up onto +Y)
+    // (levelled about the head, not the anchor: where the head is over the ground doesn't change)
+    _q.setFromUnitVectors(up, _y);
+    this.q.premultiply(_q).normalize();
+    this.anchor.sub(head).applyQuaternion(_q).add(head);
+    this.regrounded = true;
+    this.update();
+    return turn;
   }
 
   /** The viewer travels `delta` (world m, along the ground): the Earth turns under the anchor the other way. */
@@ -253,8 +289,8 @@ export class EarthPose {
    */
   follow(head, heightAt, dt, upright = false, surfaceAt = null) {
     const e = this.toEcef(head, new THREE.Vector3());
-    const geo = ecefToGeodetic(e.x, e.y, e.z);
-    const [hx, hy, hz] = surfaceNormal(geo.lat, geo.lon);
+    const geo = this.body.toGeodetic(e.x, e.y, e.z);
+    const [hx, hy, hz] = this.body.normal(geo.lat, geo.lon);
     this.beneath.lat = geo.lat;
     this.beneath.lon = geo.lon;
     this.head.copy(head);
@@ -268,7 +304,7 @@ export class EarthPose {
         this.update();
       }
     }
-    const [ux, uy, uz] = surfaceNormal(this.lat, this.lon);
+    const [ux, uy, uz] = this.body.normal(this.lat, this.lon);
     const apart = Math.acos(THREE.MathUtils.clamp(ux * hx + uy * hy + uz * hz, -1, 1));
     const near = apart < REANCHOR_MAX;
     if (!near && !upright) {
@@ -285,7 +321,7 @@ export class EarthPose {
       return;
     }
     const ground = heightAt(geo.lat, geo.lon) ?? (near ? this.height : 0);
-    const g = new THREE.Vector3().fromArray(geodeticToEcef(geo.lat, geo.lon, 0, _arr));
+    const g = new THREE.Vector3().fromArray(this.body.toCartesian(geo.lat, geo.lon, 0, _arr));
     this.toWorld(_v.set(hx, hy, hz).multiplyScalar(ground).add(g), this.anchor);
     this.p.copy(g);
     this.lat = geo.lat;
@@ -310,7 +346,7 @@ export class EarthPose {
   /** The highest ground (m, by `surfaceAt`) at `geo` and AROUND (world m) round it; -Infinity where none's loaded. */
   floorNear(geo, surfaceAt) {
     let top = surfaceAt(geo.lat, geo.lon) ?? -Infinity;
-    const r = AROUND / this.scale / WGS84_A; // rad round the Earth
+    const r = AROUND / this.scale / this.body.radius; // rad round the Earth
     const cosLat = Math.max(Math.cos(geo.lat), 1e-6);
     for (let i = 0; i < AROUND_POINTS; i++) {
       const a = (i / AROUND_POINTS) * 2 * Math.PI;
@@ -321,8 +357,8 @@ export class EarthPose {
     return top;
   }
 
-  /** What's kept between visits: { lat, lon (beneath the viewer), heading (degrees), scale, height (the head's above the ground, m) }. */
+  /** What's kept between visits: { body, lat, lon (beneath the viewer), heading (degrees), scale, height (the head's above the ground, m) }. */
   toJSON() {
-    return { lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), pitch: THREE.MathUtils.radToDeg(this.pitch), scale: this.scale, height: this.clearance / this.scale };
+    return { body: this.body.id, lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), pitch: THREE.MathUtils.radToDeg(this.pitch), scale: this.scale, height: this.clearance / this.scale };
   }
 }

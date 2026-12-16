@@ -14,6 +14,7 @@
 //   colormap | grey, blockX, blockY } (round the viewer) → { id, clouds (RGBA bytes), width, height, … }
 // Map → Wind: { type: 'wind', id, bucket, res, levels, vertical } → { id, ni, nj, levels, u, v, w, texture, valid, run }
 // Map → Precipitation: { type: 'rain', id, bucket, res } → { id, ni, nj, data, valid, run }
+// The Moon's ground: { type: 'moonBuild', id, z, x, y, ez, ex, ey, terrain, segments, url } → as 'build' (see moonGlobe.js)
 // Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
 //   → { id, mesh: { positions, normals, uvs, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
@@ -163,6 +164,133 @@ async function build({ id, z, x, y, ez, ex, ey, terrain, segments: n, url }) {
     positions[k + 2] = p[2] - center[2];
   });
   return { id, positions, heights, center, radius, minH, maxH };
+}
+
+// The Moon (see moonGlobe.js): its tiles equirectangular (2 × 1 at zoom 0),
+// its heights NASA Trek's LOLA DEM: 8-bit grey over one stretch for the whole
+// Moon (1 the lowest, 255 the highest: about 78 m a step), above a sphere of
+// MOON_R. The grid's normals come back too (the Moon's lit by them, no air).
+const MOON_R = 1737400;
+const MOON_H = [-9130, 10780]; // m: LOLA's lowest (Antoniadi) and highest (the Selenean summit)
+const moonKept = new Map(); // url -> Promise<Float32Array | null>
+
+function moonHeights(url) {
+  let entry = moonKept.get(url);
+  if (entry) {
+    moonKept.delete(url);
+    moonKept.set(url, entry);
+    return entry;
+  }
+  entry = fetchTile(url).then(async (blob) => {
+    if (!blob) return null;
+    const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    if (!canvas) {
+      canvas = new OffscreenCanvas(SIZE, SIZE);
+      ctx = canvas.getContext('2d', { willReadFrequently: true });
+    }
+    ctx.clearRect(0, 0, SIZE, SIZE);
+    ctx.drawImage(bitmap, 0, 0, SIZE, SIZE);
+    bitmap.close?.();
+    const rgba = ctx.getImageData(0, 0, SIZE, SIZE).data;
+    const heights = new Float32Array(SIZE * SIZE);
+    for (let i = 0, p = 0; i < heights.length; i++, p += 4) heights[i] = MOON_H[0] + (Math.max(1, rgba[p]) - 1) * ((MOON_H[1] - MOON_H[0]) / 254);
+    return heights;
+  });
+  entry.catch(() => moonKept.delete(url));
+  moonKept.set(url, entry);
+  while (moonKept.size > MAX_KEPT) moonKept.delete(moonKept.keys().next().value);
+  return entry;
+}
+
+const moonPoint = (lat, lon, h, out) => {
+  const r = MOON_R + h;
+  const c = Math.cos(lat);
+  out[0] = r * c * Math.cos(lon);
+  out[1] = r * c * Math.sin(lon);
+  out[2] = r * Math.sin(lat);
+  return out;
+};
+
+async function moonBuild({ id, z, x, y, ez, ex, ey, terrain, segments: n, url }) {
+  const source = terrain && url ? await moonHeights(url) : null;
+  if (cancelled.delete(id)) return null;
+  const side = n + 1;
+  const span = Math.PI / 2 ** z; // (a tile's width and height, rad)
+  const west = -Math.PI + x * span;
+  const north = Math.PI / 2 - y * span;
+  const scale = 2 ** (z - ez);
+  const ox = x - ex * scale;
+  const oy = y - ey * scale;
+  // the heights a cell beyond the edges too (for the normals there)
+  const wide = side + 2;
+  const all = new Float32Array(wide * wide);
+  for (let j = -1; j <= n + 1; j++)
+    for (let i = -1; i <= n + 1; i++) all[(j + 1) * wide + i + 1] = source ? sample(source, ((ox + i / n) / scale) * SIZE - 0.5, ((oy + j / n) / scale) * SIZE - 0.5) : 0;
+  const heights = new Float32Array(side * side);
+  let minH = Infinity;
+  let maxH = -Infinity;
+  for (let j = 0; j < side; j++)
+    for (let i = 0; i < side; i++) {
+      const h = all[(j + 1) * wide + i + 1];
+      heights[j * side + i] = h;
+      if (h < minH) minH = h;
+      if (h > maxH) maxH = h;
+    }
+  const lat = (j) => Math.max(-Math.PI / 2, Math.min(Math.PI / 2, north - (j / n) * span));
+  const lon = (i) => west + (i / n) * span;
+  const center = moonPoint(north - span / 2, west + span / 2, (minH + maxH) / 2, [0, 0, 0]);
+  const ring = n * 4;
+  const positions = new Float32Array((side * side + ring) * 3);
+  const normals = new Float32Array((side * side + ring) * 3);
+  const p = [0, 0, 0];
+  const a = [0, 0, 0];
+  const b = [0, 0, 0];
+  const c = [0, 0, 0];
+  const d = [0, 0, 0];
+  let radius = 0;
+  for (let j = 0; j < side; j++)
+    for (let i = 0; i < side; i++) {
+      moonPoint(lat(j), lon(i), heights[j * side + i], p);
+      const k = (j * side + i) * 3;
+      positions[k] = p[0] - center[0];
+      positions[k + 1] = p[1] - center[1];
+      positions[k + 2] = p[2] - center[2];
+      radius = Math.max(radius, Math.hypot(positions[k], positions[k + 1], positions[k + 2]));
+      // the normal: across the grid (east minus west) × (north minus south); the sphere's up where that's degenerate (a pole)
+      moonPoint(lat(j), lon(i + 1), all[(j + 1) * wide + i + 2], a);
+      moonPoint(lat(j), lon(i - 1), all[(j + 1) * wide + i], b);
+      moonPoint(lat(j - 1), lon(i), all[j * wide + i + 1], c);
+      moonPoint(lat(j + 1), lon(i), all[(j + 2) * wide + i + 1], d);
+      const ex_ = a[0] - b[0], ey_ = a[1] - b[1], ez_ = a[2] - b[2];
+      const nx_ = c[0] - d[0], ny_ = c[1] - d[1], nz_ = c[2] - d[2];
+      let nx = ey_ * nz_ - ez_ * ny_;
+      let ny = ez_ * nx_ - ex_ * nz_;
+      let nz = ex_ * ny_ - ey_ * nx_;
+      let len = Math.hypot(nx, ny, nz);
+      if (len < 1e-6 || Math.hypot(ex_, ey_, ez_) < 1e-3) {
+        len = Math.hypot(p[0], p[1], p[2]);
+        nx = p[0];
+        ny = p[1];
+        nz = p[2];
+      }
+      normals[k] = nx / len;
+      normals[k + 1] = ny / len;
+      normals[k + 2] = nz / len;
+    }
+  const cellM = (span * MOON_R) / n;
+  const depth = Math.max(50, cellM * 1.5 + (maxH - minH) * 0.1);
+  edgeLoop(n).forEach(([i, j], r) => {
+    moonPoint(lat(j), lon(i), heights[j * side + i] - depth, p);
+    const k = (side * side + r) * 3;
+    const e = (j * side + i) * 3;
+    positions[k] = p[0] - center[0];
+    positions[k + 1] = p[1] - center[1];
+    positions[k + 2] = p[2] - center[2];
+    normals[k] = normals[e];
+    normals[k + 1] = normals[e + 1];
+    normals[k + 2] = normals[e + 2];
+  });
+  return { id, positions, normals, heights, center, radius, minH, maxH };
 }
 
 // Clouds (Map → Clouds), from images of longwave infrared, as brightness
@@ -903,6 +1031,13 @@ self.onmessage = async ({ data }) => {
   }
   if (data.type === 'wind') {
     wind(data).catch((e) => (cancelled.delete(data.id), self.postMessage({ id: data.id, error: e?.message ?? String(e) })));
+    return;
+  }
+  if (data.type === 'moonBuild') {
+    moonBuild(data).then(
+      (result) => result && self.postMessage(result, [result.positions.buffer, result.normals.buffer, result.heights.buffer]),
+      (e) => (cancelled.delete(data.id), self.postMessage({ id: data.id, error: e?.message ?? String(e) })),
+    );
     return;
   }
   if (data.type === 'cancel') {

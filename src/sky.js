@@ -26,6 +26,11 @@ const _b = new THREE.Quaternion();
 const _p = new THREE.Quaternion();
 const _p2 = new THREE.Quaternion();
 const Z = new THREE.Vector3(0, 0, 1);
+const _x = new THREE.Vector3();
+const _y = new THREE.Vector3();
+const _z = new THREE.Vector3();
+const _m = new THREE.Matrix4();
+const _pole = new THREE.Vector3();
 const Y = new THREE.Vector3(0, 1, 0);
 
 /** Greenwich mean sidereal time at `date` (rad): how far the Earth has turned from the equinox. */
@@ -123,12 +128,31 @@ export function moonEci(date, out = new THREE.Vector3()) {
 export const MOON_RADIUS = 1737400; // m
 export const SUN_ANGULAR_RADIUS = 0.2666 * DEG; // as seen from the Earth (it varies by 1.7% over the year)
 
-/** The sky now, in the Earth's frame (ECEF): { stars (turn: J2000 → ECEF), sun (unit vector), moon (m) }, into `out`. */
-export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THREE.Vector3(), moon: new THREE.Vector3() }) {
+/**
+ * The Moon's own frame (its fixed frame, as its maps are: x toward longitude
+ * 0, the middle of the near side; z its north pole; y longitude 90° east),
+ * turned into the Earth's (ECEF), for the Moon at `moon` (ECEF, m), into
+ * `out`. Its near side faces the Earth's centre; its north is the
+ * ecliptic's (`pole`, ECEF: near enough, the Moon's axis is 1.5° from it;
+ * its librations, up to 8°, left out). So the Sun's never more than a
+ * degree or two off its equator.
+ */
+export function moonTurn(moon, pole, out = new THREE.Quaternion()) {
+  const x = _x.copy(moon).negate().normalize();
+  const z = _z.copy(pole).addScaledVector(x, -pole.dot(x)).normalize();
+  const y = _y.crossVectors(z, x);
+  return out.setFromRotationMatrix(_m.makeBasis(x, y, z));
+}
+
+/** The sky now, in the Earth's frame (ECEF): { stars (turn: J2000 → ECEF), sun (unit vector), moon (m), moonTurn (the Moon's frame → ECEF: see moonTurn) }, into `out`. */
+export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THREE.Vector3(), moon: new THREE.Vector3(), moonTurn: new THREE.Quaternion() }) {
   ecefFromJ2000(date, out.stars);
   const turn = ecefFromEci(date, _a);
   sunEci(date, out.sun).applyQuaternion(turn);
   moonEci(date, out.moon).applyQuaternion(turn);
+  const n = julian(date) - J2000;
+  const eps = (23.439 - 0.0000004 * n) * DEG;
+  moonTurn(out.moon, _pole.set(0, -Math.sin(eps), Math.cos(eps)).applyQuaternion(turn), out.moonTurn); // (the ecliptic's north pole)
   return out;
 }
 

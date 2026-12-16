@@ -223,7 +223,7 @@ function centredText(ctx, text, x, cy) {
   ctx.fillText(text, x, cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
 }
 
-/** A well (rect `r`, its rows [name, value, lines?]): names dimmed on the left, values beside them, wrapped onto their lines. */
+/** A well (rect `r`, its rows [name, value, lines?, bar?]: a bar, 0 to 1, drawn in place of the name and value): names dimmed on the left, values beside them, wrapped onto their lines. */
 function drawWell(ctx, r) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
@@ -237,8 +237,26 @@ function drawWell(ctx, r) {
   const vx = r.x + WELL_PAD + nameW + WELL_NAME_GAP;
   const room = r.x + r.w - WELL_PAD - vx;
   let line = 0;
-  for (const [name, value, lines = 1] of r.well) {
+  for (const [name, value, lines = 1, bar] of r.well) {
     const cy = (i) => r.y + WELL_PAD + (line + i + 0.5) * KV_ROW;
+    if (bar != null) {
+      // a progress bar the well's width (its 4th field, 0 to 1), in a row's height
+      const bx = r.x + WELL_PAD;
+      const bw = r.w - 2 * WELL_PAD;
+      const bh = KV_ROW * 0.28;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.beginPath();
+      ctx.roundRect(bx, cy(0) - bh / 2, bw, bh, bh / 2);
+      ctx.fill();
+      if (bar > 0) {
+        ctx.fillStyle = 'rgba(232, 236, 246, 0.75)';
+        ctx.beginPath();
+        ctx.roundRect(bx, cy(0) - bh / 2, Math.max(bh, bw * Math.min(1, bar)), bh, bh / 2);
+        ctx.fill();
+      }
+      line += lines;
+      continue;
+    }
     ctx.font = KV_FONT;
     ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
     centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy(0));

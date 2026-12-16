@@ -259,8 +259,16 @@ export function menuItems(state, env) {
     group: { open: controlsOpen, items: [], guide: controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null },
   };
   return [
-    group('location', 'Location', 'location', ['locationInfo', 'search', ['myLocation', 'approximate']]),
-    group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+    // (at the Moon, only what's there: its one imagery, none of the Earth's layers; Search finds the Moon's names, and the Earth's places)
+    ...(state.body === 'moon'
+      ? [
+          group('location', 'Location', 'location', ['locationInfo', 'search', 'savedLocations', 'saveLocation']),
+          group('map', 'Map', 'layers', ['moonImagery', 'terrain', 'locationMarkers', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+        ]
+      : [
+          group('location', 'Location', 'location', ['locationInfo', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
+          group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+        ]),
     controls,
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
@@ -271,6 +279,8 @@ export function menuItems(state, env) {
   ];
 }
 
+const MOON_IMAGERY = 'LRO Camera';
+
 const imageryIcon = (id) => (IMAGERY[id].group === 'photo' ? 'satellite' : 'map');
 
 function settingsById(state, env) {
@@ -278,6 +288,7 @@ function settingsById(state, env) {
   const screenStereo = SCREEN_STEREO_VIEWS.includes(state.view);
   const inXRView = XR_VIEWS.includes(state.view);
   const search = state.search ?? { text: '', status: null, results: [] };
+  const saved = state.saved ?? []; // (the saved locations' names)
   const items = [
     {
       id: 'stereoDepth',
@@ -308,7 +319,22 @@ function settingsById(state, env) {
       dropdown: search.results.length
         ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
         : undefined,
-      title: 'Type a place and press Enter; choose one found to fly there',
+      title: 'Type a place and press Enter; choose one found to fly there. Finds the Earth’s places (OpenStreetMap) and the Moon’s names (the IAU’s: its seas, craters, mountains, landing sites), flying to the other one if need be',
+    },
+    // views kept in this browser (savedLocations.js): choosing one flies there
+    {
+      id: 'savedLocations',
+      label: `Saved Locations: ${saved.length || 'None'}`,
+      icon: 'bookmark',
+      dropdown: saved.length ? { ...dropdown(state, 'savedLocations', saved.map((name, i) => ({ value: i, label: name, icon: 'location' })), state.savedHere ?? -1), wide: true } : undefined,
+      disabled: !saved.length,
+      title: saved.length ? 'Views you saved here: choose one to fly back to it (on the Moon or the Earth)' : 'None yet: Save This Location keeps the view you have',
+    },
+    {
+      id: 'saveLocation',
+      label: state.savedHere >= 0 ? 'Forget This Location' : 'Save This Location',
+      icon: state.savedHere >= 0 ? 'bookmarkRemove' : 'bookmarkAdd',
+      title: state.savedHere >= 0 ? 'Take the view you’re at out of Saved Locations' : 'Keep the view you have (where, how high, which way, the tilt) in Saved Locations, in this browser',
     },
     {
       id: 'myLocation',
@@ -345,6 +371,13 @@ function settingsById(state, env) {
       title: 'What covers the ground: satellite and aerial photos (Esri, USGS, Sentinel-2, NASA) or maps (street, topographic, ocean...)',
     },
     {
+      id: 'moonImagery',
+      label: `Imagery: ${MOON_IMAGERY}`,
+      icon: 'satellite',
+      disabled: true,
+      title: "At the Moon: the Lunar Reconnaissance Orbiter's wide-angle camera mosaic (NASA), the one there",
+    },
+    {
       id: 'terrain',
       label: `Terrain: ${state.terrain ? 'On' : 'Off'}`,
       icon: state.terrain ? 'terrainOn' : 'terrainOff',
@@ -360,7 +393,7 @@ function settingsById(state, env) {
       id: 'locationMarkers',
       label: `Location Markers: ${state.locationMarkers ? 'On' : 'Off'}`,
       icon: state.locationMarkers ? 'markersOn' : 'markersOff',
-      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap). Off: none",
+      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon, the IAU's names of its seas, craters, mountains and landing sites, smaller ones as you go lower; and the Earth, the Moon and the Sun in the sky once they're small. Off: none",
     },
     {
       id: 'borders',
@@ -478,7 +511,7 @@ function settingsById(state, env) {
       id: 'tileStatus',
       label: `Tile Status: ${state.tileStatus ? 'On' : 'Off'}`,
       icon: state.tileStatus ? 'tileStatusOn' : 'tileStatusOff',
-      title: "An outline round each tile drawn, on the ground: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Click a tile to ask for its finer tiles again (a load stalled)",
+      title: "An outline round each tile, on the ground. The Earth's and the Moon's ground tiles: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Building tiles sky blue, marker tiles magenta, further in; a stretch runs round while one loads, dim while it's empty. Click an Earth tile to ask for its finer tiles again (a load stalled)",
     },
     {
       id: 'vsync',
@@ -558,6 +591,8 @@ function labelSets(env) {
             if (item.slider) sliderNames.add(splitLabel(item.label).name);
           }
         }
+  labels.add('Saved Locations: 100');
+  labels.add('Forget This Location');
   labels.add(`Search: ${SEARCH_FINDING}`);
   labels.add(`Search: ${SEARCH_NONE}`);
   labels.add(`Text Size: ${percent(TEXT_SIZE.max)}`);

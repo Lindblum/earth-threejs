@@ -167,6 +167,9 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
 }
 .menu-well .well-name { color: var(--muted); font-weight: 600; }
 .menu-well .well-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* A progress bar in a well (Stats: the tiles loading), both columns wide, centred in a row's height */
+.menu-well .well-bar { grid-column: 1 / -1; align-self: center; height: calc(6px * var(--text-scale)); margin: calc(4px * var(--text-scale)) 0; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.menu-well .well-bar > span { display: block; height: 100%; border-radius: inherit; background: rgba(232, 236, 242, 0.75); transition: width 0.3s ease-out; }
 /* Location → Search: a text field in a field's row */
 .menu-search { cursor: text; }
 .menu-search input {

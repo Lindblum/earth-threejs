@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import { useXR } from '@react-three/xr';
 import * as THREE from 'three';
 import { Globe } from './Globe.js';
-import { WGS84_A } from './geo.js';
 import { menuNav, menuPointer } from './menu.js';
 import { readGamepad } from './gamepad.js';
 import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
+import { useFramePerf } from './perf.js';
+import { MoonGlobe } from './moonGlobe.js';
+import { EARTH, MOON } from './bodies.js';
+import { sunInWorld } from './SkyLayer.jsx';
+import { BodyFlight, bodyUnderRay } from './flight.js';
+import { sky } from './sky.js';
+import { START_PITCH } from './EarthPose.js';
 
 // The globe in the scene: placed each frame by the Earth's pose (after the
 // controls have moved it), its tiles picked for the camera (the headset's in
@@ -20,15 +27,16 @@ import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
 const NEAR = 0.05; // m
 const MIN_FAR = 16; // m
 const PEAKS = 9000; // m: no ground's higher
-const HORIZON_PEAKS = Math.sqrt((WGS84_A + PEAKS) ** 2 - WGS84_A ** 2); // m: mountains this far past the horizon still show
+const MOON_PEAKS = 10800; // m: the Moon's highest
+const horizonPeaks = (r, peaks) => Math.sqrt((r + peaks) ** 2 - r ** 2); // m: mountains this far past the horizon still show
 const REPORT_S = 0.5; // how often the status (where you are, the tiles) is told
 
 /**
  * `pose`: the Earth's (EarthPose); `globeRef`: set to the Globe; `options`:
  * { imagery, terrain, detail, maxTiles }; `onStatus({ lat, lon, scale,
- * clearance, stats })`, now and then.
+ * clearance, stats })`, now and then; `stats`: measure the frames too (stats.perf: see perf.js).
  */
-export function Earth({ pose, globeRef, options, onStatus }) {
+export function Earth({ pose, globeRef, options, onStatus, stats }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const size = useThree((s) => s.size);
@@ -36,18 +44,27 @@ export function Earth({ pose, globeRef, options, onStatus }) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const told = useRef(0);
+  const session = useXR((s) => s.session);
+  const perf = useFramePerf(gl, scene, session, !!stats);
 
   // (made and disposed in the one effect: StrictMode runs effects twice)
   useEffect(() => {
     const globe = new Globe(gl);
     globe.setOptions(optionsRef.current);
     scene.add(globe.root);
+    // (the Moon's tiles: drawn instead while you're there)
+    const moon = new MoonGlobe(gl);
+    moon.setOptions(optionsRef.current);
+    scene.add(moon.root);
+    globe.moon = moon;
     const clear = depthClear();
     scene.add(clear);
     globeRef.current = globe;
-    if (import.meta.env.DEV) Object.assign(window, { __globe: globe, __THREE: THREE, __earthApart: earthApart, __camera: () => gl.xr.isPresenting ? gl.xr.getCamera() : null }); // (for tests)
+    if (import.meta.env.DEV) Object.assign(window, { __globe: globe, __moon: moon, __bodies: { MOON, EARTH }, __BodyFlight: BodyFlight, __bodyUnderRay: bodyUnderRay, __sky: sky, __THREE: THREE, __earthApart: earthApart, __camera: () => gl.xr.isPresenting ? gl.xr.getCamera() : null }); // (for tests)
     return () => {
       scene.remove(globe.root);
+      scene.remove(moon.root);
+      moon.dispose();
       scene.remove(clear);
       clear.geometry.dispose();
       clear.material.dispose();
@@ -58,6 +75,7 @@ export function Earth({ pose, globeRef, options, onStatus }) {
 
   useEffect(() => {
     globeRef.current?.setOptions(options);
+    globeRef.current?.moon?.setOptions(options);
   }, [options, globeRef]);
 
   useFrame((state, delta) => {
@@ -66,21 +84,31 @@ export function Earth({ pose, globeRef, options, onStatus }) {
     const xr = gl.xr.isPresenting;
     const camera = xr ? gl.xr.getCamera() : state.camera;
     const head = camera.getWorldPosition(new THREE.Vector3());
-    // flying somewhere (Location → Search): the pose set along the way (see flight.js)
+    // flying somewhere (Location → Search, or to the Moon and back): the pose set along the way (see flight.js)
     if (pose.flight) {
-      pose.flight.step(pose, Math.min(delta, 0.1), (lat, lon) => globe.heightAt(lat, lon));
+      pose.flight.step(pose, Math.min(delta, 0.1), (lat, lon) => globe.ground(pose).heightAt(lat, lon)); // (the body you're at as it asks: a flight to the Moon changes it)
       if (pose.flight.done) pose.flight = null;
     }
-    pose.follow(head, (lat, lon) => globe.heightAt(lat, lon), Math.min(delta, 0.1), xr, (lat, lon) => globe.surfaceAt(lat, lon)); // (in XR, the Earth's centre kept straight below you)
+    // the ground underfoot: the Earth's, or at the Moon its own (the Earth's hidden, and let be)
+    const atMoon = pose.body === MOON;
+    const ground = globe.ground(pose);
+    globe.root.visible = !atMoon;
+    globe.moon.setActive(atMoon);
+    if (!pose.flight?.free) pose.follow(head, (lat, lon) => ground.heightAt(lat, lon), Math.min(delta, 0.1), xr, (lat, lon) => ground.surfaceAt(lat, lon)); // (in XR, the Earth's centre kept straight below you)
     // an eye's height in pixels
     const eye = xr ? camera.cameras?.[0]?.viewport?.w : null;
-    globe.update(camera, pose, eye || size.height * viewport.dpr);
-    globe.captureGround(scene, pose);
+    if (atMoon) globe.moon.update(camera, pose, eye || size.height * viewport.dpr, sunInWorld(pose, _sun));
+    else {
+      globe.update(camera, pose, eye || size.height * viewport.dpr);
+      globe.captureGround(scene, pose);
+    }
 
     // near and far round what's to be seen
-    const d = globe.viewer.ecef.length();
-    const horizon = d > WGS84_A ? Math.sqrt(d * d - WGS84_A * WGS84_A) + HORIZON_PEAKS : HORIZON_PEAKS;
-    const reach = Math.min(horizon, d + WGS84_A) * pose.scale * 1.1;
+    const R = pose.body.radius;
+    const d = ground.viewer.ecef.length();
+    const peaks = horizonPeaks(R, atMoon ? MOON_PEAKS : PEAKS);
+    const horizon = d > R ? Math.sqrt(d * d - R * R) + peaks : peaks;
+    const reach = Math.min(horizon, d + R) * pose.scale * 1.1;
     const far = 2 ** Math.ceil(Math.log2(Math.max(MIN_FAR, reach)));
     const cam = state.camera;
     if (cam.far !== far || cam.near !== NEAR) {
@@ -88,12 +116,12 @@ export function Earth({ pose, globeRef, options, onStatus }) {
       cam.far = far;
       cam.updateProjectionMatrix();
     }
-    setEarthDepth(globe.nearest * pose.scale, NEAR, far);
+    setEarthDepth(ground.nearest * pose.scale, NEAR, far);
 
     const now = state.clock.elapsedTime;
     if (onStatus && now - told.current > REPORT_S) {
       told.current = now;
-      onStatus({ lat: pose.beneath.lat, lon: pose.beneath.lon, scale: pose.scale, clearance: pose.clearance, heading: pose.heading, stats: { ...globe.stats } });
+      onStatus({ lat: pose.beneath.lat, lon: pose.beneath.lon, scale: pose.scale, clearance: pose.clearance, heading: pose.heading, stats: { tiles: globe.tileStats(), loadsDone: globe.loadsDoneAll(), wind: globe.stats.wind, rain: globe.stats.rain, perf: perf.current }, body: pose.body.id });
     }
   });
 
@@ -118,6 +146,7 @@ const TOUCH_TILT_RATE = 0.006; // rad per px: two fingers dragged up / down toge
 const TOUCH_DECIDE_PX = 8; // two fingers move this far (px, together) before the gesture is taken as a tilt or a pinch
 
 const _ray = new THREE.Raycaster();
+const _sun = new THREE.Vector3();
 const _ndc = new THREE.Vector2();
 const _o = new THREE.Vector3();
 const _d = new THREE.Vector3();
@@ -157,7 +186,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
   const camera = useThree((s) => s.camera);
   // (the tilt's the pose's, so it's kept with the view and comes back on a reload)
   const pitch = useMemo(() => ({ get current() { return pose.pitch; }, set current(v) { pose.pitch = v; } }), [pose]);
-  if (import.meta.env.DEV) window.__pitch = pitch; // (for tests)
+  if (import.meta.env.DEV) Object.assign(window, { __pitch: pitch, __viewCamera: camera }); // (for tests)
   const keys = useRef(new Set());
   const zoomRef = useRef(null); // (Scale 1:1: the keys' zoom moves you, as the wheel does)
 
@@ -170,12 +199,12 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       _ray.setFromCamera(_ndc, camera);
       return _ray.ray;
     };
-    const hitAt = (e) => globeRef.current?.raycast(rayAt(e), pose) ?? null;
+    const hitAt = (e) => globeRef.current?.ground(pose).raycast(rayAt(e), pose) ?? null;
     const centreHit = () => {
       _ndc.set(0, 0);
       camera.updateMatrixWorld();
       _ray.setFromCamera(_ndc, camera);
-      return globeRef.current?.raycast(_ray.ray, pose) ?? null;
+      return globeRef.current?.ground(pose).raycast(_ray.ray, pose) ?? null;
     };
     zoomRef.current = (factor) => zoomTo(centreHit()?.world, factor);
     /** Scale 1:1: toward (a factor over 1) or away from world point `pivot` (else the ground straight down), as scaling about it would seem to. */
@@ -233,26 +262,55 @@ export function DesktopControls({ pose, globeRef, onScale }) {
      * The camera's place and its tilt turn together, as a camera on an arm from the point would.
      */
     const orbitBy = (point, turn, lift) => {
+      camera.updateMatrixWorld();
+      const eye = camera.getWorldPosition(new THREE.Vector3());
       const pivot = pose.toWorld(point, new THREE.Vector3());
-      if (turn) pose.turnAbout(pivot, turn);
+      const body = pose.body;
+      const pg = body.toGeodetic(point.x, point.y, point.z);
+      const up = new THREE.Vector3(...body.normal(pg.lat, pg.lon)); // (the point's own up, the body's frame)
+      if (turn) {
+        // (about the point's own up, which on a small globe seen from high isn't the world's upright)
+        pose.turnAboutAxis(pivot, up.clone().applyQuaternion(pose.q), turn);
+        pitch.current += pose.reanchor(eye);
+      }
       if (lift) {
-        pose.toWorld(point, pivot); // (the pose has moved)
-        camera.updateMatrixWorld();
-        const eye = camera.getWorldPosition(new THREE.Vector3());
-        const arm = eye.clone().sub(pivot);
-        // (the camera's only turned about x, its tilt: the line across the view is the world's x)
+        // the swing worked out first in the body's frame: the camera carried round the point about the
+        // world's x (its tilt's axis); where it'd be, and how it'd be tilted against the level there
+        const back = pose.q.clone().invert();
+        const axis = _x.clone().applyQuaternion(back);
+        const e0 = pose.toEcef(eye, new THREE.Vector3());
+        const p0 = pitch.current;
+        const fwd = new THREE.Vector3(0, Math.sin(p0), -Math.cos(p0)).applyQuaternion(back);
+        const camUp = new THREE.Vector3(0, Math.cos(p0), Math.sin(p0)).applyQuaternion(back);
+        const elevation = (e) => _o.copy(e).sub(point).normalize().dot(up); // (sin of the view's height over the point)
+        const el0 = elevation(e0);
+        const r = new THREE.Quaternion();
+        const e1 = new THREE.Vector3();
+        const allowed = (a) => {
+          r.setFromAxisAngle(axis, a);
+          e1.copy(e0).sub(point).applyQuaternion(r).add(point);
+          const g = body.toGeodetic(e1.x, e1.y, e1.z);
+          const n = _d.set(...body.normal(g.lat, g.lon));
+          if (_o.copy(camUp).applyQuaternion(r).dot(n) <= 0) return false; // (over the top: upside down)
+          const p1 = Math.asin(THREE.MathUtils.clamp(_o.copy(fwd).applyQuaternion(r).dot(n), -1, 1));
+          const pitchOk = (p1 >= PITCH.min && p1 <= PITCH.max) || Math.abs(p1 - THREE.MathUtils.clamp(p1, PITCH.min, PITCH.max)) < Math.abs(p0 - THREE.MathUtils.clamp(p0, PITCH.min, PITCH.max));
+          const el1 = elevation(e1);
+          return pitchOk && (el1 >= Math.sin(ORBIT_ELEVATION.min) || el1 > el0); // (not down to the point's own level, unless rising)
+        };
         let angle = -lift;
-        angle = THREE.MathUtils.clamp(pitch.current + angle, PITCH.min, PITCH.max) - pitch.current; // (held at the tilt's limits)
-        const swung = arm.clone().applyAxisAngle(_x, angle);
-        // (not swung down to the point's own level or under it)
-        const minY = Math.sin(ORBIT_ELEVATION.min) * swung.length();
-        if (swung.y < minY && swung.y < arm.y) angle = 0;
+        if (!allowed(angle)) {
+          // (held at the limits: as far as it may go)
+          let ok = 0;
+          for (let k = 0; k < 12; k++) {
+            const mid = (ok + angle) / 2;
+            if (allowed(mid)) ok = mid;
+            else angle = mid;
+          }
+          angle = ok;
+        }
         if (Math.abs(angle) > 1e-9) {
-          swung.copy(arm).applyAxisAngle(_x, angle);
-          const step = swung.sub(arm);
-          pose.rise(step.y);
-          pose.travel(step.setY(0));
-          pitch.current += angle;
+          pose.turnAboutAxis(pivot, _x, -angle); // (the world the other way: the camera swung round the point)
+          pitch.current += pose.reanchor(eye); // (levelled beneath you again, the tilt following)
         }
       }
       pose.regrounded = true; // (the height you're at now kept, not eased back toward the ground's: see EarthPose.follow)
@@ -354,7 +412,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         press = null;
         // a click or tap (not a drag), with Display → Tile Status on: the tile asked for its next level of detail again
         const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < CLICK_PX;
-        if (still && !p.menu && performance.now() - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus) globeRef.current.retryUnder(rayAt(e), pose);
+        if (still && !p.menu && performance.now() - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus && pose.body.id === 'earth') globeRef.current.retryUnder(rayAt(e), pose);
       }
       if (!drag || e.pointerId !== drag.id) return;
       drag = null;
@@ -388,6 +446,13 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const onBlur = () => keys.current.clear();
     // taking the controls ends a flight (see flight.js)
     const land = () => (pose.flight = null);
+    // a double-click on the Moon (from the Earth) or the Earth (from the Moon): flown there
+    const onDoubleClick = (e) => {
+      if (menuPointer.over) return;
+      const hit = bodyUnderRay(pose, rayAt(e));
+      if (hit) pose.flight = new BodyFlight(pose, hit.target, hit.lat, hit.lon, false, START_PITCH);
+    };
+    canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('pointerdown', land, true);
     canvas.addEventListener('wheel', land, true);
     canvas.addEventListener('pointerdown', onDown);
@@ -402,6 +467,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     window.addEventListener('keyup', onKey);
     window.addEventListener('blur', onBlur);
     return () => {
+      canvas.removeEventListener('dblclick', onDoubleClick);
       canvas.removeEventListener('pointerdown', land, true);
       canvas.removeEventListener('wheel', land, true);
       canvas.removeEventListener('pointerdown', onDown);
@@ -460,7 +526,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     else if (zoom) {
       _ndc.set(0, 0);
       _ray.setFromCamera(_ndc, camera);
-      const pivot = globeRef.current?.raycast(_ray.ray, pose)?.world ?? pose.anchor.clone();
+      const pivot = globeRef.current?.ground(pose).raycast(_ray.ray, pose)?.world ?? pose.anchor.clone();
       pose.scaleAbout(pivot, Math.exp(zoom * KEY_ZOOM * boost * dt));
       onScale?.(pose.scale);
     }

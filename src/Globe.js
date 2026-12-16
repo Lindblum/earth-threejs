@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { DEG, MERCATOR_MAX_LAT, WGS84_A, WGS84_B, angleDiff, edgeLoop, ecefToGeodetic, geodeticToEcef, mercatorX, mercatorY, surfaceNormal, tileBounds, tileLat, tileLon } from './geo.js';
-import { ELEVATION, IMAGERY, NIGHT_LIGHTS } from './sources.js';
+import { BUILDINGS, ELEVATION, IMAGERY, NIGHT_LIGHTS } from './sources.js';
 import { fetchTile } from './tileCache.js';
 import { makeClouds } from './clouds.js';
-import { TileStatus } from './tileStatus.js';
+import { TileStatus, mercatorShape } from './tileStatus.js';
 import { Buildings } from './buildings.js';
 import { Places } from './places.js';
 import { Wind } from './wind.js';
@@ -13,6 +13,14 @@ import { FADE_S, endFade, fadeFrom, setLights, tileMaterial } from './tileMateri
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
+
+// Tile Status's colours for the building and marker tiles (the ground's go by zoom, red to green)
+const BUILDING_STATUS = new THREE.Color().setHSL(200 / 360, 1, 0.6); // sky blue
+const MARKER_STATUS = new THREE.Color().setHSL(300 / 360, 1, 0.65); // magenta
+const STATUS_BASIS_PER_HEIGHT = 1; // Tile Status: no outline thicker than a tile this many times your height over the ground across would have
+const _statusDim = new THREE.Color();
+const _statusRing = new THREE.Color();
+const _statusWhite = new THREE.Color(1, 1, 1);
 
 // The globe: a quadtree of Web Mercator tiles, each a mesh of its patch of
 // ground (built in the tile worker from elevation tiles) wearing its imagery
@@ -167,7 +175,7 @@ class TileNode {
 }
 
 /** The grid's texture coordinates and triangles, the same for every tile (shared by all their meshes). */
-function sharedGeometry(n) {
+export function sharedGeometry(n) {
   const side = n + 1;
   const loop = edgeLoop(n);
   const uv = new Float32Array((side * side + loop.length) * 2);
@@ -294,6 +302,67 @@ export class Globe {
     this.pendingSwaps = []; // ...and loaded, awaiting upload
     this.lights = new Map(); // Night Lights: "z/x/y" -> { refs, abort, texture (when loaded), ready (a promise) }, shared by the tiles over it
     this.makeRoots();
+  }
+
+  /**
+   * Display → Stats, a row per kind of tile that has any: [{ name, drawn, ready, loading, deepest?, extra? }].
+   * The Earth's ground, the Moon's (moonGlobe.js), the buildings' and the location markers'.
+   */
+  tileStats() {
+    const states = (tiles) => {
+      let ready = 0;
+      let loading = 0;
+      for (const t of tiles) {
+        if (t.state === 'ready') ready++;
+        else if (t.state === 'loading' || t.state === 'pending') loading++;
+      }
+      return { ready, loading };
+    };
+    const rows = [];
+    const g = this.stats;
+    const atEarth = this.root.visible;
+    rows.push({ name: 'Earth tiles', drawn: atEarth ? g.drawn : 0, ready: g.ready, loading: atEarth ? g.loading : 0, deepest: atEarth ? g.deepest : null });
+    const m = this.moon?.stats;
+    if (m) rows.push({ name: 'Moon tiles', drawn: this.moon.active ? m.drawn : 0, ready: m.ready, loading: m.loading, deepest: this.moon.active ? m.deepest : null, extra: this.moon.active && this.moon.places ? `${this.moon.places.shown.length} markers shown` : undefined });
+    if (this.buildings) rows.push({ name: 'Building tiles', drawn: this.buildings.stats.tiles, ...states(this.buildings.tiles.values()), extra: `${this.buildings.stats.buildings.toLocaleString()} buildings` });
+    if (this.places) rows.push({ name: 'Marker tiles', drawn: null, ...states(this.places.tiles.values()), extra: `${this.places.shown.length} markers shown` });
+    // (those with any, and always the ground of the body you're at)
+    const here = atEarth ? 'Earth tiles' : 'Moon tiles';
+    return rows.filter((r) => r.name === here || r.drawn || r.ready || r.loading);
+  }
+
+  /** Loads finished so far, every kind of tile (each kind's own count; one let go and made again starts at 0): Stats' progress bar. */
+  loadsDoneAll() {
+    return (this.loadsDone ?? 0) + (this.moon?.loadsDone ?? 0) + (this.buildings?.loadsDone ?? 0) + (this.places?.loadsDone ?? 0);
+  }
+
+  /** What's underfoot for the controls: the Earth, or at the Moon (pose.body), the Moon's tiles (moonGlobe.js; set by Earth.jsx). */
+  ground(pose) {
+    return pose.body.id === 'moon' && this.moon ? this.moon : this;
+  }
+
+  /** Display → Tile Status, this frame: outlines round the ground's tiles drawn, then the building and marker tiles wanted (see tileStatus.js). */
+  drawTileStatus(v) {
+    const ts = this.tileStatus;
+    ts.begin(v.ecef);
+    const source = IMAGERY[this.options.imagery] ?? IMAGERY.esri;
+    const ground = (this.statusGround ??= mercatorShape((node, u, w, lat, lon) => (node.heights ? heightIn(node, u, w) : this.heightAt(lat, lon)))); // (a tile loading: on the ground drawn there)
+    const near = STATUS_BASIS_PER_HEIGHT * Math.max(50, v.h - (this.heightAt(v.lat, v.lon) ?? 0)); // (no outline thicker than a tile this wide's: high up, coarse tiles' would be thick bands)
+    ts.addGround(this.drawn, this.frame, ROOT_ZOOM, Math.max(source.maxZoom, TERRAIN_ZOOM), ground, this.loading, near);
+    const basis = Math.min(TileStatus.finest(this.drawn, ground), near); // (building and marker tiles: nor than the finest ground tile's)
+    const onGround = (this.statusOnGround ??= mercatorShape((node, u, w, lat, lon) => this.heightAt(lat, lon)));
+    // (each kind its own colour, further in, and the running stretch while it loads; dim while there's nothing in it, or it failed)
+    const kind = (tiles, frame, colour, inset, z) => {
+      for (const tile of tiles) {
+        if (tile.lastUsed !== frame) continue;
+        const c = tile.state === 'ready' ? colour : _statusDim.copy(colour).multiplyScalar(0.35);
+        const ring = tile.state === 'loading' ? _statusRing.copy(colour).lerp(_statusWhite, 0.6) : null;
+        ts.add(z == null ? tile : { z, x: tile.x, y: tile.y }, onGround, c, ring, inset, basis);
+      }
+    };
+    if (this.buildings) kind(this.buildings.tiles.values(), this.buildings.frame, BUILDING_STATUS, 3, BUILDINGS.zoom);
+    if (this.places) kind(this.places.tiles.values(), this.places.frame, MARKER_STATUS, 6);
+    ts.end();
   }
 
   makeRoots() {
@@ -460,7 +529,7 @@ export class Globe {
       this.wind = null;
     }
     if (mode === 'surface' || mode === 'all') {
-      this.wind = new Wind(mode, (message) => this.ask(message), (id) => this.cancelJob(id), this.light, this.groundCapture.uniforms);
+      this.wind = new Wind(mode, (message) => this.ask(message), (id) => this.cancelJob(id), this.light, this.groundCapture.uniforms, this.renderer);
       this.root.add(this.wind.group);
     }
   }
@@ -762,6 +831,7 @@ export class Globe {
         node.jobId = null;
         node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? -1, ground };
         node.state = 'pending';
+        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
         this.pending.push(node);
       },
       (e) => {
@@ -1015,15 +1085,12 @@ export class Globe {
     this.wanted = [];
     for (const root of this.roots) this.visit(root, v);
     this.fade(before);
-    if (this.tileStatus) {
-      const source = IMAGERY[this.options.imagery] ?? IMAGERY.esri;
-      this.tileStatus.update(this.drawn, this.frame, ROOT_ZOOM, Math.max(source.maxZoom, TERRAIN_ZOOM), (node, u, w) => (node.heights ? heightIn(node, u, w) : 0), v.ecef);
-    }
     if (this.buildings) {
       this.buildings.setTerrain(this.options.terrain);
       this.buildings.update(v, this.heightAt(v.lat, v.lon));
     }
     this.places?.update(v, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, (lat, lon) => this.heightAt(lat, lon));
+    if (this.tileStatus) this.drawTileStatus(v);
     // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds, the buildings
     let nearest = Math.min(clouds, this.wind?.nearest(v) ?? Infinity, this.rain?.update(v) ?? Infinity, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);

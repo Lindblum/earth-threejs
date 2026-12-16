@@ -143,7 +143,7 @@ void main() {
   vec3 lit = color * vLight * (1.0 - ${CLOUD_SHADOW.strength.toFixed(2)} * cloudShadow());
   if (lightsOn > 0.0 && vNight > 0.0) lit += texture2D(lights, (lightsTransform * vec3(vUv, 1.0)).xy).rgb * (LIGHTS_GAIN * lightsOn * vNight);
   if (windGroundOn > 0.0) {
-    vec4 wind = windLook(cloudUvHere(vEcef), 0.0, vEcef, 0.0);
+    vec4 wind = windLook(cloudUvHere(vEcef), 0.0, vEcef, windStreakAt(vEcef));
     lit = mix(lit, wind.rgb * max(vLight, vec3(${WIND_NIGHT.toFixed(2)})), wind.a * windGroundOn * ${GROUND_WIND.toFixed(2)});
   }
   gl_FragColor = vec4(atmoOver(lit, vInscatter, vTransmit), 1.0);

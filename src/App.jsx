@@ -12,9 +12,10 @@ import { Stopped, rememberError, takeLastError } from './Recovery.jsx';
 import { setVibration } from './grip.js';
 import { initSound, playTick, setVolume, wakeSoundInXR } from './sound.js';
 import { readSetting, writeSetting } from './settings.js';
-import { EarthPose } from './EarthPose.js';
+import { EarthPose, START_PITCH } from './EarthPose.js';
+import { BODIES, EARTH } from './bodies.js';
 import { DEG, formatLatLon } from './geo.js';
-import { IMAGERY, credits, imageryDate } from './sources.js';
+import { IMAGERY, credits, imageryDate, moonCredits } from './sources.js';
 import { clearTileCache } from './tileCache.js';
 import { approximateLocation, keepView, lastView, preciseLocation } from './location.js';
 import {
@@ -57,7 +58,10 @@ import {
   CLOUD_MODES,
 } from './menu.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
-import { Flight, heightFor } from './flight.js';
+import { BodyFlight, Flight, heightFor } from './flight.js';
+import { searchMoon } from './moonPlaces.js';
+import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
+import { perfRows } from './perf.js';
 
 // How the display settings work:
 //   Background (Solid / Skybox / Passthrough): what is behind the globe. Changes live.
@@ -164,15 +168,8 @@ function loadAccessibility() {
 /** Where you start, and at what scale: 1:1,000 (a city in a room, standing a giant over it). */
 const START_SCALE = 1e-3;
 const LOOK_DOWN = 0.55; // rad: how far below the horizon a view's middle is (the window's starting pitch: see Earth.jsx)
-
-/** The point `m` metres back from (lat, lon) (rad), against `heading` (rad, clockwise from north): { lat, lon }. */
-function behind(lat, lon, heading, m) {
-  const d = m / 6371000;
-  const b = heading + Math.PI;
-  const lat2 = Math.asin(Math.sin(lat) * Math.cos(d) + Math.cos(lat) * Math.sin(d) * Math.cos(b));
-  const lon2 = lon + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(lat), Math.cos(d) - Math.sin(lat) * Math.sin(lat2));
-  return { lat: lat2, lon: lon2 };
-}
+const MIN_LAND_DOWN = 0.17; // rad: a flight lands with the view's tilt you have if it looks down at least this much (else LOOK_DOWN)…
+const MAX_LAND_DOWN = 1.5; // …and at most this much (straight down: right over it)
 
 function useViewerState() {
   const [background, setBackground] = useState('skybox');
@@ -528,12 +525,19 @@ function MenuList({ items, onSelect }) {
       // read-only: names dimmed, values beside them
       return (
         <div key={item.id} className="menu-well">
-          {item.well.map(([name, value]) => (
-            <Fragment key={name}>
-              <span className="well-name">{name}</span>
-              <span className="well-value">{value}</span>
-            </Fragment>
-          ))}
+          {item.well.map(([name, value, , bar], i) =>
+            bar != null ? (
+              // (a progress bar across both columns: its 4th field, 0 to 1)
+              <span key={`bar${i}`} className="well-bar">
+                <span style={{ width: `${Math.round(bar * 1000) / 10}%` }} />
+              </span>
+            ) : (
+              <Fragment key={name}>
+                <span className="well-name">{name}</span>
+                <span className="well-value">{value}</span>
+              </Fragment>
+            ),
+          )}
         </div>
       );
     }
@@ -613,7 +617,7 @@ function MenuList({ items, onSelect }) {
           </div>
         )}
         {item.dropdown?.open && (
-          <div className="menu-options" role="listbox">
+          <div className={`menu-options${item.dropdown.wide ? ' wide' : ''}`} role="listbox">
             {item.dropdown.options.map((option) => (
               <button
                 key={option.id}
@@ -816,29 +820,6 @@ function heightLabel(clearance, scale) {
 }
 
 /** Frames a second, measured over the last second. */
-function useFps(active) {
-  const [fps, setFps] = useState(null);
-  useEffect(() => {
-    if (!active) return;
-    let frames = 0;
-    let last = performance.now();
-    let id;
-    const tick = () => {
-      frames++;
-      const now = performance.now();
-      if (now - last >= 1000) {
-        setFps(Math.round((frames * 1000) / (now - last)));
-        frames = 0;
-        last = now;
-      }
-      id = requestAnimationFrame(tick);
-    };
-    id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
-  }, [active]);
-  return fps;
-}
-
 export default function App() {
   const [viewerState, actions] = useViewerState();
   useKeyboard(actions);
@@ -868,7 +849,6 @@ export default function App() {
   const [where, setWhere] = useState(null); // { lat, lon, scale, clearance, stats } (see Earth.jsx)
   const [place, setPlace] = useState(null); // the place found at the start, by name
   const start = useRef(null); // where you started (IP Location goes back there)
-  const fps = useFps(state.stats);
   // when the imagery under you is from (Esri's photos: asked for the place and zoom shown; others: fixed)
   const [dataDate, setDataDate] = useState(null);
   const imageryRef = useRef(state.imagery);
@@ -876,6 +856,7 @@ export default function App() {
   useEffect(() => {
     let asked = '';
     const look = () => {
+      if (pose.body.id !== 'earth') return; // (the Moon's imagery has no dates to ask)
       const { lat: la, lon: lo } = pose.beneath;
       const zoom = globeRef.current?.zoomAt(la, lo);
       if (zoom == null) return;
@@ -899,12 +880,13 @@ export default function App() {
    * (rad; north), standing on the ground. At Scale 1:1 the world stays at real
    * size and you're raised to the height `scale` would have shown you from.
    */
-  const goTo = (lat, lon, scale = pose.scale, heading = 0) => {
+  const goTo = (lat, lon, scale = pose.scale, heading = 0, body = EARTH) => {
     pose.flight = null;
+    pose.body = body; // (places are the Earth's; a reload at the Moon comes back there)
     const h = Math.max(0, pose.head.y) / scale; // (m: how high your eyes would seem)
     pose.scale = pose.realScale ? 1 : scale;
     // (the place beneath the head: in XR you may have walked off the origin)
-    pose.setLocation(lat * DEG, lon * DEG, heading, pose.anchor.set(pose.head.x, 0, pose.head.z), globeRef.current?.heightAt(lat * DEG, lon * DEG) ?? 0);
+    pose.setLocation(lat * DEG, lon * DEG, heading, pose.anchor.set(pose.head.x, 0, pose.head.z), globeRef.current?.ground(pose).heightAt(lat * DEG, lon * DEG) ?? 0);
     if (pose.realScale) pose.liftTo(h);
     actions.setScale(pose.scale);
   };
@@ -918,7 +900,7 @@ export default function App() {
     const h = pose.clearance / pose.scale;
     pose.flight = null;
     pose.scale = 1;
-    pose.setLocation(pose.beneath.lat, pose.beneath.lon, pose.heading, pose.anchor.set(pose.head.x, 0, pose.head.z), globeRef.current?.heightAt(pose.beneath.lat, pose.beneath.lon) ?? 0);
+    pose.setLocation(pose.beneath.lat, pose.beneath.lon, pose.heading, pose.anchor.set(pose.head.x, 0, pose.head.z), globeRef.current?.ground(pose).heightAt(pose.beneath.lat, pose.beneath.lon) ?? 0);
     pose.liftTo(h);
     actions.setScale(1);
   }, [state.realScale]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -932,7 +914,7 @@ export default function App() {
     pose.realScale = state.realScale;
     // (at 1:1, as high as you were: the scale that would have shown you from there)
     if (last) {
-      goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG);
+      goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG, BODIES[last.body] ?? EARTH);
       if (Number.isFinite(last.pitch)) pose.pitch = Math.min(0.35, Math.max(-1.55, last.pitch * DEG)); // (the window's tilt; DesktopControls' limits)
     } else {
       goTo(20, 0, 2e-7); // (the whole globe while you're found)
@@ -992,28 +974,67 @@ export default function App() {
     searching.current?.abort();
     const abort = (searching.current = new AbortController());
     setSearch((s) => ({ ...s, status: SEARCH_FINDING, results: [] }));
-    searchPlaces(query, abort.signal).then(
-      (results) => !abort.signal.aborted && setSearch((s) => ({ ...s, status: results.length ? null : SEARCH_NONE, results })),
-      (e) => {
-        if (abort.signal.aborted) return;
-        setSearch((s) => ({ ...s, status: SEARCH_NONE, results: [] }));
-        setError(`Couldn't search for places: ${describe(e)}`);
-      },
-    );
+    // the Earth's places (Nominatim) and the Moon's (the IAU's names): the body you're at first, a few of the other's after
+    const atMoonNow = pose.body.id === 'moon';
+    Promise.allSettled([searchPlaces(query, abort.signal), searchMoon(query, atMoonNow ? 6 : 3)]).then(([earth, moon]) => {
+      if (abort.signal.aborted) return;
+      const earthFound = earth.status === 'fulfilled' ? earth.value.slice(0, atMoonNow ? 3 : 6).map((r) => ({ ...r, body: 'earth' })) : [];
+      const moonFound = moon.status === 'fulfilled' ? moon.value : [];
+      const results = atMoonNow ? [...moonFound, ...earthFound] : [...earthFound, ...moonFound];
+      setSearch((s) => ({ ...s, status: results.length ? null : SEARCH_NONE, results }));
+      if (!results.length && earth.status === 'rejected') setError(`Couldn't search for places: ${describe(earth.reason)}`);
+    });
   };
   /** Flies to a place found ({ lat, lon (degrees), km across }): high enough to see it whole. */
   const flyToFound = (found) => {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
+    if ((found.body ?? 'earth') !== pose.body.id) {
+      // (on the other body: flown there, as a double-click on it does)
+      pose.flight = new BodyFlight(pose, BODIES[found.body ?? 'earth'], found.lat * DEG, found.lon * DEG, inXR, START_PITCH);
+      return;
+    }
     flyToHeight(found.lat, found.lon, heightFor(found.km));
+  };
+  // Location → Saved Locations: views kept in this browser (savedLocations.js), and Save / Forget This Location
+  const [saved, setSaved] = useState(readSavedLocations);
+  const keepSaved = (list) => {
+    writeSavedLocations(list);
+    setSaved(list);
+  };
+  const saveHere = () => {
+    const view = pose.toJSON();
+    const at = formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
+    // (named by the address's first parts, the house number left out; on the Moon, or with none, by where it is)
+    const parts = pose.body.id === 'earth' && typeof address === 'string' ? address.split(',').map((p) => p.trim()).filter((p) => p && !/^\d/.test(p)) : [];
+    const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id === 'moon' ? `Moon, ${at}` : at;
+    keepSaved([{ ...view, name: uniqueName(name, saved) }, ...saved]);
+  };
+  const forgetSaved = (i) => keepSaved(saved.filter((_, k) => k !== i));
+  /** Flies back to saved view `s`: there, as high, facing and tilted as it was (on the other body, flown there as a double-click does). */
+  const flyToSaved = (s) => {
+    if (!s) return;
+    const body = BODIES[s.body] ?? EARTH;
+    if (body !== pose.body) {
+      pose.flight = new BodyFlight(pose, body, s.lat * DEG, s.lon * DEG, inXR, START_PITCH);
+      return;
+    }
+    const pitch = Number.isFinite(s.pitch) ? Math.min(0.35, Math.max(-1.55, s.pitch * DEG)) : null; // (DesktopControls' limits)
+    pose.flight = new Flight(pose.beneath, pose.clearance / pose.scale, { lat: s.lat * DEG, lon: s.lon * DEG }, s.height, pose.heading, Math.max(0.3, pose.head.y), {
+      radius: body.radius,
+      pitch: inXR ? null : pitch,
+      heading1: Number.isFinite(s.heading) ? s.heading * DEG : null,
+    });
   };
   /** Flies to (lat, lon) (degrees), `h1` m above the ground (see flight.js). */
   const flyToHeight = (lat, lon, h1) => {
     const h0 = pose.clearance / pose.scale;
-    // (ending a little short of it, so looking ahead and down as you do, it's in the middle of the view)
-    const to = behind(lat * DEG, lon * DEG, pose.heading, h1 / Math.tan(LOOK_DOWN));
-    pose.flight = new Flight(pose.beneath, h0, to, h1, pose.heading, Math.max(0.3, pose.head.y));
+    // (ending a little short of it, so looking ahead and down as you do, it's in the middle of the view: in the window, at the
+    // tilt you have, unless that's near level or up, when it eases to the usual; in XR, your head's own, taken as the usual)
+    const down = inXR ? LOOK_DOWN : -pose.pitch >= MIN_LAND_DOWN ? Math.min(-pose.pitch, MAX_LAND_DOWN) : LOOK_DOWN;
+    const aim = { lat: lat * DEG, lon: lon * DEG, down, ground: globeRef.current?.ground(pose).heightAt(lat * DEG, lon * DEG) ?? 0 };
+    pose.flight = new Flight(pose.beneath, h0, null, h1, pose.heading, Math.max(0.3, pose.head.y), { radius: pose.body.radius, pitch: inXR ? null : -down, aim });
   };
   /** Flies to (lat, lon) (degrees), ending at the height `scale` shows you from (as goTo's): My Location, IP Location. */
   const flyTo = (lat, lon, scale) => flyToHeight(lat, lon, Math.max(0.3, pose.head.y) / scale);
@@ -1023,7 +1044,7 @@ export default function App() {
     let asked = '';
     let abort = null;
     const look = () => {
-      if (pose.flight) return;
+      if (pose.flight || pose.body.id !== 'earth') return; // (no addresses on the Moon)
       const h = pose.clearance / pose.scale;
       const zoom = addressZoom(h);
       const step = Math.max(0.0005, h / 111000 / 3); // (degrees: a third of the height, along the ground)
@@ -1146,7 +1167,8 @@ export default function App() {
   }, [state.handheld, actions]);
 
   // who to credit for what's showing: in a well at the very foot of Options
-  const creditsWell = credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  const atMoon = where?.body === 'moon';
+  const creditsWell = atMoon ? moonCredits(state.terrain, state.locationMarkers) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
@@ -1154,15 +1176,32 @@ export default function App() {
     !where && state.locating ? 'Finding where you are…' : null,
     xrStatus,
   ];
+  // Stats' progress bar: tiles loaded (every kind) since loading last stood at 0, over those and the ones loading; full while none are
+  const loadBar = useRef({ base: 0 });
+  let loadShare = 1;
+  if (where?.stats?.tiles) {
+    const loading = where.stats.tiles.reduce((n, t) => n + (t.loading || 0), 0);
+    const done = where.stats.loadsDone ?? 0;
+    const bar = loadBar.current;
+    if (loading === 0 || done < bar.base) bar.base = done; // (a kind's count started again: from here)
+    const fresh = done - bar.base;
+    loadShare = loading === 0 ? 1 : fresh / (fresh + loading);
+  }
   // the well at the foot of Options: the stats (Display → Stats), or none
   const infoWell =
     state.stats && where
       ? [
-          ['Frame rate', `${fps ?? '–'} fps`],
-          ['Tiles', `${where.stats.drawn} drawn · ${where.stats.ready} loaded · ${where.stats.loading} loading`, 2],
-          ['Finest zoom', String(where.stats.deepest)],
+          ...perfRows(where.stats.perf), // (the frames: perf.js)
           ...(where.stats.wind ? [['Wind', where.stats.wind]] : []),
           ...(where.stats.rain ? [['Precipitation', where.stats.rain]] : []),
+          // (a row per kind of tile: Globe.tileStats)
+          ...where.stats.tiles.map((t) => [
+            t.name,
+            [t.drawn != null && `${t.drawn} drawn`, `${t.ready} loaded`, `${t.loading} loading`, t.deepest != null && `finest zoom ${t.deepest}`, t.extra].filter(Boolean).join(' · '),
+            2,
+          ]),
+          // (the tiles' progress, a bar the well's width: no name, no value; last)
+          ['', '', 1, loadShare],
         ]
       : [];
   // Location's well: where you are, how high, the address there, the imagery's date
@@ -1170,11 +1209,12 @@ export default function App() {
     ['Coordinate', where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'],
     ['Altitude', where ? heightLabel(where.clearance, where.scale) : '–'],
     // (two lines in XR: addresses are long)
-    ['Address', address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2],
-    ['Imagery', dataDate ?? IMAGERY[state.imagery].label],
+    ['Address', atMoon ? 'On the Moon' : address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2],
+    ['Imagery', atMoon ? 'LRO Camera mosaic (NASA)' : dataDate ?? IMAGERY[state.imagery].label],
   ];
 
-  const menuState = { ...state, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
+  const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale }, (BODIES[where?.body] ?? EARTH).radius);
+  const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
   const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone });
   const onSelect = (id) => {
     const slide = parseSlide(id);
@@ -1198,6 +1238,7 @@ export default function App() {
       else selectView('hmd');
     } else if (items.find((item) => item.id === id)?.group) actions.toggleGroup(id, items);
     else if (settingItems(items).find((item) => item.id === id)?.dropdown) actions.toggleDropdown(id, items);
+    else if (id === 'saveLocation') here >= 0 ? forgetSaved(here) : saveHere();
     else if (id === 'myLocation') findMe();
     else if (id === 'approximate') goBack();
     else if (id === SCALE_RESET) realSize();
@@ -1233,6 +1274,7 @@ export default function App() {
   };
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
+    else if (id === 'savedLocations') flyToSaved(saved[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
     else if (id === 'wind') actions.setMap({ wind: value });
     else if (id === 'clouds') actions.setMap({ clouds: value });

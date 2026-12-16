@@ -7,17 +7,27 @@ import * as THREE from 'three';
 // east, y from the north pole, z its levels; RGBA east, north, up (m/s) and
 // the air's temperature (°C).
 //
-// It's drawn as waves: thin wavy lines (ridges of 3D value noise, so no seams
-// or poles) carried along by the wind. The pattern's moved along the wind for
-// PERIOD_S, then started again where it was, two of them half a period apart,
-// each fading out as it's started again (a flow map's two phases), so it
-// flows without stretching; where in its period each place is is set by a
-// coarser noise, so the restarts don't all happen at once. Its size goes with
-// the viewer's height, in whole octaves (two blended), so it doesn't slide as
-// you climb (wind.js sets it each frame). The air's as opaque as the wind's
-// strong, coloured by its temperature.
+// It's drawn as streaks along the wind: noise smeared along its streamlines
+// (each height's streak map: see windStreaks.js), still, with brightness
+// running along them as the wind blows. The brightness is a sine (kept above
+// 0) of a smooth noise carried along by the wind, offset streak by streak (the
+// map's second channel): the noise is moved along the wind for PERIOD_S, then
+// started again where it was, two of them half a period apart, each fading
+// out as it's started again (a flow map's two phases), so it flows without
+// stretching; where in its period each place is is set by a coarser noise, so
+// the restarts don't all happen at once. Its size goes with the viewer's
+// height, in whole octaves (two blended), so it doesn't slide as you climb
+// (wind.js sets it each frame), and so its speed: the wind's, times wind.js's
+// multiplier. The air's as opaque as the wind's strong, coloured by its
+// temperature.
 
 export const PERIOD_S = 3;
+const PULSE_WAVES = 2; // the brightness' sine: periods across the carried noise's range...
+const PULSE_OFFSET = 3; // ...and across the streaks' offsets (so neighbours aren't in step)
+const PULSE_LOW = 0.4; // a streak's brightness at the sine's lowest (1 at its highest)
+const STREAK_EDGE = [0.25, 1]; // the streak map's values from no streak to a full one
+const VEIL = 0.08; // the air's opacity between the streaks (a share of the most)
+const COLOUR = 0.45; // how much of the temperature's colour shows (the rest grey, as bright)
 export const WIND_NIGHT = 0.2; // the air's light at night (lit by the Sun as the ground is, but kept in sight)
 
 const blank = new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1);
@@ -26,7 +36,7 @@ blank.needsUpdate = true;
 /** No wind (a still, 0 °C texel). */
 export const NO_WIND = blank;
 
-// The waves' noise, read from a texture rather than hashed per pixel (much
+// The noise (the streaks' and the brightness'), read from a texture rather than hashed per pixel (much
 // cheaper, on headsets above all): smooth 3D value noise with NOISE_CELLS
 // cells a side, wrapping, stored at NOISE_TEXELS texels a cell (so the GPU's linear
 // filter between texels doesn't show its corners).
@@ -106,12 +116,32 @@ export const windUniforms = {
   windNoiseTex: { value: NO_NOISE }, // (until makeWindNoise)
 };
 
+const blankStreaks = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+blankStreaks.needsUpdate = true;
+/** No streaks yet. */
+export const NO_STREAKS = blankStreaks;
+
+/** A streak map's uniforms (see windStreaks.js): the map, and the frame it's laid out in. */
+export function streakUniforms() {
+  return {
+    windStreakMap: { value: NO_STREAKS },
+    windStreakUp: { value: new THREE.Vector3(0, 0, 1) }, // its middle (unit, ECEF)...
+    windStreakEast: { value: new THREE.Vector3(1, 0, 0) }, // ...and the ways round it, u from east toward north
+    windStreakNorth: { value: new THREE.Vector3(0, 1, 0) },
+    windStreakRange: { value: new THREE.Vector2(1, 1) }, // its innermost ring (km from the middle), and ln(outermost / innermost)
+  };
+}
+// the ground's (the 10 m wind's), here so tileMaterial.js has it with the rest; the layers of air have their own
+Object.assign(windUniforms, streakUniforms());
+
+export const R_KM = 6371;
 const f = (x) => x.toFixed(3);
 
 /**
  * - windAt(uv, level): (east, north, up, °C) at uv (as cloudShared.js's: u east from -180 degrees, v south from the north pole)
- * - windWaves(pKm, flow, seed): the wave pattern at pKm (ECEF, km), `flow` the wind (ECEF, m/s): 0 to 1
- * - windLook(uv, level, ecef, seed): the air's colour (linear) and opacity there
+ * - windNoise(q): smooth value noise, a cell a unit, 0 to 1
+ * - windStreakAt(ecef): the streak map at ECEF `ecef` (m): (the streaks, 0 to 1; the streak's own offset)
+ * - windLook(uv, level, ecef, streak): the air's colour (linear) and opacity there, `streak` windStreakAt's
  */
 export const WIND_GLSL = /* glsl */ `
 precision highp sampler3D;
@@ -124,6 +154,11 @@ uniform float windBlend;
 uniform float windDrift;
 uniform float windGroundOn;
 uniform sampler3D windNoiseTex;
+uniform sampler2D windStreakMap;
+uniform vec3 windStreakUp;
+uniform vec3 windStreakEast;
+uniform vec3 windStreakNorth;
+uniform vec2 windStreakRange;
 vec4 windAt(vec2 uv, float level) {
   float s = uv.x - 0.5 + 0.5 / windGrid.x;
   float t = (uv.y * (windGrid.y - 1.0) + 0.5) / windGrid.y;
@@ -133,28 +168,33 @@ vec4 windAt(vec2 uv, float level) {
 float windNoise(vec3 q) {
   return texture(windNoiseTex, fract(q / ${NOISE_CELLS}.0)).r;
 }
-// thin lines along the noise's middle value
-float windRidge(vec3 q) {
-  return pow(1.0 - abs(2.0 * windNoise(q) - 1.0), 6.0);
+vec2 windStreakAt(vec3 ecef) {
+  vec3 dir = normalize(ecef);
+  float c = dot(dir, windStreakUp);
+  vec3 side = dir - c * windStreakUp;
+  float d = atan(length(side), c) * ${R_KM.toFixed(1)};
+  float around = atan(dot(side, windStreakNorth), dot(side, windStreakEast));
+  vec2 st = vec2(around / 6.2831853, log(max(d, windStreakRange.x) / windStreakRange.x) / windStreakRange.y);
+  return texture(windStreakMap, st).rg;
 }
-// one octave of the pattern, \`freq\` waves per km: its two phases, staggered by a noise of its own size
-float windOctave(vec3 pKm, vec3 flow, float seed, float freq) {
+// one octave of the brightness, \`freq\` per km: its two phases, staggered by a noise of its own size
+float windPulseOctave(vec3 pKm, vec3 flow, float seed, float freq) {
   float total = 0.0;
   float stagger = windNoise(pKm * freq * 0.15 + seed);
   for (int i = 0; i < 2; i++) {
     float t = fract(windTime / ${f(PERIOD_S)} + 0.5 * float(i) + stagger);
     vec3 q = pKm - flow * (windDrift * t * ${f(PERIOD_S)}) + seed;
-    total += (1.0 - abs(2.0 * t - 1.0)) * windRidge(q * freq);
+    total += (1.0 - abs(2.0 * t - 1.0)) * windNoise(q * freq);
   }
   return total;
 }
 // two octaves blended: each the same at its size whichever pair it's in, so nothing jumps as the pair moves on
 // (an octave not shown isn't worked out: wind.js keeps the blend at 0 or 1 most of the way through each octave)
-float windWaves(vec3 pKm, vec3 flow, float seed) {
-  float waves = 0.0;
-  if (windBlend < 1.0) waves += (1.0 - windBlend) * windOctave(pKm, flow, seed, windFreq);
-  if (windBlend > 0.0) waves += windBlend * windOctave(pKm, flow, seed, windFreq * 2.0);
-  return waves;
+float windPulse(vec3 pKm, vec3 flow, float seed) {
+  float pulse = 0.0;
+  if (windBlend < 1.0) pulse += (1.0 - windBlend) * windPulseOctave(pKm, flow, seed, windFreq);
+  if (windBlend > 0.0) pulse += windBlend * windPulseOctave(pKm, flow, seed, windFreq * 2.0);
+  return pulse;
 }
 // the air's temperature (°C): light blue cold, grey mild, orange warm (sRGB)
 vec3 windRamp(float c) {
@@ -166,17 +206,21 @@ vec3 windRamp(float c) {
   return mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.42, 0.12), clamp((c - 24.0) / 10.0, 0.0, 1.0));
 }
 // (rgb linear, a opacity) of the air at uv, \`level\`, ECEF \`ecef\` (m)
-vec4 windLook(vec2 uv, float level, vec3 ecef, float seed) {
+vec4 windLook(vec2 uv, float level, vec3 ecef, vec2 streak) {
   vec4 w = windAt(uv, level);
   float speed = length(w.xy);
   vec3 color = pow(windRamp(w.w), vec3(2.2));
+  color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, ${f(COLOUR)});
   float veil = smoothstep(1.0, 22.0, speed);
-  if (veil < 0.003) return vec4(color, 0.0); // (calm: no waves to work out)
+  if (veil < 0.003) return vec4(color, 0.0); // (calm: nothing more to work out)
   vec3 up = normalize(ecef);
   vec3 east = normalize(vec3(-up.y, up.x, 0.0) + vec3(1e-6, 0.0, 0.0));
   vec3 north = cross(up, east);
-  float waves = windWaves(ecef / 1000.0, east * w.x + north * w.y, seed);
-  // a faint veil where it blows, the waves brighter in it
-  return vec4(color, veil * (0.12 + 0.88 * waves));
+  float pulse = windPulse(ecef / 1000.0, east * w.x + north * w.y, level * 31.7);
+  // brightness running along the streaks: a sine of the carried noise, each streak at its own phase
+  float bright = 0.5 + 0.5 * sin(6.2831853 * (${f(PULSE_WAVES)} * pulse + ${f(PULSE_OFFSET)} * streak.y));
+  float lines = smoothstep(${f(STREAK_EDGE[0])}, ${f(STREAK_EDGE[1])}, streak.x);
+  // a faint veil where it blows, the streaks in it
+  return vec4(color, veil * (${f(VEIL)} + ${f(1 - VEIL)} * lines * mix(${f(PULSE_LOW)}, 1.0, bright)));
 }
 `;
