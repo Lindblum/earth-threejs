@@ -1,6 +1,6 @@
 // Options → Controls (threejs-ui, after grid-game-threejs's Controls guide): a drawing of the
-// input last touched, the mouse (with the keys beneath it), a gamepad or the two XR
-// controllers, each part that does something labelled with what it does, a leader line from
+// input last touched, the mouse (with the keys beneath it), a gamepad, a touch screen (a phone, its
+// gestures drawn on it) or the two XR controllers, each part that does something labelled with what it does, a leader line from
 // the label to the part. One SVG string, which the windowed panel shows as it is and the XR
 // panel draws onto its canvas (or rasterizes with the page), so the two look alike.
 //
@@ -8,6 +8,7 @@
 // are in its src/controls.js:
 //   { mk: { mouse: { left, middle, right, wheel, move }, keys: [{ keys: ['Space', '/', '→'], action }] },
 //     pad: { A, B, X, Y, LB, RB, LT, RT, view, start, L, L3, R, R3, dpad } or null (no gamepad controls),
+//     touch: { tap, doubleTap, hold, drag, pinch, twist, twoDrag, tilt } or null (none listed: the phone dimmed),
 //     xr: { left: { componentId: text }, right: { … } } (motion-controllers component ids, as the XR Control Guides') }
 // A text's "\n"s start new lines; each line wraps to its column.
 
@@ -15,15 +16,17 @@ const FONT = 'system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif
 const MEASURE_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 /** The inputs, as the Controls field names them. */
-export const INPUT_NAMES = { mk: 'Mouse / Keyboard', pad: 'Gamepad', xr: 'XR Controllers' };
+export const INPUT_NAMES = { mk: 'Mouse / Keyboard', touch: 'Touch Screen', pad: 'Gamepad', xr: 'XR Controllers' };
 
 // ---------------------------------------------------------------------------------------------
 // Which input was last touched: the mouse or keyboard (any press, the wheel, the mouse moved), a
 // gamepad (polled: a button pressed or a stick pushed past half way), or an XR controller (in a
 // session: entering it with tracked controllers, a trigger or a grip). Leaving XR goes back to
-// what was used before it. A touch screen counts as the mouse.
+// what was used before it. A touch is the touch screen (and, on a device with only touch, it's
+// what's shown to begin with).
 
-let current = 'mk';
+const touchOnly = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches;
+let current = touchOnly() ? 'touch' : 'mk';
 let beforeXR = 'mk';
 const listeners = new Set();
 let started = false;
@@ -34,7 +37,7 @@ function setInput(device) {
   for (const listener of listeners) listener();
 }
 
-/** 'mk' | 'pad' | 'xr': the input last touched (for useSyncExternalStore). */
+/** 'mk' | 'touch' | 'pad' | 'xr': the input last touched (for useSyncExternalStore). */
 export const getLastInput = () => current;
 
 /** Calls `listener` whenever the input last touched changes; returns the unsubscriber. */
@@ -48,7 +51,7 @@ function start() {
   if (started || typeof window === 'undefined') return;
   started = true;
   const desk = () => setInput('mk');
-  window.addEventListener('pointerdown', desk, true);
+  window.addEventListener('pointerdown', (e) => setInput(e.pointerType === 'touch' ? 'touch' : 'mk'), true);
   window.addEventListener('keydown', desk, true);
   window.addEventListener('wheel', desk, { capture: true, passive: true });
   window.addEventListener('pointermove', (e) => e.pointerType === 'mouse' && (e.movementX || e.movementY) && desk(), true);
@@ -322,6 +325,64 @@ function padGuide(pad) {
   return svgOf(device.body, device.top, device.bottom);
 }
 
+// --- a touch screen: a phone, each gesture drawn on its screen (fingers, and how they move) ---
+
+const PHONE_SHAPE = `<g>
+<rect ${SHAPE} x="114" y="10" width="72" height="146" rx="11"/>
+<rect fill="rgba(0,0,0,0.25)" stroke="${MUTED}" stroke-width="0.8" stroke-opacity="0.6" x="119" y="20" width="62" height="126" rx="4"/>
+<rect fill="${MUTED}" x="141" y="14" width="18" height="2.4" rx="1.2"/>
+</g>`;
+const FINGER = `fill="${INK}" fill-opacity="0.9" stroke="rgba(0,0,0,0.5)" stroke-width="0.6"`;
+const MOTION = `fill="none" stroke="${DOT}" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"`;
+const finger = (x, y) => `<circle ${FINGER} cx="${x}" cy="${y}" r="2.6"/>`;
+const ring = (x, y, r) => `<circle fill="none" stroke="${DOT}" stroke-width="0.9" cx="${x}" cy="${y}" r="${r}"/>`;
+/** An arrow from (x1, y1) to (x2, y2) (and back: `both`). */
+function arrow(x1, y1, x2, y2, both = false) {
+  const head = (xa, ya, xb, yb) => {
+    const a = Math.atan2(yb - ya, xb - xa);
+    const p = (da) => `${(xb - 2.6 * Math.cos(a + da)).toFixed(1)} ${(yb - 2.6 * Math.sin(a + da)).toFixed(1)}`;
+    return `M${p(0.55)} L${xb} ${yb} L${p(-0.55)}`;
+  };
+  return `<path ${MOTION} d="M${x1} ${y1} L${x2} ${y2} ${head(x1, y1, x2, y2)}${both ? ` ${head(x2, y2, x1, y1)}` : ''}"/>`;
+}
+const GESTURES = {
+  tap: (x, y) => finger(x, y) + ring(x, y, 5.5),
+  doubleTap: (x, y) => finger(x, y) + ring(x, y, 5) + ring(x, y, 7.8),
+  hold: (x, y) => `<circle fill="${DOT}" fill-opacity="0.25" cx="${x}" cy="${y}" r="7"/>` + finger(x, y),
+  drag: (x, y) => finger(x - 5, y + 4) + arrow(x - 2, y + 1.5, x + 7, y - 6),
+  pinch: (x, y) => finger(x - 2.6, y + 2.6) + finger(x + 2.6, y - 2.6) + arrow(x - 4.6, y + 4.6, x - 9, y + 9) + arrow(x + 4.6, y - 4.6, x + 9, y - 9),
+  twist: (x, y) =>
+    finger(x - 5, y) + finger(x + 5, y) +
+    `<path ${MOTION} d="M${x - 6.5} ${y - 4} A7.5 7.5 0 0 1 ${x + 3} ${y - 7.3} M${x + 6.5} ${y + 4} A7.5 7.5 0 0 1 ${x - 3} ${y + 7.3}"/>` +
+    arrow(x + 1, y - 7.5, x + 3.5, y - 7.1) + arrow(x - 1, y + 7.5, x - 3.5, y + 7.1),
+  twoDrag: (x, y) => finger(x - 6, y + 4) + finger(x - 1, y + 7) + arrow(x - 3.5, y + 1.5, x + 4, y - 4.5) + arrow(x + 1.5, y + 4.5, x + 9, y - 1.5),
+  tilt: (x, y) => finger(x - 4, y) + finger(x + 4, y) + arrow(x - 4, y - 3.5, x - 4, y - 9.5) + arrow(x + 4, y - 3.5, x + 4, y - 9.5) + arrow(x - 4, y + 3.5, x - 4, y + 9.5) + arrow(x + 4, y + 3.5, x + 4, y + 9.5),
+};
+// where each is drawn: one-finger gestures down the screen's left, two-finger ones down its right
+const TOUCH_SLOTS = [
+  { part: 'tap', x: 134, y: 38, side: 'left' },
+  { part: 'doubleTap', x: 134, y: 68, side: 'left' },
+  { part: 'hold', x: 134, y: 98, side: 'left' },
+  { part: 'drag', x: 134, y: 128, side: 'left' },
+  { part: 'pinch', x: 166, y: 38, side: 'right' },
+  { part: 'twist', x: 166, y: 68, side: 'right' },
+  { part: 'twoDrag', x: 166, y: 98, side: 'right' },
+  { part: 'tilt', x: 166, y: 128, side: 'right' },
+];
+
+function touchGuide(touch) {
+  if (!touch) {
+    const note = textLines(['No touch controls listed here.'], W / 2, 162, 'middle', { fill: MUTED });
+    return svgOf(`<g opacity="0.45">${PHONE_SHAPE}</g>${note}`, 4, 178);
+  }
+  const slots = TOUCH_SLOTS.filter((s) => touch[s.part]);
+  const glyphs = slots.map((s) => GESTURES[s.part](s.x, s.y)).join('');
+  // (the leader lines reach each gesture's outer edge, not its fingers)
+  const anchors = slots.map((s) => ({ ...s, x: s.side === 'left' ? s.x - 10 : s.x + 10 }));
+  const device = labelledDevice(PHONE_SHAPE + glyphs, anchors, touch, { minHeight: 162 });
+  return svgOf(device.body, device.top, device.bottom);
+}
+
 // --- the XR controllers: a pair, as held (left and right), from behind ---
 
 // the left controller; the right one is its mirror image (x → W - x)
@@ -374,12 +435,13 @@ function xrGuide(xr) {
 }
 
 /**
- * The guide for input `device` ('mk' | 'pad' | 'xr') from a project's `controls` (see the top of
+ * The guide for input `device` ('mk' | 'touch' | 'pad' | 'xr') from a project's `controls` (see the top of
  * this file): { svg, width, height } (viewBox units; the SVG's own size is that too).
  */
 export function controlsGuide(device, controls) {
   if (device === 'pad') return padGuide(controls.pad);
   if (device === 'xr') return xrGuide(controls.xr);
+  if (device === 'touch') return touchGuide(controls.touch ?? null);
   return mouseGuide(controls.mk ?? {});
 }
 

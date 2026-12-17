@@ -59,6 +59,15 @@ export const CONTROLS = {
       { keys: ['Backspace'], action: 'Mouse over a menu: back a level' },
     ],
   },
+  touch: {
+    tap: "Tap, Tile Status on: a tile's finer tiles asked for again",
+    doubleTap: 'Double tap the Moon / Earth: fly there',
+    drag: 'Drag: move over the Earth',
+    pinch: 'Pinch: scale, about the fingers',
+    twist: 'Twist: turn',
+    twoDrag: 'Two-finger drag: move over the Earth',
+    tilt: 'Two fingers side by side, up / down: tilt',
+  },
   pad: {
     L: `Fly the way you look
 (look down: come down)`,
@@ -76,9 +85,10 @@ export const CONTROLS = {
 /** The controls at Display → Scale: 1:1 (the world kept at real size: what scaled moves you instead), else CONTROLS. */
 export function controlsFor(realScale) {
   if (!realScale) return CONTROLS;
-  const { mk } = CONTROLS;
+  const { mk, touch } = CONTROLS;
   return {
     ...CONTROLS,
+    touch: { ...touch, pinch: 'Pinch: toward / away from the fingers' },
     mk: {
       mouse: { ...mk.mouse, wheel: `Toward / away from the ground
 in the middle of the view` },

@@ -137,6 +137,9 @@ const ORBIT_RATE = 0.005; // rad per px, dragged with the right button: round th
 const ORBIT_ELEVATION = { min: 0.03 }; // rad: the view swung no lower than this over the point taken
 const CLICK_PX = 5; // a press that moves less than this and...
 const CLICK_S = 0.4; // ...is let go within this is a click (Tile Status: a tile asked for again), not a drag
+const TAP_PX = 12; // a finger's tap may move this much
+const DOUBLE_TAP_S = 0.35; // a second tap within this...
+const DOUBLE_TAP_PX = 40; // ...and this near the first: a double tap (as a double-click)
 const KEY_SPEED = 1.5; // world m/s, standing; and...
 const KEY_PER_HEIGHT = 1; // ...this many times the height over the ground a second, higher up
 const KEY_TURN = 1.2; // rad/s
@@ -218,6 +221,8 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     let drag = null; // { mode: 'pan' | 'orbit' | 'look', id, point (ECEF: pan, the direction; orbit, the point), radius, x, y (the last) }
     let press = null; // a left press on the scene, until let go: { id, x, y, t, menu (Options was open) }
+    let lastTap = null; // a finger's last tap: { t, x, y }
+    let doubleTapAt = 0; // when a double tap last flew you (performance.now())
     const onDown = (e) => {
       if (gl.xr.isPresenting) return;
       const orbit = e.pointerType === 'mouse' && e.button === 2;
@@ -413,8 +418,19 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       if (p && e.pointerId === p.id) {
         press = null;
         // a click or tap (not a drag), with Display → Tile Status on: the tile asked for its next level of detail again
-        const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < CLICK_PX;
-        if (still && !p.menu && performance.now() - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus && pose.body.id === 'earth') globeRef.current.retryUnder(rayAt(e), pose);
+        const touch = e.pointerType === 'touch';
+        const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < (touch ? TAP_PX : CLICK_PX);
+        const now = performance.now();
+        if (still && !p.menu && now - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus && pose.body.id === 'earth') globeRef.current.retryUnder(rayAt(e), pose);
+        // a finger's double tap: as a double-click (some phones' browsers send none)
+        if (touch && still && now - p.t < CLICK_S * 1000) {
+          const t = lastTap;
+          if (t && now - t.t < DOUBLE_TAP_S * 1000 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < DOUBLE_TAP_PX) {
+            lastTap = null;
+            doubleTapAt = now;
+            onDoubleClick(e);
+          } else lastTap = { t: now, x: e.clientX, y: e.clientY };
+        }
       }
       if (!drag || e.pointerId !== drag.id) return;
       drag = null;
@@ -456,6 +472,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     // a double-click on the Moon (from the Earth) or the Earth (from the Moon): flown there
     const onDoubleClick = (e) => {
+      if (e.type === 'dblclick' && performance.now() - doubleTapAt < 1000) return; // (a double tap's, already taken)
       if (menuPointer.over) return;
       const hit = bodyUnderRay(pose, rayAt(e));
       if (hit) pose.flight = new BodyFlight(pose, hit.target, hit.lat, hit.lon, false, START_PITCH);
