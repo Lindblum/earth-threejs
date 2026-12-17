@@ -523,6 +523,10 @@ export class Globe {
 
   /** Map → Wind: 'off', 'surface' or 'all' (heights): the air and its waves (see wind.js) made, or taken away. */
   showWind(mode) {
+    if (this.wind && (mode === 'surface' || mode === 'all')) {
+      this.wind.setMode(mode); // (Surface ↔ All Heights: the ground's wind stays)
+      return;
+    }
     if (this.wind) {
       this.root.remove(this.wind.group);
       this.wind.dispose();

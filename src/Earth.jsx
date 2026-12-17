@@ -131,6 +131,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
 const EYE = 1.6; // m: the window's camera stands this high over the floor
 const PITCH = { min: -1.55, max: 0.35 }; // rad: looking down / up (the start: EarthPose's START_PITCH)
 const ZOOM_RATE = 0.0015; // per wheel unit
+const WHEEL_EASE_S = 0.09; // the wheel's zoom eased in: what's left of it shrinks by e this often
 const LOOK_RATE = 0.0025; // rad per px, dragged with the middle button
 const ORBIT_RATE = 0.005; // rad per px, dragged with the right button: round the point taken
 const ORBIT_ELEVATION = { min: 0.03 }; // rad: the view swung no lower than this over the point taken
@@ -189,6 +190,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
   if (import.meta.env.DEV) Object.assign(window, { __pitch: pitch, __viewCamera: camera }); // (for tests)
   const keys = useRef(new Set());
   const zoomRef = useRef(null); // (Scale 1:1: the keys' zoom moves you, as the wheel does)
+  const wheel = useRef({ log: 0, ecef: null, body: null, real: false }); // the wheel's zoom still to come (its log), about the point taken (the body's frame)
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -426,11 +428,13 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       if (gl.xr.isPresenting) return;
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
-      const factor = Math.exp(-e.deltaY * unit * ZOOM_RATE);
-      if (pose.realScale) return void zoomTo(centreHit()?.world, factor); // (Scale 1:1: toward the ground in the middle of the view)
-      const pivot = hitAt(e)?.world ?? centreHit()?.world ?? pose.anchor.clone();
-      pose.scaleAbout(pivot, factor);
-      onScale?.(pose.scale);
+      // (eased in over the next frames: see the frame below; a turn more adds to what's left)
+      const w = wheel.current;
+      if (w.body !== pose.body) w.log = 0;
+      w.log += -e.deltaY * unit * ZOOM_RATE;
+      w.body = pose.body;
+      w.real = pose.realScale; // (Scale 1:1: toward the ground in the middle of the view)
+      if (!w.real) w.ecef = (hitAt(e) ?? centreHit())?.ecef.clone() ?? null;
     };
     const onContext = (e) => e.preventDefault();
     const onKey = (e) => {
@@ -445,7 +449,11 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     const onBlur = () => keys.current.clear();
     // taking the controls ends a flight (see flight.js)
-    const land = () => (pose.flight = null);
+    const endFlight = () => (pose.flight = null);
+    const land = () => {
+      pose.flight = null;
+      wheel.current.log = 0; // (a press stops the wheel's zoom where it is)
+    };
     // a double-click on the Moon (from the Earth) or the Earth (from the Moon): flown there
     const onDoubleClick = (e) => {
       if (menuPointer.over) return;
@@ -454,7 +462,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     canvas.addEventListener('dblclick', onDoubleClick);
     canvas.addEventListener('pointerdown', land, true);
-    canvas.addEventListener('wheel', land, true);
+    canvas.addEventListener('wheel', endFlight, true);
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointerdown', touchDown);
     canvas.addEventListener('pointermove', onMove);
@@ -469,7 +477,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     return () => {
       canvas.removeEventListener('dblclick', onDoubleClick);
       canvas.removeEventListener('pointerdown', land, true);
-      canvas.removeEventListener('wheel', land, true);
+      canvas.removeEventListener('wheel', endFlight, true);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointerdown', touchDown);
       canvas.removeEventListener('pointermove', onMove);
@@ -507,6 +515,18 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       }
       if (turn.x) pose.turnAbout(camera.position, turn.x * KEY_TURN * dt); // (pushed right: turned right, as the XR right stick)
       if (turn.y) pitch.current = THREE.MathUtils.clamp(pitch.current + turn.y * PAD_PITCH * dt, PITCH.min, PITCH.max);
+    }
+    // the wheel's zoom, eased in
+    const w = wheel.current;
+    if (w.log && (pose.flight || w.body !== pose.body)) w.log = 0;
+    if (w.log) {
+      const step = Math.abs(w.log) < 1e-4 ? w.log : w.log * (1 - Math.exp(-dt / WHEEL_EASE_S));
+      w.log -= step;
+      if (w.real) zoomRef.current?.(Math.exp(step));
+      else {
+        pose.scaleAbout(w.ecef ? pose.toWorld(w.ecef) : pose.anchor.clone(), Math.exp(step));
+        onScale?.(pose.scale);
+      }
     }
     const k = keys.current;
     if (!k.size) return;

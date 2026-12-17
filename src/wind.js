@@ -109,18 +109,58 @@ export class Wind {
     makeWindNoise();
     this.ask = ask;
     this.cancel = cancel;
-    const levels = light ? WIND.levels.filter((l) => LIGHT_LEVELS.includes(l.name)) : WIND.levels;
-    this.levels = mode === 'all' ? levels : WIND.levels.slice(0, 1);
+    this.light = light;
+    this.renderer = renderer;
+    this.localGround = localGround;
+    this.allLevels = light ? WIND.levels.filter((l) => LIGHT_LEVELS.includes(l.name)) : WIND.levels;
     this.res = light ? '1p00' : '0p50';
-    this.heights = this.levels.map((l) => l.heightM ?? standardHeight(l.hPa));
     this.group = new THREE.Group();
     this.group.name = 'wind';
     const grid = light ? GRID.light : GRID.full;
     this.grid = radialGrid(grid.rings, grid.spokes); // (one, for every shell)
-    const shellVertex = vertexShader(grid.spokes);
-    const shellFragment = fragmentShader(light ? SHELL_OPACITY.light : SHELL_OPACITY.full);
+    this.shellVertex = vertexShader(grid.spokes);
+    this.shellFragment = fragmentShader(light ? SHELL_OPACITY.light : SHELL_OPACITY.full);
     this.radial = radialUniforms();
-    this.streaks = new WindStreaks(renderer, this.levels.length, this.heights, light);
+    this.build(this.levelsFor(mode));
+    this.status = 'Loading…';
+    this.ready = false;
+    this.load();
+    this.timer = setInterval(() => this.load(), WIND.refreshS * 1000);
+  }
+
+  /** The levels `mode` shows: the 10 m wind's alone, or every height's. */
+  levelsFor(mode) {
+    return mode === 'all' ? this.allLevels : WIND.levels.slice(0, 1);
+  }
+
+  /**
+   * Surface ↔ All Heights, without taking the wind away: the ground's wind stays as it is while the
+   * other levels' data loads; then the layers come (or go) with it.
+   */
+  setMode(mode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    if (mode !== 'all') for (const mesh of this.shells) mesh.visible = false; // (gone at once; the rest when the data's in)
+    if (this.job) {
+      this.cancel(this.job.id);
+      this.job = null;
+    }
+    this.load();
+  }
+
+  /** The streak maps and shells for `levels` (any before taken away). */
+  build(levels) {
+    for (const mesh of this.shells ?? []) {
+      this.group.remove(mesh);
+      mesh.material.dispose();
+    }
+    this.streaks?.dispose();
+    this.levels = levels;
+    this.heights = levels.map((l) => l.heightM ?? standardHeight(l.hPa));
+    this.streaks = new WindStreaks(this.renderer, levels.length, this.heights, this.light);
+    const localGround = this.localGround;
+    const shellVertex = this.shellVertex;
+    const shellFragment = this.shellFragment;
     // the shells: every level but the 10 m wind's (that's on the ground)
     this.shells = this.heights.slice(1).map((h, i) => {
       const material = new THREE.ShaderMaterial({
@@ -142,19 +182,18 @@ export class Wind {
       this.group.add(mesh);
       return mesh;
     });
-    this.status = 'Loading…';
-    this.ready = false;
-    this.load();
-    this.timer = setInterval(() => this.load(), WIND.refreshS * 1000);
   }
 
   load() {
     if (this.job) return;
-    this.job = this.ask({ type: 'wind', bucket: WIND.bucket, res: this.res, levels: this.levels, vertical: this.mode === 'all' });
-    this.job.promise.then(
+    const levels = this.levelsFor(this.mode);
+    const job = (this.job = this.ask({ type: 'wind', bucket: WIND.bucket, res: this.res, levels, vertical: this.mode === 'all' }));
+    job.promise.then(
       (data) => {
+        if (this.job !== job) return; // (a mode since changed: its own load's on the way)
         this.job = null;
         if (this.gone) return;
+        if (levels !== this.levels) this.build(levels); // (the new mode's layers, with its data)
         const texture = new THREE.Data3DTexture(data.texture, data.ni, data.nj, data.levels);
         texture.type = THREE.HalfFloatType;
         texture.format = THREE.RGBAFormat;
@@ -173,6 +212,7 @@ export class Wind {
         this.ready = true;
       },
       (e) => {
+        if (this.job !== job) return;
         this.job = null;
         if (e?.name === 'AbortError') return;
         this.status = 'Unavailable';
@@ -201,7 +241,7 @@ export class Wind {
     this.streaks.update(v, this.radial.surfReachKm.value);
     // the shells: from above, drawn upward; from below, downward (the nearer over the further)
     this.shells.forEach((mesh, i) => {
-      mesh.visible = true;
+      mesh.visible = this.mode === 'all';
       mesh.material.side = v.h > mesh.userData.heightM ? THREE.FrontSide : THREE.BackSide;
       mesh.renderOrder = EARTH_ORDER.clouds + 20 + (v.h > mesh.userData.heightM ? i : 2 * this.shells.length - i);
     });

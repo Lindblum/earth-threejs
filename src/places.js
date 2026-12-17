@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MERCATOR_MAX_LAT, angleDiff, geodeticToEcef, mercatorX, mercatorY, surfaceNormal } from './geo.js';
 import { BUILDINGS } from './sources.js';
 import { EARTH_ORDER } from './earthDepth.js';
+import { Storms } from './storms.js';
 
 // Map → Location Markers: the names of places (countries, cities, towns,
 // villages…), peaks (with their heights) and waters on the ground, from
@@ -57,10 +58,11 @@ const DPR = 2; // the labels' canvases, this many pixels to a screen pixel (shar
 
 // importance: its class's place in this order first, then its rank
 const ORDER = ['continent', 'country', 'state', 'province', 'ocean', 'city', 'sea', 'town', 'island', 'peak', 'volcano', 'lake', 'bay', 'strait', 'lagoon', 'village', 'suburb', 'quarter', 'hamlet', 'neighbourhood', 'isolated_dwelling'];
-const importance = (l) => (ORDER.includes(l.cls) ? ORDER.indexOf(l.cls) : ORDER.length) * 1000 + (l.capital === 2 ? -500 : 0) + (l.kind === 'peak' ? -Math.min(999, (l.ele ?? 0) / 10) : l.rank);
+const importance = (l) => l.kind === 'storm' ? -1e6 + l.rank : (ORDER.includes(l.cls) ? ORDER.indexOf(l.cls) : ORDER.length) * 1000 + (l.capital === 2 ? -500 : 0) + (l.kind === 'peak' ? -Math.min(999, (l.ele ?? 0) / 10) : l.rank);
 
 /** How a marker's drawn: its font (px), colour, dot or triangle, capitals. */
 function styleOf(l) {
+  if (l.kind === 'storm') return { font: '700 13px', color: l.ended ? '#c9b8c4' : '#ffc2d6', mark: 'storm', south: l.south };
   if (l.kind === 'water') return { font: `italic 500 ${['ocean', 'sea'].includes(l.cls) ? 14 : 12.5}px`, color: '#b9dcff', mark: null };
   if (l.kind === 'peak') return { font: '500 12px', color: '#f3e2c4', mark: 'peak' };
   if (['continent', 'country'].includes(l.cls)) return { font: '700 14px', color: '#ffffff', mark: null, caps: true };
@@ -105,6 +107,26 @@ export function makeMarker(l) {
     ctx.lineWidth = 1.5;
     ctx.fill();
     ctx.stroke();
+  } else if (style.mark === 'storm') {
+    // (the storm symbol: an eye and two arms, wound as storms there turn: anticlockwise north, clockwise south)
+    ctx.save();
+    ctx.translate(mx, cy);
+    if (!style.south) ctx.scale(-1, 1);
+    ctx.lineCap = 'round';
+    for (const [width, colour] of [[3.5, 'rgba(0, 0, 0, 0.75)'], [1.8, style.color]]) {
+      ctx.lineWidth = width;
+      ctx.strokeStyle = colour;
+      ctx.beginPath();
+      ctx.arc(0, 0, 2.2, 0, Math.PI * 2);
+      ctx.stroke();
+      for (const s of [1, -1]) {
+        ctx.beginPath();
+        ctx.moveTo(2.2 * s, 0);
+        ctx.quadraticCurveTo(2.4 * s, -5.4 * s, -3.2 * s, -5.4 * s);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
   } else if (style.mark === 'peak') {
     ctx.beginPath();
     ctx.moveTo(mx, cy - 4.5);
@@ -214,6 +236,12 @@ export class Places {
     this.sourcesKey = '';
     this.template = null;
     this.templateAsked = 0;
+    // named storms (storms.js): laid out with the places, before them, as one more tile's labels
+    this.stormTile = { z: 'storms', x: 0, y: 0, labels: [] };
+    this.storms = new Storms(() => {
+      this.stormTile.labels = this.storms.labels;
+      this.stormTile.x++; // (laid out again)
+    });
     // the flag font in: the countries drawn again, with their flags
     loadFlagFont().then((ok) => {
       if (!ok || this.gone) return;
@@ -275,6 +303,7 @@ export class Places {
           }
       }
     }
+    if (this.stormTile.labels.length) sources.add(this.stormTile);
     const sourcesKey = [...sources].map((t) => `${t.z}/${t.x}/${t.y}`).join(' ');
     if (sourcesKey !== this.sourcesKey || this.frame % LAYOUT_EVERY === 0) {
       this.sourcesKey = sourcesKey;
@@ -411,6 +440,7 @@ export class Places {
 
   dispose() {
     this.gone = true;
+    this.storms.dispose();
     for (const tile of this.tiles.values()) if (tile.jobId) this.cancel(tile.jobId);
     for (const m of this.markers.values()) if (m.sprite) this.freeSprite(m);
     this.markers.clear();

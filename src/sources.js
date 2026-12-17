@@ -193,6 +193,7 @@ export const BORDERS = {
 
 /** The countries' flags beside their names (Location Markers): Twemoji's, as a font (public/fonts). */
 const FLAGS_CREDIT = 'Flags: Twemoji (CC BY 4.0)';
+const STORMS_CREDIT = 'Storms: GDACS (UN, European Commission)';
 
 /** A credit line "Name: who" (or "Name © who") as a well's row: [name, who, 0 (as many lines as it takes)]. */
 const creditRow = (credit) => {
@@ -211,7 +212,7 @@ export function credits(imagery, terrain, clouds = false, nightLights = false, b
   const base = source ? [[source.group === 'map' ? 'Map' : 'Imagery', source.credit.replace(/^(Imagery|Map) (?=©)/, ''), 0]] : [];
   // (Buildings and Location Markers: both OpenFreeMap's tiles, one credit)
   const openFreeMap = buildings || markers ? BUILDINGS.credit.replace(/^Buildings/, buildings && markers ? 'Buildings, markers' : buildings ? 'Buildings' : 'Markers') : null;
-  const lines = [terrain ? ELEVATION.credit : null, openFreeMap, markers ? FLAGS_CREDIT : null, borders ? BORDERS.credit : null, clouds ? CLOUDS.credit : null, wind && rain ? WIND.credit.replace(/^Wind/, 'Wind, precipitation') : wind ? WIND.credit : rain ? RAIN.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null, ...extra];
+  const lines = [terrain ? ELEVATION.credit : null, openFreeMap, markers ? FLAGS_CREDIT : null, markers ? STORMS_CREDIT : null, borders ? BORDERS.credit : null, clouds ? CLOUDS.credit : null, wind && rain ? WIND.credit.replace(/^Wind/, 'Wind, precipitation') : wind ? WIND.credit : rain ? RAIN.credit : null, nightLights && imagery !== 'blackmarble' ? NIGHT_LIGHTS.credit : null, ...extra];
   return [...base, ...lines.filter(Boolean).map(creditRow)];
 }
 
