@@ -140,6 +140,9 @@ export const VIBRATION = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 }
 /** Accessibility → Text Size: a multiplier on the panels' text and icons, 75% to 200% (as in grid-game-threejs). */
 export const TEXT_SIZE = Object.freeze({ min: 0.75, max: 2, step: 0.25, default: 1 });
 
+/** Controls → Gyro Sensitivity: how far the view turns for a turn of the controller (as archery-threejs's). */
+export const GYRO_SENSITIVITY = Object.freeze({ min: 0.25, max: 3, step: 0.25, default: 1 });
+
 /** `value` within `spec` ({ min, max, step, default }), snapped to its steps. */
 export function snapToSlider(spec, value) {
   const n = value == null || value === '' ? NaN : Number(value); // (nothing saved: the default, not 0)
@@ -238,7 +241,7 @@ export function pickedChoice(items, pickId) {
  * icon, disabled?, title?, dropdown?, slider? }. `slider`: { min, max, step, value }. `dropdown`: { open, options: [{ id,
  * label, value, selected, icon?, disabled?, title? }] }, drawn with a chevron at the
  * far right and, when open, its options beneath. `env`: { passthroughAvailable,
- * views (available), phone, checking }.
+ * views (available), phone, checking, gyro: { supported, name, status } }.
  */
 export function menuItems(state, env) {
   const settings = settingsById(state, env);
@@ -249,15 +252,11 @@ export function menuItems(state, env) {
     icon,
     group: { open: state.groups.includes(id), items: ids.map((setting) => (Array.isArray(setting) ? { id: setting.join('+'), row: setting.map((s) => settings[s]) } : settings[setting])) },
   });
-  // Controls: no settings, but a drawing of what the input last touched does (controlsGuide.js)
+  // Controls: the gyro's settings, then a drawing of what the input last touched does (controlsGuide.js)
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
-  const controls = {
-    id: 'controls',
-    label: `Controls: ${INPUT_NAMES[input]}`,
-    icon: 'controls',
-    group: { open: controlsOpen, items: [], guide: controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null },
-  };
+  const controls = group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', ['gyroTurning', 'gyroSensitivity', 'findGyro']);
+  controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null;
   return [
     // (at the Moon, only what's there: its one imagery, none of the Earth's layers; Search finds the Moon's names, and the Earth's places)
     ...(state.body === 'moon'
@@ -289,7 +288,40 @@ function settingsById(state, env) {
   const inXRView = XR_VIEWS.includes(state.view);
   const search = state.search ?? { text: '', status: null, results: [] };
   const saved = state.saved ?? []; // (the saved locations' names)
+  const gyro = env.gyro ?? {}; // { supported (WebHID), name (the connected pad, or null), status }
+  const noWebHID = "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)";
   const items = [
+    // --- Controls: a gamepad's gyro turns and tilts the view, beside the right stick (gyro.js) ---
+    {
+      id: 'gyroTurning',
+      label: `Gyro Turning: ${gyro.name ? (state.gyroTurning ? 'On' : 'Off') : 'No Gyro Found'}`,
+      icon: state.gyroTurning && gyro.name ? 'gyroOn' : 'gyroOff',
+      disabled: !gyro.name || inXRView,
+      title: inXRView
+        ? 'Not in XR: the headset turns you there'
+        : gyro.name
+          ? 'Turning the controller turns the view (left / right) and tilts it (up / down), as well as the right stick'
+          : gyro.supported
+            ? 'No gyro found in a gamepad: Find Gyro Controller picks one (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
+            : noWebHID,
+    },
+    {
+      id: 'gyroSensitivity',
+      label: `Gyro Sensitivity: ${percent(state.gyroSensitivity)}`,
+      icon: 'gyroOn',
+      slider: { ...GYRO_SENSITIVITY, value: state.gyroSensitivity },
+      disabled: !gyro.name || inXRView,
+      title: gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
+    },
+    {
+      id: 'findGyro',
+      label: gyro.name ? `Gyro Controller: ${gyro.name}` : gyro.status ? `Find Gyro Controller: ${gyro.status}` : 'Find Gyro Controller',
+      icon: 'gyroOn',
+      disabled: !gyro.supported || inXRView,
+      title: gyro.supported
+        ? "Browsers don't pass a gamepad's gyro on: click here and pick the controller (PlayStation 4 or 5, Switch Pro) to read it directly. Once picked, it's found again by itself"
+        : noWebHID,
+    },
     {
       id: 'stereoDepth',
       label: `3D Depth: ${percent(state.stereoDepth)}`,
@@ -580,7 +612,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10 };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1 };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -601,6 +633,10 @@ function labelSets(env) {
   labels.add(`XR Resolution: ${percent(XR_RESOLUTION.max)} (on release)`);
   labels.add(`3D Depth: ${percent(STEREO_DEPTH.max)}`);
   labels.add(`3D Convergence: ${metres(STEREO_CONVERGENCE.max)}`);
+  labels.add('Gyro Turning: Off');
+  labels.add(`Gyro Sensitivity: ${percent(GYRO_SENSITIVITY.max)}`);
+  labels.add('Find Gyro Controller: No Gyro in It');
+  labels.add('Gyro Controller: PS4-Style Controller');
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   for (const mode of WIND_MODES) labels.add(`Wind: ${WIND_LABELS[mode]}`);
   for (const mode of CLOUD_MODES) labels.add(`Clouds: ${CLOUD_LABELS[mode]}`);

@@ -31,6 +31,11 @@ html, body, #root {
 
 canvas { display: block; touch-action: none; }
 
+/* a menu with the controls' focus (the gamepad stepping through Options): the rest of the window dimmed
+   25%, beneath the panels (it comes before them in the page), as in physics-sandbox-threejs */
+.menu-dim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); pointer-events: none; display: none; }
+.menu-dim.on { display: block; }
+
 /* Options, and the View panel beneath it, in the top-left corner */
 .hud-stack {
   position: fixed;

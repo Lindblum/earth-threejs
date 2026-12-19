@@ -146,6 +146,9 @@ const controllerGuideOff = recolour(gamepad).replace(
 </svg>`,
 );
 
+// Gyro Turning: a gamepad's outline with a turning arrow over it (archery-threejs's); struck through when off
+const gyro = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M7.2 11.2h9.6l3.84 1.44 1.92 5.2-2.4 2.4-4.32-2.6H8.16l-4.32 2.6-2.4-2.4 1.92-5.2ZM6 6.5a8.5 5 0 0 1 12 0M18 6.5l.4-2.6M18 6.5l-2.6-.2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 /** `svg` struck through, for an effect turned off. */
 // Constellations: four stars joined by a figure's lines
 const constellation = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -250,6 +253,8 @@ const ICONS = {
   vsyncOff,
   controllerGuideOn,
   controllerGuideOff,
+  gyroOn: gyro,
+  gyroOff: gyro.replace('</svg>', '<path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>'),
 };
 
 /** An icon as a standalone SVG in a fixed colour, for drawing onto a canvas. */

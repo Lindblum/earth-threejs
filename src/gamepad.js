@@ -1,9 +1,11 @@
 // The gamepad, windowed (a standard-mapping pad; not in XR, whose controllers aren't these):
 //   Start: Options open / closed.
 //   Options open: the D-pad and either stick step through it (up / down; left / right set a
-//     slider), A presses, B goes back a level, as the keys do (see menuNav, useMenuKeys in App.jsx).
+//     slider), A presses, B goes back a level (at the top, closes Options), as the keys do (see menuNav, useMenuKeys in App.jsx).
 //   Options closed: the left stick flies the way you look (up and down too), the right stick
-//     turns and tilts the view, LT (pulled further: faster) speeds you up, as an XR trigger does.
+//     turns and tilts the view; L3 (pressed) goes faster until the stick's let go, as Shift does;
+//     LT / RT zoom out / in (the world's scale: pulled further, faster), as F / R do.
+//     Controls → Gyro Turning: turning the pad itself turns and tilts the view too (gyro.js, gyroUse).
 // Browsers send no events for a pad's buttons: it's read each frame (DesktopControls, Earth.jsx).
 
 import { MENU_TOGGLE, menuNav } from './menu.js';
@@ -17,6 +19,8 @@ const REPEAT_EVERY = 0.11; // ...and then this often
 const A = 0;
 const B = 1;
 const LT = 6;
+const RT = 7;
+const L3 = 10;
 const START = 9;
 const UP = 12;
 const DOWN = 13;
@@ -26,24 +30,47 @@ const RIGHT = 15;
 /** A stick's tilt with the dead zone taken out (0 inside it, then 0 to 1). */
 const live = (v) => (Math.abs(v) < DEAD ? 0 : (Math.sign(v) * (Math.abs(v) - DEAD)) / (1 - DEAD));
 
+/** Controls → Gyro Turning, as App.jsx last drew it: { on (and a gyro found, windowed), sensitivity }. */
+export const gyroUse = { on: false, sensitivity: 1 };
+
 const held = {}; // action → seconds held (the steps')
 let was = []; // the buttons pressed last frame
+let sprint = false; // L3 pressed: faster, until the left stick's let go
 
-/** The first connected pad (standard mapping preferred), or null. */
-function firstPad() {
+let activeIndex = null; // the pad last used (its index in getGamepads())
+
+/** Whether a pad's being used: a button pressed, or a stick pushed past half way. */
+const inUse = (p) => p.buttons.some((b) => b.pressed) || p.axes.some((v) => Math.abs(v) > 0.5);
+
+/**
+ * The pad last used, or null. With more than one connected (an Xbox pad plugged in and a
+ * DualShock over Bluetooth, say), whichever was last touched works the controls; until one is,
+ * the first (standard mapping preferred).
+ */
+function activePad() {
   const pads = [...(navigator.getGamepads?.() ?? [])].filter((p) => p?.connected);
-  return pads.find((p) => p.mapping === 'standard') ?? pads[0] ?? null;
+  const used = pads.find((p) => p.index !== activeIndex && inUse(p));
+  if (used) {
+    activeIndex = used.index;
+    was = used.buttons.map((b) => b.pressed); // (its held buttons aren't fresh presses)
+  }
+  const current = pads.find((p) => p.index === activeIndex);
+  if (current) return current;
+  const first = pads.find((p) => p.mapping === 'standard') ?? pads[0] ?? null;
+  activeIndex = first?.index ?? null;
+  return first;
 }
 
 /**
  * Reads the pad for this frame (`dt` s): works the menu, and returns what moves you, or null
  * (no pad, or Options open): { move: { x (right), y (forward) }, turn: { x (right), y (up) },
- * boost (0 to 1: LT) }, sticks with their dead zones taken out.
+ * boost (L3: faster, 0 or 1), zoom (-1 to 1: RT in, LT out) }, sticks with their dead zones taken out.
  */
 export function readGamepad(dt) {
-  const pad = firstPad();
+  const pad = activePad();
   if (!pad) {
     was = [];
+    sprint = false;
     return null;
   }
   const pressed = pad.buttons.map((b) => b.pressed);
@@ -54,7 +81,7 @@ export function readGamepad(dt) {
   const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;
   if (menuNav.open) {
     if (down(A)) menuNav.act?.('press');
-    if (down(B)) menuNav.act?.('back');
+    if (down(B) && !menuNav.act?.('back')) menuNav.select?.(MENU_TOGGLE); // (at the top: closes Options)
     // steps: the D-pad, or a stick pushed far enough (whichever way it's pushed more)
     const stick = (x, y) => (Math.max(Math.abs(x), Math.abs(y)) < STEP_AT ? null : Math.abs(y) >= Math.abs(x) ? (y < 0 ? 'up' : 'down') : x < 0 ? 'left' : 'right');
     const sticks = [stick(lx, ly), stick(rx, ry)];
@@ -83,9 +110,13 @@ export function readGamepad(dt) {
     menuNav.act?.(dir, { release: true });
     delete held[dir];
   }
+  const move = { x: live(lx), y: -live(ly) };
+  if (down(L3)) sprint = true;
+  else if (!move.x && !move.y && !pressed[L3]) sprint = false; // (the stick let go: back to the usual speed)
   return {
-    move: { x: live(lx), y: -live(ly) },
+    move,
     turn: { x: live(rx), y: -live(ry) },
-    boost: pad.buttons[LT]?.value ?? 0,
+    boost: sprint ? 1 : 0,
+    zoom: (pad.buttons[RT]?.value ?? 0) - (pad.buttons[LT]?.value ?? 0),
   };
 }

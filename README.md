@@ -56,8 +56,8 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 
 | | Desktop | Gamepad | XR |
 | --- | --- | --- | --- |
-| Scale | Wheel; R / F (at Scale 1:1: toward / away from the ground in the middle of the view) | — | Both grips: hands apart or together (not at Scale 1:1) |
-| Move | Drag; WASD / arrows; Shift: faster | Left stick: fly the way you look (up and down too); LT: faster | Left stick, the way the controller points; faster when higher up, and with a trigger |
+| Scale | Wheel; R / F (at Scale 1:1: toward / away from the ground in the middle of the view) | RT / LT: in / out (pulled further, faster), as R / F | Both grips: hands apart or together (not at Scale 1:1) |
+| Move | Drag; WASD / arrows; Shift: faster | Left stick: fly the way you look (up and down too); L3: faster (till the stick's let go) | Left stick, the way the controller points; faster when higher up, and with a trigger |
 | Up / down | R / F | Left stick, looking up or down | Right stick up / down |
 | Turn | Right-drag: swing round the point under the mouse; middle-drag: look round on the spot; Q / E | Right stick left / right | Right stick left / right; or both grips |
 | Tilt | Right-drag up / down (lower toward the horizon / higher over the point, still looking at it); middle-drag up / down | Right stick up / down | Your head |

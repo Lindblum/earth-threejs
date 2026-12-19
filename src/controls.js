@@ -71,13 +71,15 @@ export const CONTROLS = {
   pad: {
     L: `Fly the way you look
 (look down: come down)`,
+    L3: 'Faster (till let go)',
     R: 'Turn; up / down: tilt',
-    LT: 'Pull: faster',
+    LT: 'Zoom out',
+    RT: 'Zoom in',
     start: 'Options',
     dpad: `In Options: step;
 ← / →: set a slider`,
     A: 'In Options: press',
-    B: 'In Options: back a level',
+    B: 'In Options: back a level / close',
   },
   xr: XR_CONTROLS,
 };

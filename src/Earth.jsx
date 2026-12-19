@@ -4,7 +4,8 @@ import { useXR } from '@react-three/xr';
 import * as THREE from 'three';
 import { Globe } from './Globe.js';
 import { menuNav, menuPointer } from './menu.js';
-import { readGamepad } from './gamepad.js';
+import { gyroUse, readGamepad } from './gamepad.js';
+import { takeGyro } from './gyro.js';
 import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
 import { useFramePerf } from './perf.js';
 import { MoonGlobe } from './moonGlobe.js';
@@ -144,7 +145,7 @@ const KEY_SPEED = 1.5; // world m/s, standing; and...
 const KEY_PER_HEIGHT = 1; // ...this many times the height over the ground a second, higher up
 const KEY_TURN = 1.2; // rad/s
 const KEY_ZOOM = 1.5; // per second, ×e
-const BOOST = 8; // Shift held, or the gamepad's LT pulled all the way: this many times faster (as an XR trigger: see Grab.jsx)
+const BOOST = 8; // Shift held, or the gamepad's L3 pressed: this many times faster (as an XR trigger: see Grab.jsx)
 const PAD_PITCH = 1.0; // rad/s: the gamepad's right stick, up / down, at full tilt
 const TOUCH_TILT_RATE = 0.006; // rad per px: two fingers dragged up / down together
 const TOUCH_DECIDE_PX = 8; // two fingers move this far (px, together) before the gesture is taken as a tilt or a pinch
@@ -516,11 +517,21 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     camera.position.set(0, EYE, 0);
     camera.rotation.set(pitch.current, 0, 0, 'YXZ');
     camera.updateMatrixWorld();
+    /** Zooms by `factor` about the ground at the view's centre (the keys' and the gamepad's; Scale 1:1: moves you instead, as the wheel does). */
+    const zoomCentre = (factor) => {
+      if (pose.realScale) return void zoomRef.current?.(factor);
+      _ndc.set(0, 0);
+      _ray.setFromCamera(_ndc, camera);
+      const pivot = globeRef.current?.ground(pose).raycast(_ray.ray, pose)?.world ?? pose.anchor.clone();
+      pose.scaleAbout(pivot, factor);
+      onScale?.(pose.scale);
+    };
     // the gamepad (see gamepad.js): Options, or flying the way you look
     const pad = readGamepad(dt);
     if (pad) {
       const { move, turn } = pad;
-      if (move.x || move.y || turn.x || turn.y) pose.flight = null; // (taking the controls ends a flight)
+      const zoom = Math.abs(pad.zoom) < 0.05 ? 0 : pad.zoom; // (a trigger resting not quite at 0)
+      if (move.x || move.y || turn.x || turn.y || zoom) pose.flight = null; // (taking the controls ends a flight)
       if (move.x || move.y) {
         const speed = Math.max(KEY_SPEED, KEY_PER_HEIGHT * pose.clearance) * (1 + (BOOST - 1) * pad.boost) * dt;
         const forward = camera.getWorldDirection(new THREE.Vector3());
@@ -532,6 +543,15 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       }
       if (turn.x) pose.turnAbout(camera.position, turn.x * KEY_TURN * dt); // (pushed right: turned right, as the XR right stick)
       if (turn.y) pitch.current = THREE.MathUtils.clamp(pitch.current + turn.y * PAD_PITCH * dt, PITCH.min, PITCH.max);
+      if (zoom) zoomCentre(Math.exp(zoom * KEY_ZOOM * (1 + (BOOST - 1) * pad.boost) * dt)); // (RT in, LT out, as R / F)
+    }
+    // Controls → Gyro Turning: the pad turned turns the view as far (× Gyro Sensitivity), beside the right stick;
+    // not in Options nor during a flight (a hand never holds quite still: it mustn't end one). Always taken, so turns don't pile up meanwhile.
+    const gyro = takeGyro();
+    if (gyroUse.on && !menuNav.open && !pose.flight && (gyro.yaw || gyro.pitch)) {
+      const k = gyroUse.sensitivity * THREE.MathUtils.DEG2RAD;
+      if (gyro.yaw) pose.turnAbout(camera.position, -gyro.yaw * k); // (gyro yaw +: turned left; turnAbout +: right, as the stick)
+      if (gyro.pitch) pitch.current = THREE.MathUtils.clamp(pitch.current + gyro.pitch * k, PITCH.min, PITCH.max);
     }
     // the wheel's zoom, eased in
     const w = wheel.current;
@@ -559,14 +579,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const turn = (held('KeyQ') ? 1 : 0) - (held('KeyE') ? 1 : 0);
     if (turn) pose.turnAbout(camera.position, turn * KEY_TURN * dt);
     const zoom = (held('KeyR', 'Equal', 'NumpadAdd') ? 1 : 0) - (held('KeyF', 'Minus', 'NumpadSubtract') ? 1 : 0);
-    if (zoom && pose.realScale) zoomRef.current?.(Math.exp(zoom * KEY_ZOOM * boost * dt));
-    else if (zoom) {
-      _ndc.set(0, 0);
-      _ray.setFromCamera(_ndc, camera);
-      const pivot = globeRef.current?.ground(pose).raycast(_ray.ray, pose)?.world ?? pose.anchor.clone();
-      pose.scaleAbout(pivot, Math.exp(zoom * KEY_ZOOM * boost * dt));
-      onScale?.(pose.scale);
-    }
+    if (zoom) zoomCentre(Math.exp(zoom * KEY_ZOOM * boost * dt));
   }, -1); // (before the Earth's frame, which keeps the head out of the ground: so it has the last word, however these remount)
 
   return null;

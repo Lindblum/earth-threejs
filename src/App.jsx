@@ -12,6 +12,8 @@ import { Stopped, rememberError, takeLastError } from './Recovery.jsx';
 import { setVibration } from './grip.js';
 import { initSound, playTick, setVolume, wakeSoundInXR } from './sound.js';
 import { readSetting, writeSetting } from './settings.js';
+import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './gyro.js';
+import { gyroUse } from './gamepad.js';
 import { EarthPose, START_PITCH } from './EarthPose.js';
 import { BODIES, EARTH } from './bodies.js';
 import { DEG, formatLatLon } from './geo.js';
@@ -20,6 +22,7 @@ import { clearTileCache } from './tileCache.js';
 import { approximateLocation, keepView, lastView, preciseLocation } from './location.js';
 import {
   DETAIL,
+  GYRO_SENSITIVITY,
   MENU_TOGGLE,
   PICK_PREFIX,
   SCALE_RESET,
@@ -125,6 +128,7 @@ const VSYNC_KEY = 'earth.vsync';
 const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
+const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
 /** Map settings: { imagery, terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
@@ -165,6 +169,12 @@ function loadAccessibility() {
   };
 }
 
+/** Controls: { gyroTurning, gyroSensitivity }. */
+function loadControls() {
+  const saved = loadSetting(CONTROLS_KEY, {}) ?? {};
+  return { gyroTurning: saved.gyroTurning === true, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, saved.gyroSensitivity) };
+}
+
 /** Where you start, and at what scale: 1:1,000 (a city in a room, standing a giant over it). */
 const START_SCALE = 1e-3;
 const LOOK_DOWN = 0.55; // rad: how far below the horizon a view's middle is (the window's starting pitch: see Earth.jsx)
@@ -182,6 +192,7 @@ function useViewerState() {
   const [dropdowns, setDropdowns] = useState([]);
   const [map, setMap] = useKept(MAP_KEY, loadMap());
   const [accessibility, setAccessibility] = useKept(ACCESSIBILITY_KEY, loadAccessibility());
+  const [controls, setControls] = useKept(CONTROLS_KEY, loadControls());
   useEffect(() => setVibration(accessibility.vibration), [accessibility.vibration]);
   useEffect(() => setVolume(accessibility.volume), [accessibility.volume]);
   const [vsync, setVSync] = useKept(VSYNC_KEY, loadSetting(VSYNC_KEY, true) !== false);
@@ -221,6 +232,8 @@ function useViewerState() {
 
   const actions = useMemo(
     () => ({
+      toggleGyroTurning: () => setControls((c) => ({ ...c, gyroTurning: !c.gyroTurning })),
+      setGyroSensitivity: (v) => setControls((c) => ({ ...c, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, v) })),
       setVibration: (v) => setAccessibility((a) => ({ ...a, vibration: snapToSlider(VIBRATION, v) })),
       setVolume: (v) => setAccessibility((a) => ({ ...a, volume: snapToSlider(VOLUME, v) })),
       setMap: (change) => setMap((m) => ({ ...m, ...change })),
@@ -283,6 +296,7 @@ function useViewerState() {
     groups,
     dropdowns,
     ...accessibility,
+    ...controls,
     ...stereo,
     textSizeDragged,
     vsync,
@@ -362,7 +376,7 @@ function useMenuKeys(selectRef) {
       e.preventDefault(); // (no scrolling, no native presses or slider steps, and the world doesn't move: see DesktopControls)
       act(action, { repeat: e.repeat });
     };
-    /** A step through the panel: 'up' | 'down' | 'left' | 'right' | 'press' | 'back' (`release`: let go; `repeat`: held). The keys' and the gamepad's (see menuNav). */
+    /** A step through the panel: 'up' | 'down' | 'left' | 'right' | 'press' | 'back' (`release`: let go; `repeat`: held). The keys' and the gamepad's (see menuNav). 'back' returns true if it went back a level (false: already at the top). */
     const act = (action, { repeat = false, release = false } = {}) => {
       if (release) {
         if (sliding && (action === 'left' || action === 'right')) {
@@ -414,9 +428,10 @@ function useMenuKeys(selectRef) {
         control.click();
       } else if (action === 'back') {
         const parent = control.closest('.menu-group, .menu-options')?.previousElementSibling;
-        if (!parent?.matches('button')) return;
+        if (!parent?.matches('button')) return false;
         parent.click();
         parent.focus({ focusVisible: true });
+        return true;
       }
     };
     menuNav.act = act;
@@ -835,6 +850,12 @@ export default function App() {
   const headset = useMemo(isHeadsetBrowser, []);
   const sessionActive = useSyncExternalStore(store.subscribe, getSessionActive);
   const input = useSyncExternalStore(subscribeLastInput, getLastInput); // (the input last touched: Options → Controls shows it)
+  // Controls → Gyro Turning: the pad picked before is found again by itself; Find Gyro Controller picks one (gyro.js)
+  const gyro = useSyncExternalStore(subscribeGyro, gyroName);
+  const [gyroStatus, setGyroStatus] = useState(null);
+  useEffect(() => {
+    restoreGyro();
+  }, []);
   const sessionMode = useSyncExternalStore(store.subscribe, getSessionMode);
   const domOverlay = useSyncExternalStore(store.subscribe, getDomOverlay);
   const inXR = sessionActive || viewerState.handheld;
@@ -1215,7 +1236,7 @@ export default function App() {
 
   const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale }, (BODIES[where?.body] ?? EARTH).radius);
   const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
-  const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone });
+  const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus } });
   const onSelect = (id) => {
     const slide = parseSlide(id);
     const typed = parseSearchText(id);
@@ -1259,12 +1280,23 @@ export default function App() {
     else if (id === 'tileStatus') actions.toggleTileStatus();
     else if (id === 'controllerGuide') actions.toggleControllerGuide();
     else if (id === 'vsync') actions.toggleVSync();
+    else if (id === 'gyroTurning') actions.toggleGyroTurning();
+    else if (id === 'findGyro') {
+      // (the browser's device picker: needs a click or a key, not a gamepad's press)
+      setGyroStatus(null);
+      requestGyro()
+        .then((found) => setGyroStatus(found === '' ? 'No Gyro in It' : null))
+        .catch(() => setGyroStatus('Not Found'));
+    }
   };
   selectRef.current = onSelect;
   menuNav.open = state.menuOpen && !inXR; // (the gamepad steps through Options while it's open: see gamepad.js)
+  gyroUse.on = state.gyroTurning && Boolean(gyro) && !inXR; // (DesktopControls reads it each frame)
+  gyroUse.sensitivity = state.gyroSensitivity;
   const slideTo = (id, value) => {
     if (id === 'textSize') actions.dragTextSize(value);
     else if (id === 'vibration') actions.setVibration(value);
+    else if (id === 'gyroSensitivity') actions.setGyroSensitivity(value);
     else if (id === 'volume') actions.setVolume(value);
     else if (id === 'detail') actions.setMap({ detail: snapToSlider(DETAIL, value) });
     else if (id === 'tileMemory') actions.setMap({ tileMemory: snapToSlider(TILE_MEMORY, value) });
@@ -1368,7 +1400,11 @@ export default function App() {
           </XROverlay>
         )
       ) : (
-        <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
+        <>
+          {/* a menu has the controls' focus (Options open to the gamepad): the rest of the window dims (threejs-ui) */}
+          <div className={`menu-dim${state.menuOpen && input === 'pad' ? ' on' : ''}`} aria-hidden="true" />
+          <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
+        </>
       )}
     </>
   );
