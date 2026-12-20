@@ -103,7 +103,7 @@ button {
   padding: 6px 10px;
   cursor: pointer;
 }
-button:hover { background: rgba(255, 255, 255, 0.16); }
+button:hover { background: rgba(90, 160, 255, 0.3); }
 
 /* options: equal-width grey buttons, one per setting, "icon  Name: Value" */
 .menu-items { display: flex; flex-direction: column; gap: var(--ui-gap); }
@@ -127,9 +127,7 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
   text-align: left;
   font-size: calc(14px * var(--text-scale));
 }
-.menu-btn:hover:not(:disabled),
-.menu-btn:focus-visible:not(:disabled),
-.menu-btn:has(input:focus-visible) { background: rgba(255, 255, 255, 0.2); border-color: rgba(255, 255, 255, 0.4); }
+.menu-btn:hover:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
 .menu-btn:disabled { opacity: 0.45; cursor: default; }
 .menu-btn .label { display: flex; flex: 1; gap: 18px; justify-content: space-between; min-width: 0; white-space: nowrap; line-height: 1.25; }
 .menu-btn .name { flex: none; }
@@ -218,9 +216,8 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
   text-align: left;
   font-size: calc(13.5px * var(--text-scale));
 }
-.menu-option:hover:not(:disabled),
-.menu-option:focus-visible:not(:disabled) { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.4); }
-.menu-option.selected { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.45); }
+.menu-option:hover:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-option.selected { background: rgba(90, 160, 255, 0.28); border-color: rgba(90, 160, 255, 0.7); } /* (the focus ring's blue, #5aa0ff: physics-sandbox's) */
 .menu-option:disabled { opacity: 0.45; cursor: default; }
 .menu-option .option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon { display: inline-flex; flex: none; align-items: center; line-height: 0; }
@@ -302,9 +299,11 @@ button:hover { background: rgba(255, 255, 255, 0.16); }
   align-items: flex-end;
 }
 
-/* lit by the keys (see useMenuKeys in App.jsx): as if pointed at, no browser ring */
+/* lit by the keys or the gamepad (see useMenuKeys): the browser's own ring off... */
 .hud button:focus-visible, .hud input[type='range']:focus-visible { outline: none; }
-.hud button.collapse:focus-visible { background: rgba(255, 255, 255, 0.2); }
+/* ...ringed in the focus blue, as physics-sandbox's gamepad lights one ([data-pad-focus]) */
+.hud button:focus-visible:not(:disabled),
+.menu-btn:has(input:focus-visible) { background: rgba(90, 160, 255, 0.42); border-color: rgba(90, 160, 255, 0.9); outline: 2px solid #5aa0ff; outline-offset: -2px; }
 
 /* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
 .controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; } /* (wider, its text would outgrow the menu's) */

@@ -34,7 +34,31 @@ let started = false;
 function setInput(device) {
   if (device === current) return;
   current = device;
+  hideArrow(device === 'pad');
   for (const listener of listeners) listener();
+}
+
+// The gamepad last touched: the mouse's arrow hidden, over everything (the canvas's own cursors too), till the mouse
+// is used again (threejs-ui, as physics-sandbox-threejs's App.jsx). A sheet over the page as well, as the browser
+// redraws the cursor only when the mouse moves or what's under it changes, not for a class alone.
+let hider = null;
+function hideArrow(on) {
+  if (typeof document === 'undefined' || !document.body) return;
+  if (!document.getElementById('no-cursor-style')) {
+    const style = document.createElement('style');
+    style.id = 'no-cursor-style';
+    style.textContent = '.no-cursor, .no-cursor * { cursor: none !important; }';
+    document.head.append(style);
+  }
+  document.documentElement.classList.toggle('no-cursor', on);
+  if (on && !hider) {
+    hider = document.createElement('div');
+    hider.style.cssText = 'position: fixed; inset: 0; z-index: 2147483647; cursor: none;';
+    document.body.append(hider);
+  } else if (!on && hider) {
+    hider.remove();
+    hider = null;
+  }
 }
 
 /** 'mk' | 'touch' | 'pad' | 'xr': the input last touched (for useSyncExternalStore). */
@@ -47,6 +71,12 @@ export function subscribeLastInput(listener) {
   return () => listeners.delete(listener);
 }
 
+const PAD_QUIET_S = 0.6; // s after a gamepad's last press or tilt in which the mouse moving doesn't count
+const PAD_TILT = 0.2; // a stick's tilt that counts as the pad in use (past its dead zone)
+const MOUSE_MOVE = 12; // px the mouse must move…
+const MOUSE_MOVE_S = 0.25; // …within this, to count
+let padAt = -Infinity; // when a gamepad was last in use (performance.now())
+
 function start() {
   if (started || typeof window === 'undefined') return;
   started = true;
@@ -54,12 +84,30 @@ function start() {
   window.addEventListener('pointerdown', (e) => setInput(e.pointerType === 'touch' ? 'touch' : 'mk'), true);
   window.addEventListener('keydown', desk, true);
   window.addEventListener('wheel', desk, { capture: true, passive: true });
-  window.addEventListener('pointermove', (e) => e.pointerType === 'mouse' && (e.movementX || e.movementY) && desk(), true);
+  // the mouse moved: only a real move (MOUSE_MOVE px within MOUSE_MOVE_S), and not while a gamepad's in use (PAD_QUIET_S
+  // since its last press or tilt): drivers that move the mouse from a pad's stick, touchpad or gyro (Steam Input,
+  // DS4Windows), and a mouse nudged on the desk, would bring the arrow back mid-game (physics-sandbox-threejs's)
+  let moved = 0;
+  let movedAt = 0;
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (e.pointerType !== 'mouse' || !(e.movementX || e.movementY)) return;
+      const now = performance.now();
+      if (now - padAt < PAD_QUIET_S * 1000) return;
+      if (now - movedAt > MOUSE_MOVE_S * 1000) moved = 0;
+      movedAt = now;
+      moved += Math.hypot(e.movementX, e.movementY);
+      if (moved >= MOUSE_MOVE) desk();
+    },
+    true,
+  );
   // gamepads send no events for their buttons: polled while one is connected (window frames
   // stop in an XR session, whose controllers aren't these gamepads anyway)
   let polling = false;
   const poll = () => {
     const pads = [...(navigator.getGamepads?.() ?? [])].filter(Boolean);
+    if (pads.some((p) => p.buttons.some((b) => b.pressed) || p.axes.some((a) => Math.abs(a) > PAD_TILT))) padAt = performance.now();
     if (pads.some((p) => p.buttons.some((b) => b.pressed) || p.axes.some((a) => Math.abs(a) > 0.5))) setInput('pad');
     polling = pads.length > 0;
     if (polling) requestAnimationFrame(poll);
@@ -465,3 +513,5 @@ export function guideImage(guide, width, onLoad) {
   if (!img.complete) img.addEventListener('load', onLoad, { once: true });
   return img;
 }
+
+start(); // (the input watched from the page's start: the arrow hidden for the gamepad even before Options → Controls is drawn)

@@ -418,7 +418,7 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
       let i = Math.max(0, list.findIndex((x) => x.key === f?.key && x.id === f?.id));
       const dy = step(hand, 'y', c.stick.y);
       if (dy) {
-        i = THREE.MathUtils.clamp(i + dy, 0, list.length - 1);
+        i = (i + dy + list.length) % list.length; // (round from the bottom to the top, and back)
         buzz(hand, PULSE.zone);
         stepped = true;
       }

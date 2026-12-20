@@ -327,7 +327,8 @@ function useKeyboard(actions) {
 // as a stick does in XR while its controller points at one. W / S or up /
 // down step through its buttons, settings and choices, starting at the one
 // under the mouse; A / D or left / right set a slider; Enter or Space presses
-// the one lit; Backspace goes up a level (closes its group or dropdown).
+// the one lit; Backspace goes up a level (closes its group or dropdown). Up from the
+// first goes round to the last, down from the last to the first.
 const MENU_KEYS = {
   KeyW: 'up',
   ArrowUp: 'up',
@@ -408,7 +409,7 @@ function useMenuKeys(selectRef) {
       }
       const control = list[at];
       if (action === 'up' || action === 'down') {
-        const next = list[Math.min(list.length - 1, Math.max(0, at + (action === 'up' ? -1 : 1)))];
+        const next = list[(at + (action === 'up' ? -1 : 1) + list.length) % list.length]; // (round from the bottom to the top, and back)
         if (next !== control) {
           next.focus({ focusVisible: true });
           next.scrollIntoView({ block: 'nearest' });
@@ -729,6 +730,13 @@ function Hud({ panels, onSelect, error, sbs, resizable }) {
   const [size, setSize] = useState(null);
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
+  // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
+  // (threejs-ui; the button's drawn anew as the panel opens, so the focus it had is gone). In 3D: SBS, the left eye's copy.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (panels[0].open && !wasOpen.current) panel.current?.querySelector('button.collapse')?.focus({ focusVisible: true });
+    wasOpen.current = panels[0].open;
+  }, [panels[0].open]);
   const panelProps = { panels, onSelect, error, size: resizable ? size : null, onResize: resizable ? setSize : null };
   if (!sbs) return <HudPanel {...panelProps} panelRef={panel} />;
   return (
