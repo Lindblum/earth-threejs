@@ -121,6 +121,10 @@ export function splitLabel(label) {
 export const PICK_PREFIX = 'pick:';
 export const SEARCH_FINDING = 'Finding…';
 export const SEARCH_NONE = 'Nothing Found';
+export const SEARCH_LISTENING = 'Listening…'; // (the microphone's on: a place said is searched for)
+export const SEARCH_UNHEARD = 'Nothing Heard';
+export const SEARCH_STATUSES = [SEARCH_FINDING, SEARCH_NONE, SEARCH_LISTENING, SEARCH_UNHEARD];
+export const SEARCH_VOICE = 'search:voice'; // the microphone button, beside the search field (windowed, where the browser recognizes speech)
 // the search field: its text as typed ("searchText:<text>"), and Enter
 const SEARCH_TEXT_PREFIX = 'searchText:';
 export const searchTextId = (text) => `${SEARCH_TEXT_PREFIX}${text}`;
@@ -255,7 +259,7 @@ export function menuItems(state, env) {
   // Controls: the gyro's settings, then a drawing of what the input last touched does (controlsGuide.js)
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
-  const controls = group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', ['gyroTurning', 'gyroSensitivity', 'findGyro']);
+  const controls = group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', ['gyroTurning', 'findGyro', 'gyroSensitivity']);
   controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null;
   return [
     // (at the Moon, only what's there: its one imagery, none of the Earth's layers; Search finds the Moon's names, and the Earth's places)
@@ -294,33 +298,35 @@ function settingsById(state, env) {
     // --- Controls: a gamepad's gyro turns and tilts the view, beside the right stick (gyro.js) ---
     {
       id: 'gyroTurning',
-      label: `Gyro Turning: ${gyro.name ? (state.gyroTurning ? 'On' : 'Off') : 'No Gyro Found'}`,
-      icon: state.gyroTurning && gyro.name ? 'gyroOn' : 'gyroOff',
-      disabled: !gyro.name || inXRView,
+      label: `Gyro Turning: ${state.gyroTurning ? 'On' : 'Off'}`,
+      icon: state.gyroTurning ? 'gyroOn' : 'gyroOff',
+      disabled: !gyro.supported || inXRView, // (on first, then Gyro Controller and Gyro Sensitivity)
       title: inXRView
         ? 'Not in XR: the headset turns you there'
         : gyro.name
           ? 'Turning the controller turns the view (left / right) and tilts it (up / down), as well as the right stick'
           : gyro.supported
-            ? 'No gyro found in a gamepad: Find Gyro Controller picks one (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
+            ? state.gyroTurning ? 'No gyro found yet: Gyro Controller picks one (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)' : 'Turn on, then Gyro Controller picks the gamepad (a PlayStation, PS4-style or Switch Pro controller; not one in Xbox mode)'
             : noWebHID,
+    },
+    {
+      id: 'findGyro',
+      label: gyro.name ? `Gyro Controller: ${gyro.name}` : gyro.status ? `Gyro Controller: ${gyro.status}` : 'Gyro Controller',
+      icon: 'gyroOn',
+      disabled: !gyro.supported || !state.gyroTurning || inXRView,
+      title: !state.gyroTurning && gyro.supported
+        ? 'Turn Gyro Turning on first'
+        : gyro.supported
+          ? "Browsers don't pass a gamepad's gyro on: click here and pick the controller (PlayStation 4 or 5, Switch Pro) to read it directly. Once picked, it's found again by itself"
+          : noWebHID,
     },
     {
       id: 'gyroSensitivity',
       label: `Gyro Sensitivity: ${percent(state.gyroSensitivity)}`,
       icon: 'gyroOn',
       slider: { ...GYRO_SENSITIVITY, value: state.gyroSensitivity },
-      disabled: !gyro.name || inXRView,
-      title: gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
-    },
-    {
-      id: 'findGyro',
-      label: gyro.name ? `Gyro Controller: ${gyro.name}` : gyro.status ? `Find Gyro Controller: ${gyro.status}` : 'Find Gyro Controller',
-      icon: 'gyroOn',
-      disabled: !gyro.supported || inXRView,
-      title: gyro.supported
-        ? "Browsers don't pass a gamepad's gyro on: click here and pick the controller (PlayStation 4 or 5, Switch Pro) to read it directly. Once picked, it's found again by itself"
-        : noWebHID,
+      disabled: !gyro.name || !state.gyroTurning || inXRView,
+      title: !state.gyroTurning ? 'Turn Gyro Turning on first' : gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
     },
     {
       id: 'stereoDepth',
@@ -346,12 +352,12 @@ function settingsById(state, env) {
       id: 'search',
       label: search.status ? `Search: ${search.status}` : search.text ? `Search: ${search.text}` : 'Search for a Place',
       icon: 'search',
-      search: { text: search.text, placeholder: 'Search for a Place' },
+      search: { text: search.text, placeholder: 'Search for a Place', voice: env.voice ? { listening: search.status === SEARCH_LISTENING } : null },
       // the places found: one to a row (their names are long); choosing one flies there
       dropdown: search.results.length
         ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
         : undefined,
-      title: 'Type a place and press Enter; choose one found to fly there. Finds the Earth’s places (OpenStreetMap) and the Moon’s names (the IAU’s: its seas, craters, mountains, landing sites), flying to the other one if need be',
+      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap) and the Moon’s names (the IAU’s: its seas, craters, mountains, landing sites), flying to the other one if need be',
     },
     // views kept in this browser (savedLocations.js): choosing one flies there
     {
@@ -627,6 +633,8 @@ function labelSets(env) {
   labels.add('Forget This Location');
   labels.add(`Search: ${SEARCH_FINDING}`);
   labels.add(`Search: ${SEARCH_NONE}`);
+  labels.add(`Search: ${SEARCH_LISTENING}`);
+  labels.add(`Search: ${SEARCH_UNHEARD}`);
   labels.add(`Text Size: ${percent(TEXT_SIZE.max)}`);
   labels.add(`Vibration: ${percent(VIBRATION.max)}`);
   labels.add(`Volume: ${percent(VOLUME.max)}`);
@@ -635,7 +643,7 @@ function labelSets(env) {
   labels.add(`3D Convergence: ${metres(STEREO_CONVERGENCE.max)}`);
   labels.add('Gyro Turning: Off');
   labels.add(`Gyro Sensitivity: ${percent(GYRO_SENSITIVITY.max)}`);
-  labels.add('Find Gyro Controller: No Gyro in It');
+  labels.add('Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
   for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   for (const mode of WIND_MODES) labels.add(`Wind: ${WIND_LABELS[mode]}`);

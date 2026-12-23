@@ -14,6 +14,7 @@ import { sunInWorld } from './SkyLayer.jsx';
 import { BodyFlight, bodyUnderRay } from './flight.js';
 import { sky } from './sky.js';
 import { START_PITCH } from './EarthPose.js';
+import { makePin, placePin } from './pin.js';
 
 // The globe in the scene: placed each frame by the Earth's pose (after the
 // controls have moved it), its tiles picked for the camera (the headset's in
@@ -60,6 +61,10 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     globe.moon = moon;
     const clear = depthClear();
     scene.add(clear);
+    // (Location → Search: the pin on the place chosen, see pin.js)
+    const pin = makePin();
+    scene.add(pin);
+    globe.pin = pin;
     globeRef.current = globe;
     if (import.meta.env.DEV) Object.assign(window, { __globe: globe, __moon: moon, __bodies: { MOON, EARTH }, __BodyFlight: BodyFlight, __bodyUnderRay: bodyUnderRay, __sky: sky, __THREE: THREE, __earthApart: earthApart, __camera: () => gl.xr.isPresenting ? gl.xr.getCamera() : null }); // (for tests)
     return () => {
@@ -67,6 +72,9 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
       scene.remove(moon.root);
       moon.dispose();
       scene.remove(clear);
+      scene.remove(pin);
+      pin.material.map.dispose();
+      pin.material.dispose();
       clear.geometry.dispose();
       clear.material.dispose();
       globe.dispose();
@@ -103,6 +111,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
       globe.update(camera, pose, eye || size.height * viewport.dpr);
       globe.captureGround(scene, pose);
     }
+    placePin(globe.pin, pose, ground);
 
     // near and far round what's to be seen
     const R = pose.body.radius;

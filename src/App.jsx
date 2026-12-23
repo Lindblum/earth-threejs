@@ -53,8 +53,12 @@ import {
   splitLabel,
   viewPanel,
   SEARCH_FINDING,
+  SEARCH_LISTENING,
   SEARCH_NONE,
+  SEARCH_STATUSES,
   SEARCH_SUBMIT,
+  SEARCH_UNHEARD,
+  SEARCH_VOICE,
   parseSearchText,
   searchTextId,
   WIND_MODES,
@@ -343,7 +347,7 @@ const MENU_KEYS = {
   Space: 'press',
   Backspace: 'back',
 };
-const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"], .hud input[type="search"]';
+const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"], .hud input[type="search"], .hud button.search-mic';
 
 /** The keys that move you work the panel under the mouse instead (see above); `selectRef`: ref to onSelect. */
 function useMenuKeys(selectRef) {
@@ -575,7 +579,22 @@ function MenuList({ items, onSelect }) {
                 if (e.key === 'Enter') onSelect(SEARCH_SUBMIT);
               }}
             />
-            {status === SEARCH_FINDING || status === SEARCH_NONE ? <span className="value">{status}</span> : null}
+            {SEARCH_STATUSES.includes(status) ? <span className="value">{status}</span> : null}
+            {item.search.voice && (
+              <button
+                type="button"
+                className={`search-mic${item.search.voice.listening ? ' listening' : ''}`}
+                title={item.search.voice.listening ? 'Stop listening' : 'Say a place to search for it'}
+                aria-label={item.search.voice.listening ? 'Stop listening' : 'Search by voice'}
+                aria-pressed={item.search.voice.listening}
+                onClick={(e) => {
+                  e.preventDefault(); // (not the field's: the label would focus it)
+                  onSelect(SEARCH_VOICE);
+                }}
+              >
+                <Icon name="microphone" />
+              </button>
+            )}
           </label>
           {open && (
             <div className="menu-options wide" role="listbox">
@@ -843,6 +862,9 @@ function heightLabel(clearance, scale) {
 }
 
 /** Frames a second, measured over the last second. */
+// the browser's speech recognition, where it has one (not Firefox's, nor a headset's browser)
+const SpeechRecognizer = typeof window !== 'undefined' ? (window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null) : null;
+
 export default function App() {
   const [viewerState, actions] = useViewerState();
   useKeyboard(actions);
@@ -858,7 +880,7 @@ export default function App() {
   const headset = useMemo(isHeadsetBrowser, []);
   const sessionActive = useSyncExternalStore(store.subscribe, getSessionActive);
   const input = useSyncExternalStore(subscribeLastInput, getLastInput); // (the input last touched: Options → Controls shows it)
-  // Controls → Gyro Turning: the pad picked before is found again by itself; Find Gyro Controller picks one (gyro.js)
+  // Controls → Gyro Turning: the pad picked before is found again by itself; Gyro Controller picks one (gyro.js)
   const gyro = useSyncExternalStore(subscribeGyro, gyroName);
   const [gyroStatus, setGyroStatus] = useState(null);
   useEffect(() => {
@@ -1014,11 +1036,48 @@ export default function App() {
       if (!results.length && earth.status === 'rejected') setError(`Couldn't search for places: ${describe(earth.reason)}`);
     });
   };
-  /** Flies to a place found ({ lat, lon (degrees), km across }): high enough to see it whole. */
+  // Location → Search by voice: the browser's speech recognition (Chrome, Edge, Safari; the audio may be sent to the browser maker's servers), the place said searched for
+  const listener = useRef(null);
+  const listen = () => {
+    if (listener.current) return listener.current.stop(); // (pressed again: what's been heard so far is searched for)
+    const rec = new SpeechRecognizer();
+    rec.lang = navigator.language || 'en-US';
+    rec.interimResults = true; // (the words shown in the field as they're heard)
+    rec.maxAlternatives = 1;
+    let heard = '';
+    rec.onresult = (e) => {
+      heard = [...e.results].map((r) => r[0].transcript).join('').trim();
+      setSearch((s) => ({ ...s, text: heard }));
+    };
+    rec.onerror = (e) => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') setError("Couldn't use the microphone: it isn't allowed for this page");
+      else if (e.error !== 'no-speech' && e.error !== 'aborted') setError(`Couldn't recognize speech: ${e.error}`);
+    };
+    rec.onend = () => {
+      listener.current = null;
+      if (heard) runSearchRef.current(heard);
+      else setSearch((s) => ({ ...s, status: s.status === SEARCH_LISTENING ? SEARCH_UNHEARD : s.status }));
+    };
+    searching.current?.abort();
+    setSearch((s) => ({ ...s, status: SEARCH_LISTENING, results: [] }));
+    listener.current = rec;
+    try {
+      rec.start();
+    } catch (e) {
+      listener.current = null;
+      setSearch((s) => ({ ...s, status: null }));
+      setError(`Couldn't start listening: ${describe(e)}`);
+    }
+  };
+  const runSearchRef = useRef(runSearch);
+  runSearchRef.current = runSearch;
+  useEffect(() => () => listener.current?.abort(), []);
+  /** Flies to a place found ({ lat, lon (degrees), km across }): high enough to see it whole; a red pin stood there (pin.js). */
   const flyToFound = (found) => {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
+    pose.pin = { body: found.body ?? 'earth', lat: found.lat * DEG, lon: found.lon * DEG };
     if ((found.body ?? 'earth') !== pose.body.id) {
       // (on the other body: flown there, as a double-click on it does)
       pose.flight = new BodyFlight(pose, BODIES[found.body ?? 'earth'], found.lat * DEG, found.lon * DEG, inXR, START_PITCH);
@@ -1244,7 +1303,7 @@ export default function App() {
 
   const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale }, (BODIES[where?.body] ?? EARTH).radius);
   const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
-  const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus } });
+  const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, voice: Boolean(SpeechRecognizer) });
   const onSelect = (id) => {
     const slide = parseSlide(id);
     const typed = parseSearchText(id);
@@ -1252,6 +1311,7 @@ export default function App() {
     if (!slide && !parseSlideEnd(id) && typed == null) playTick();
     if (typed != null) setSearch((s) => ({ ...s, text: typed, status: null }));
     else if (id === SEARCH_SUBMIT) runSearch(search.text);
+    else if (id === SEARCH_VOICE) listen();
     else if (id === 'search') searchField.current?.focus(); // (in XR: the headset's keyboard types into the hidden field)
     else if (slide) slideTo(slide.id, slide.value);
     else if (parseSlideEnd(id) === 'textSize') actions.commitTextSize();

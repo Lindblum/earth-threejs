@@ -189,6 +189,24 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 .menu-search input::placeholder { color: rgba(255, 255, 255, 0.6); }
 .menu-search .value { flex: none; color: var(--muted); }
 .menu-btn.menu-search:has(input:focus) { border-color: rgba(255, 255, 255, 0.4); }
+/* …and its microphone, at the right end: a place said is searched for (red while listening) */
+.menu-search .search-mic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: calc(var(--ui-icon) + 8px);
+  height: calc(var(--ui-icon) + 4px);
+  margin: -2px calc(var(--ui-pad-x) / -2) -2px 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.menu-search .search-mic:hover { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-search .search-mic.listening { color: #fff; background: rgba(229, 57, 53, 0.85); border-color: rgba(255, 120, 110, 0.9); animation: mic-pulse 1.2s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { background: rgba(229, 57, 53, 0.5); } }
 /* the places found: one to a row (long names) */
 .menu-options.wide { grid-template-columns: minmax(0, 1fr); }
 /* the hidden field the headset's keyboard types into, in XR: focusable, but out of sight */

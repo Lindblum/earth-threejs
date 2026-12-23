@@ -17,6 +17,7 @@ import mapPin from 'lineicons/assets/svgs/regular/map-pin-5.svg?raw';
 import locationArrow from 'lineicons/assets/svgs/regular/location-arrow-right.svg?raw';
 import searchPlus from 'lineicons/assets/svgs/regular/search-plus.svg?raw';
 import search from 'lineicons/assets/svgs/regular/search-1.svg?raw';
+import microphone from 'lineicons/assets/svgs/regular/microphone-1.svg?raw';
 import mountains from 'lineicons/assets/svgs/regular/mountains-2.svg?raw';
 import buildings from 'lineicons/assets/svgs/regular/buildings-1.svg?raw';
 import ruler from 'lineicons/assets/svgs/regular/ruler-1.svg?raw';
@@ -194,6 +195,7 @@ const ICONS = {
   bookmarkAdd: marked(recolour(bookmark), 'M12.5 6.75v5.5M9.75 9.5h5.5'),
   bookmarkRemove: marked(recolour(bookmark), 'M9.75 9.5h5.5'),
   search: recolour(search),
+  microphone: recolour(microphone),
   layers: recolour(layers),
   satellite,
   map,
