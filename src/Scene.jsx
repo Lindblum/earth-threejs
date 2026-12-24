@@ -179,15 +179,25 @@ function WindowMinimap({ pose, textSize, sbs, drawn }) {
   useEffect(() => {
     const squeeze = sbs === 'half' ? 0.5 : 1;
     const half = across / 2;
-    minimapView.at = (x, y) => {
+    const on = (x, y) => {
       if (sbs) x %= size.width / 2;
-      const [dx, dy] = [x / squeeze - corner.left - half, size.height - y - corner.bottom - half];
-      if (Math.hypot(dx, dy) > half) return null;
+      const at = { x: (x / squeeze - corner.left) / half - 1, y: (size.height - y - corner.bottom) / half - 1 }; // (-1 to 1 across it)
+      return Math.hypot(at.x, at.y) > 1 ? null : at;
+    };
+    const raycaster = new THREE.Raycaster();
+    minimapView.place = (x, y) => {
+      const at = on(x, y);
+      if (!at) return null;
+      raycaster.setFromCamera(at, own.camera);
+      return minimap.placeAt(raycaster.ray);
+    };
+    minimapView.at = (x, y) => {
+      if (!on(x, y)) return null;
       const r = (half / 1.06) * (minimap.radius / MINIMAP_RADIUS); // (the globe's own radius, px)
       return { x: 1 / (r * squeeze), y: 1 / r };
     };
-    return () => void (minimapView.at = null);
-  }, [minimap, across, corner, size.width, size.height, sbs]);
+    return () => void (minimapView.at = minimapView.place = null);
+  }, [own, minimap, across, corner, size.width, size.height, sbs]);
   // the panels stop above it
   useLayoutEffect(() => {
     document.documentElement.style.setProperty('--minimap-room', `${across + corner.bottom - 12 + MINIMAP_GAP}px`);

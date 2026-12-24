@@ -11,7 +11,7 @@ Tap twice: dock / undock
 Tap 3 times: menus here`;
 const TRIGGER = `Point and press a menu
 Pull while moving: faster
-At a world in the sky, pressed and let go: fly there`;
+At a world in the sky, or a place on the\nminimap, pressed and let go: fly there`;
 export const XR_CONTROLS = {
   left: {
     'xr-standard-trigger': TRIGGER,
@@ -23,7 +23,7 @@ Its menu pointed at: step through
 Press: this hand's menus / back
 Holding a menu: push / pull, roll`,
     'x-button': 'In menus: choose',
-    'y-button': 'In menus: back a level / close',
+    'y-button': 'Menu open: back a level / close',
   },
   right: {
     'xr-standard-trigger': TRIGGER,
@@ -35,14 +35,14 @@ Its menu pointed at: step through
 Press: this hand's menus / back
 Holding a menu: push / pull, roll`,
     'a-button': 'In menus: choose',
-    'b-button': 'In menus: back a level / close',
+    'b-button': 'Menu open: back a level / close',
   },
 };
 /** Each input's controls (see controlsGuide.js): no gamepad controls yet. */
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\n(on the sky: turn the view;\non the minimap: spin the world)\nClick a world in the sky:\nfly there\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
+      left: 'Drag: move over the Earth\n(on the sky: turn the view;\non the minimap: spin the world)\nClick a world in the sky:\nfly there\nClick the minimap: fly to that place\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
       middle: 'Drag: move over the Earth\n(on the sky: turn the view)',
       right: 'Drag: look round, on the spot\nShift + drag: spin the world\nround its centre',
       wheel: 'Scale, about the mouse',
@@ -60,7 +60,7 @@ export const CONTROLS = {
     ],
   },
   touch: {
-    tap: "Tap a world in the sky: fly there\nTile Status on, a tile: its finer tiles asked for again",
+    tap: "Tap a world in the sky, or a place on the minimap: fly there\nTile Status on, a tile: its finer tiles asked for again",
     drag: 'Drag: move over the world, or spin it from space\n(on the minimap: spin the world)',
     pinch: 'Pinch: scale, about the fingers',
     twist: 'Twist: turn',

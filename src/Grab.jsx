@@ -2,8 +2,8 @@ import { useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { pulse, readControllers } from './grip.js';
-import { focusables, parseSlide, slideEndId, slideId, stepCell } from './menu.js';
-import { bodyUnderRay, flightTo } from './flight.js';
+import { focusables, openLevel, parseSlide, slideEndId, slideId, stepCell } from './menu.js';
+import { bodyUnderRay, flightOnMap, flightTo } from './flight.js';
 import { SKY } from './bodies.js';
 import { skyNameAt } from './constellations.js';
 import { START_PITCH } from './EarthPose.js';
@@ -32,7 +32,8 @@ import { START_PITCH } from './EarthPose.js';
 // panel not docked there, the other controller's) steps through it: the lit
 // control starts at the one pointed at, up and down go through its buttons,
 // settings and choices (left and right set a slider), A / X presses the one
-// lit, B / Y goes up a level (at the top, closes the panel). Pressed in (L3 / R3), a stick steps through the
+// lit. B / Y, on either controller and wherever it points, closes the open menu
+// a level at a time (dropdown, group, then the panel). Pressed in (L3 / R3), a stick steps through the
 // panels docked on its controller wherever it points (its probe turns blue);
 // pressed again, back to moving.
 //
@@ -48,8 +49,8 @@ import { START_PITCH } from './EarthPose.js';
 // it (left / right).
 //
 // The minimap (Map → Minimap) docks, comes off and is held the same way, a globe
-// beside the panels' stack; it has nothing to press, so pointing at it leaves
-// the sticks alone.
+// beside the panels' stack; pointing at it leaves the sticks alone, and the
+// trigger, pressed and let go, flies you over the place there.
 //
 // Without controllers (gaze, phones) the menu stands at `home` instead, the
 // minimap to its left, and the View panel hides.
@@ -473,25 +474,34 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
         onSelect?.(item.id);
         buzz(hand, PULSE.grab);
       }
-      let lit = item;
-      if (pressedNow(hand, 'secondary') && item.parent) {
-        onSelect?.(item.parent);
-        lit = { key: item.key, id: item.parent };
-        buzz(hand, PULSE.detach);
-        stepped = true;
-      } else if (pressedNow(hand, 'secondary') && menus.current[item.key]?.open) {
-        // at the top level (or on the toggle): back closes the panel
-        const toggle = menus.current[item.key].toggle.id;
-        onSelect?.(toggle);
-        lit = { key: item.key, id: toggle };
-        buzz(hand, PULSE.detach);
-        stepped = true;
+      focus.current[hand] = { key: item.key, id: item.id };
+    }
+    // B / Y, on either controller, wherever it points: the open menu goes back a level (its innermost open
+    // dropdown or group closed), and with none open, closes
+    const back = HANDS.find((hand) => pressedNow(hand, 'secondary'));
+    if (back) {
+      const near = [pointing[back]?.key, focus.current[back]?.key, pointing[otherHand(back)]?.key]; // (the one pointed at or stepped through first)
+      const key = [...near, ...shownPanels()].find((k) => menus?.current[k]?.open);
+      if (key) {
+        const panel = menus.current[key];
+        const id = openLevel(panel) ?? panel.toggle.id;
+        onSelect?.(id);
+        buzz(back, PULSE.detach);
+        for (const hand of HANDS) {
+          if (focus.current[hand]?.key !== key) continue;
+          focus.current[hand] = { key, id }; // (its button lit)
+          stepped = true;
+        }
       }
-      focus.current[hand] = { key: lit.key, id: lit.id };
     }
     // a trigger pressed and let go (within PRESS_S), its ray on another world in the sky (flight.js bodyUnderRay), not on a panel: flown there
     // (or on a name in the sky, with no ground in front of it)
-    const flightAt = (ray) => {
+    // (or on a place on the minimap)
+    const flightAt = (ray, onMap) => {
+      if (onMap) {
+        const place = groupOf(MINIMAP)?.userData.placeAt(ray);
+        return place ? { place } : null;
+      }
       const body = bodyUnderRay(pose, ray);
       if (body) return body;
       const stars = (pose.body === SKY || !globeRef?.current?.ground(pose).raycast(ray, pose)) && skyNameAt(ray);
@@ -499,17 +509,17 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     };
     for (const hand of HANDS) {
       const c = controllers[hand];
-      if (!c || pointing[hand] || onMinimap[hand] || busy[hand] || pose.flight) {
+      if (!c || pointing[hand] || busy[hand] || pose.flight) {
         triggerAt.current[hand] = null;
         continue;
       }
-      if (pressedNow(hand, 'trigger')) triggerAt.current[hand] = flightAt(c.ray) ? now : null;
+      if (pressedNow(hand, 'trigger')) triggerAt.current[hand] = flightAt(c.ray, onMinimap[hand]) ? now : null;
       if (c.trigger || triggerAt.current[hand] == null) continue;
       const quick = now - triggerAt.current[hand] < PRESS_S;
       triggerAt.current[hand] = null;
-      const hit = quick && flightAt(c.ray);
+      const hit = quick && flightAt(c.ray, onMinimap[hand]);
       if (hit) {
-        pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, true, START_PITCH, hit.distance, hit.star);
+        pose.flight = hit.place ? flightOnMap(pose, hit.place, true, START_PITCH, (lat, lon) => globeRef?.current?.ground(pose).heightAt(lat, lon)) : flightTo(pose, hit.target, hit.lat, hit.lon, true, START_PITCH, hit.distance, hit.star);
         buzz(hand, PULSE.grab);
       }
     }

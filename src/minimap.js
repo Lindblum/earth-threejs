@@ -13,14 +13,16 @@ import { sky } from './sky.js';
 // Windowed, it's drawn over the view's bottom-left corner (WindowMinimap in Scene.jsx); in XR it's a thing in the hand,
 // docked and taken as the panels are (Grab.jsx), so its group has their userData.bounds.
 //
-// Windowed, it's dragged to go round the world (Earth.jsx's DesktopControls, by `minimapView`): both turn together.
+// Windowed, it's dragged to go round the world (Earth.jsx's DesktopControls, by `minimapView`): both turn together. A click on it, or in XR
+// the trigger, flies you to the place there (`placeAt`; flight.js's flightOnMap).
 
-/** Where it is in the window, while it's there: `at(x, y)` (CSS px in the canvas): on it, how far a px dragged turns it: { x, y } (rad); else null. */
-export const minimapView = { at: null };
+/** Where it is in the window, while it's there: `at(x, y)` (CSS px in the canvas): on it, how far a px dragged turns it: { x, y } (rad); else null. `place(x, y)`: the place there on it (Minimap.placeAt). */
+export const minimapView = { at: null, place: null };
 
 export const MINIMAP_RADIUS = 0.1; // m, in XR at its free size (docked, half that)
 const SHELL = 1.045; // its dark outline, in its radii
 const ACCENT = '#5aa0ff';
+const SUN_REACH = 0.12; // the Sun's dot is clicked within this, in its radii
 
 const _side = new THREE.Vector3();
 const _up = new THREE.Vector3();
@@ -30,6 +32,7 @@ const _q = new THREE.Quaternion();
 const _cam = new THREE.Quaternion();
 const _frame = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
+const _ray = new THREE.Ray();
 const _at = [0, 0, 0];
 
 /** An arrowhead in the xy plane, pointing up y, `k` times its size. */
@@ -48,6 +51,7 @@ export class Minimap {
     this.group = new THREE.Group();
     this.group.name = 'minimap';
     this.group.userData.bounds = { left: -MINIMAP_RADIUS, right: MINIMAP_RADIUS, top: MINIMAP_RADIUS, bottom: -MINIMAP_RADIUS, button: 0 };
+    this.group.userData.placeAt = (ray) => this.placeAt(ray);
     this.body = null;
     this.earth = null; // (the Earth's picture, once asked for)
     const none = () => {};
@@ -207,6 +211,30 @@ export class Minimap {
       placeRings(this.rings, this.turned.matrixWorld, sun);
       this.rings.matrix.identity(); // (it's the globe's child here, not the scene's)
     }
+  }
+
+  /**
+   * What `ray` (in the space its group's in) meets on it: { lat, lon } (rad) on the world, or in the sky (its far side, the one seen);
+   * { sun: true }, the Sun among the 3D stars; null: nothing.
+   */
+  placeAt(ray) {
+    const { body } = this;
+    if (!body) return null;
+    this.turned.updateWorldMatrix(true, false);
+    const own = _ray.copy(ray).applyMatrix4(_m.copy(this.turned.matrixWorld).invert());
+    if (this.sun.visible && own.distanceToPoint(_way.set(0, 0, 0)) < SUN_REACH) return { sun: true };
+    const flat = body === SKY ? 1 : 1 - (body.flattening ?? 0); // (a sphere, its poles drawn out)
+    own.origin.z /= flat;
+    own.direction.z /= flat;
+    const d2 = own.direction.lengthSq();
+    const b = own.origin.dot(own.direction) / d2;
+    const s = b * b - (own.origin.lengthSq() - 1) / d2;
+    const t = -b + (body === SKY ? 1 : -1) * Math.sqrt(s);
+    if (!(s >= 0 && t > 0)) return null;
+    const p = own.origin.addScaledVector(own.direction, t);
+    if (body === SKY) return { lat: Math.asin(THREE.MathUtils.clamp(p.z, -1, 1)), lon: Math.atan2(p.y, p.x) };
+    const { lat, lon } = body.toGeodetic(p.x * body.radius, p.y * body.radius, p.z * flat * body.radius);
+    return { lat, lon };
   }
 
   dispose() {

@@ -756,6 +756,30 @@ export function flightTo(pose, target, lat, lon, xr, startPitch, distance, star)
   return new BodyFlight(pose, target, lat, lon, xr, startPitch);
 }
 
+const LOOK_DOWN = 0.55; // rad: how far below the horizon a view's middle is (START_PITCH: see EarthPose.js)
+const LAND_DOWN = [0.17, 1.5]; // rad: a flight lands with the view's tilt you have if it looks down at least the first (else LOOK_DOWN), and at most the second (straight down: right over it)
+const PAST_EDGE = 0.3; // rad: ...and so far below the world's edge, high up, that it's the world in the middle of the view
+
+/**
+ * The flight over the world you're at to (lat, lon) (rad), ending `h1` m above the ground, a little short of it, so that looking
+ * ahead and down as you do, it's in the middle of the view: in the window, at the tilt you have, unless that's near level or up,
+ * when it eases to the usual; in XR, your head's own, taken as the usual. `ground`: its ground's height (m), if known.
+ */
+export function flightOver(pose, lat, lon, h1, xr, ground) {
+  const { radius } = pose.body;
+  const own = xr || -pose.pitch < LAND_DOWN[0] ? LOOK_DOWN : -pose.pitch;
+  const down = Math.min(LAND_DOWN[1], Math.max(own, Math.acos(radius / (radius + Math.max(0, h1))) + PAST_EDGE));
+  const aim = { lat, lon, down, ground: ground ?? 0 };
+  return new Flight(pose.beneath, pose.clearance / pose.scale, null, h1, pose.heading, Math.max(0.3, pose.head.y), { radius, pitch: xr ? null : -down, aim });
+}
+
+/** The flight to `place` picked on the minimap (Minimap.placeAt), as high as you are; in the Sky, to look that way. `groundAt(lat, lon)`: the ground's height (m), if known. */
+export function flightOnMap(pose, place, xr, startPitch, groundAt) {
+  if (place.sun) return flightTo(pose, SUN, null, null, xr, startPitch);
+  if (pose.body === SKY) return skyFlight(pose, { ...place, distance: pose.out ? 1 : pose.skyDistance }, xr);
+  return flightOver(pose, place.lat, place.lon, pose.clearance / pose.scale, xr, groundAt?.(place.lat, place.lon));
+}
+
 /** The camera's turn in the Earth's frame, tilted by `pitch` in the world that turn `Q` (the Earth's frame into it) gives. */
 const cameraIn = (Q, pitch) => Q.invert().multiply(_qb.setFromAxisAngle(X, pitch));
 /** The way a camera turned by `C` looks, into `out`. */

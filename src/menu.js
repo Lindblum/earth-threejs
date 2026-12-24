@@ -253,6 +253,18 @@ export function focusables(panel) {
   return out;
 }
 
+/** The innermost level open in `panel` (an open dropdown, else the open group it would be in): its button's id; null if there's none. */
+export function openLevel(panel) {
+  const within = (items) => {
+    for (const item of items) {
+      if (item.group?.open) return within(item.group.items) ?? item.id;
+      if (item.dropdown?.open) return item.id;
+    }
+    return null;
+  };
+  return within(panel.items);
+}
+
 /**
  * Where a step goes ('up' | 'down' | 'left' | 'right') from cell `at` of `cells` (top to bottom as drawn, each { row,
  * x }), as over a grid: up / down to the next row, the control there nearest across (round from the bottom to the top,

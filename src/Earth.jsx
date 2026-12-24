@@ -15,7 +15,7 @@ import { SkyWorld } from './skyWorld.js';
 import { noContextMenu } from './noContextMenu.js';
 import { SunGlobe } from './sunGlobe.js';
 import { skyNameAt, skyNames } from './constellations.js';
-import { BodyFlight, bodyUnderRay, facingPoint, flightTo } from './flight.js';
+import { BodyFlight, bodyUnderRay, facingPoint, flightOnMap, flightTo } from './flight.js';
 import { sky } from './sky.js';
 import { START_PITCH } from './EarthPose.js';
 import { apeWatch } from './apeMode.js';
@@ -244,7 +244,8 @@ function intersectSphere(o, d, radius) {
  * Out among the 3D stars there (Map → 3D Stars), a drag turns them round the Sun, or the star flown to, and the
  * wheel goes nearer or further from it.
  *
- * A drag that starts on the minimap (minimap.js), with any button or a finger, spins the world with it, as Orbit: Object does.
+ * A drag that starts on the minimap (minimap.js), with any button or a finger, spins the world with it, as Orbit: Object does;
+ * a click or tap on it flies you over the place there.
  *
  * At the Sky (bodies.js SKY: you're inside its ball of stars) they're the same: a drag moves the stars under
  * the pointer, the wheel goes toward the ones under it, or back to the middle; Q / E roll the view, and WASD
@@ -325,7 +326,8 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const onDown = (e) => {
       if (gl.xr.isPresenting) return;
       if (!drag && minimapAt(e)) {
-        // (whichever button; and no click on what's behind it)
+        // (whichever button; and no click on what's behind it: on the place there, with the left)
+        if (e.button === 0) press = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), minimap: true };
         drag = grabAt(e, e.pointerId);
         canvas.setPointerCapture(e.pointerId);
         canvas.style.cursor = CURSORS.orbit;
@@ -358,6 +360,11 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       drag = grabAt(e, e.pointerId);
       canvas.setPointerCapture(e.pointerId);
       canvas.style.cursor = CURSORS.pan;
+    };
+    /** The place on the minimap at `e` (Minimap.placeAt), or null. */
+    const placeOnMap = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return minimapView.place?.(e.clientX - r.left, e.clientY - r.top) ?? null;
     };
     /** Where a click at `e` would fly: { target, lat, lon } (another world; or a constellation, star or nebula, by its name, the ground not in front of it), or null. */
     const flightAt = (e) => {
@@ -561,14 +568,14 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         const touch = e.pointerType === 'touch';
         const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < (touch ? TAP_PX : CLICK_PX);
         const now = performance.now();
-        if (still && !p.menu && now - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus && pose.body.id === 'earth') globeRef.current.retryUnder(rayAt(e), pose);
+        if (still && !p.menu && !p.minimap && now - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus && pose.body.id === 'earth') globeRef.current.retryUnder(rayAt(e), pose);
         // on another world in the sky (the Moon, the Earth, a planet, a moon…), or a name in it: flown there
         if (still && !p.menu && !landed && !pose.flight && !menuPointer.over && now - p.t < CLICK_S * 1000) {
-          const hit = flightAt(e);
-          if (hit) {
-            pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, false, START_PITCH, hit.distance, hit.star);
-            flownAt = now;
-          }
+          const place = p.minimap ? placeOnMap(e) : null;
+          const hit = p.minimap ? null : flightAt(e);
+          if (place) pose.flight = flightOnMap(pose, place, false, START_PITCH, (lat, lon) => globeRef.current?.ground(pose).heightAt(lat, lon));
+          else if (hit) pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, false, START_PITCH, hit.distance, hit.star);
+          if (place || hit) flownAt = now;
         }
       }
       if (!drag || e.pointerId !== drag.id) return;

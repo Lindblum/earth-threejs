@@ -73,7 +73,7 @@ import {
 import { apeMode } from './apeMode.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
-import { Flight, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
+import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
 import { SKY_LY } from './EarthPose.js';
 import { searchWorlds } from './moonPlaces.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
@@ -198,9 +198,6 @@ function loadControls() {
 
 /** Where you start, and at what scale: 1:1,000 (a city in a room, standing a giant over it). */
 const START_SCALE = 1e-3;
-const LOOK_DOWN = 0.55; // rad: how far below the horizon a view's middle is (the window's starting pitch: see Earth.jsx)
-const MIN_LAND_DOWN = 0.17; // rad: a flight lands with the view's tilt you have if it looks down at least this much (else LOOK_DOWN)…
-const MAX_LAND_DOWN = 1.5; // …and at most this much (straight down: right over it)
 
 function useViewerState() {
   const [background, setBackground] = useState('skybox');
@@ -1255,12 +1252,7 @@ export default function App() {
   };
   /** Flies to (lat, lon) (degrees), `h1` m above the ground (see flight.js). */
   const flyToHeight = (lat, lon, h1) => {
-    const h0 = pose.clearance / pose.scale;
-    // (ending a little short of it, so looking ahead and down as you do, it's in the middle of the view: in the window, at the
-    // tilt you have, unless that's near level or up, when it eases to the usual; in XR, your head's own, taken as the usual)
-    const down = inXR ? LOOK_DOWN : -pose.pitch >= MIN_LAND_DOWN ? Math.min(-pose.pitch, MAX_LAND_DOWN) : LOOK_DOWN;
-    const aim = { lat: lat * DEG, lon: lon * DEG, down, ground: globeRef.current?.ground(pose).heightAt(lat * DEG, lon * DEG) ?? 0 };
-    pose.flight = new Flight(pose.beneath, h0, null, h1, pose.heading, Math.max(0.3, pose.head.y), { radius: pose.body.radius, pitch: inXR ? null : -down, aim });
+    pose.flight = flightOver(pose, lat * DEG, lon * DEG, h1, inXR, globeRef.current?.ground(pose).heightAt(lat * DEG, lon * DEG));
   };
   /** Flies to (lat, lon) (degrees), ending at the height `scale` shows you from (as goTo's): My Location, IP Location. */
   const flyTo = (lat, lon, scale) => flyToHeight(lat, lon, Math.max(0.3, pose.head.y) / scale);
