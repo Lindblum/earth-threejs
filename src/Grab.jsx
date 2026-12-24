@@ -2,8 +2,10 @@ import { useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { pulse, readControllers } from './grip.js';
-import { focusables, parseSlide, slideEndId, slideId } from './menu.js';
-import { BodyFlight, bodyUnderRay } from './flight.js';
+import { focusables, parseSlide, slideEndId, slideId, stepCell } from './menu.js';
+import { bodyUnderRay, flightTo } from './flight.js';
+import { SKY } from './bodies.js';
+import { skyNameAt } from './constellations.js';
 import { START_PITCH } from './EarthPose.js';
 
 // Touch controllers in XR: getting about the world, and the XR panels (as in
@@ -71,7 +73,7 @@ const DOCK_GAP = 0.008; // m between docked panels
 const DOCK_SCALE = 0.5; // docked, the panels are half their free size
 const DOCK_REACH = 0.12; // m: a held panel let go this near the other controller docks there
 const TOUCH_REACH = 0.03; // m: a grip this near a panel's face takes it
-const PRESS_S = 0.4; // a trigger pressed and let go within this, pointing at a world in the sky (the Moon, the Earth, a planet…): flown there (see flight.js BodyFlight); held longer, it's for going faster
+const PRESS_S = 0.4; // a trigger pressed and let go within this, pointing at a world in the sky (the Moon, the Earth, a planet…): flown there (see flight.js), or at a constellation's name; held longer, it's for going faster
 const GRIP_TAP_S = 0.3; // a grip pressed no longer than this is a tap...
 const GRIP_DOUBLE_TAP_S = 0.35; // ...and pressed again within this, a double tap (once more: a triple tap)
 const FLY_S = 0.4; // a panel docked from afar flies there
@@ -130,7 +132,7 @@ function rotationAbout(origin, axis, angle) {
  * `textSize`; `menus`: ref to the panels' templates, `onSelect(id)` their
  * buttons, `onFocus(lit)` what the sticks have lit in each.
  */
-export function useControllers({ origin, pose, onScale, panels, probes, home, homeScale, textSize, menus, onSelect, onFocus }) {
+export function useControllers({ globeRef, origin, pose, onScale, panels, probes, home, homeScale, textSize, menus, onSelect, onFocus }) {
   const gl = useThree((s) => s.gl);
   // hand -> { target: 'panel', key, offset, point, size, grow, zone } | { target: 'world' } | { target: 'none' }
   const grabs = useRef({});
@@ -408,7 +410,7 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
       // pointed at a panel: that one; else (pressed in) the ones docked here, or all
       const mine = DOCK_STACK.filter((key) => docks.current[key]?.on === hand && groupOf(key) && isShown(groupOf(key))).reverse();
       const keys = at ? [at.key] : mine.length ? mine : shownPanels();
-      const list = keys.flatMap((key) => (menus?.current[key] ? focusables(menus.current[key]).map((f) => ({ ...f, key })) : []));
+      const list = keys.flatMap((key) => (menus?.current[key] ? focusables(menus.current[key]).map((f) => ({ ...f, key, row: `${key}:${f.row}` })) : []));
       if (!list.length) continue;
       // the ray moved onto another control: that one's lit, and the stick goes on from there
       const ray = at?.id != null ? `${at.key}:${at.id}` : null;
@@ -418,12 +420,21 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
       let i = Math.max(0, list.findIndex((x) => x.key === f?.key && x.id === f?.id));
       const dy = step(hand, 'y', c.stick.y);
       if (dy) {
-        i = (i + dy + list.length) % list.length; // (round from the bottom to the top, and back)
+        i = stepCell(list, i, dy < 0 ? 'up' : 'down'); // (round from the bottom to the top, and back)
         buzz(hand, PULSE.zone);
         stepped = true;
       }
-      const item = list[i];
       const dx = step(hand, 'x', c.stick.x);
+      if (dx && !list[i].slider) {
+        // (choices two to a row, and buttons side by side: across)
+        const to = stepCell(list, i, dx < 0 ? 'left' : 'right');
+        if (to !== i) {
+          i = to;
+          buzz(hand, PULSE.zone);
+          stepped = true;
+        }
+      }
+      const item = list[i];
       if (dx && item.slider) {
         const { min, max, step: by, value } = item.slider;
         const v = THREE.MathUtils.clamp(+(value + dx * by).toFixed(4), min, max);
@@ -458,19 +469,26 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
       focus.current[hand] = { key: lit.key, id: lit.id };
     }
     // a trigger pressed and let go (within PRESS_S), its ray on another world in the sky (flight.js bodyUnderRay), not on a panel: flown there
+    // (or on a name in the sky, with no ground in front of it)
+    const flightAt = (ray) => {
+      const body = bodyUnderRay(pose, ray);
+      if (body) return body;
+      const stars = (pose.body === SKY || !globeRef?.current?.ground(pose).raycast(ray, pose)) && skyNameAt(ray);
+      return stars ? { target: SKY, ...stars } : null;
+    };
     for (const hand of HANDS) {
       const c = controllers[hand];
       if (!c || pointing[hand] || busy[hand] || pose.flight) {
         triggerAt.current[hand] = null;
         continue;
       }
-      if (pressedNow(hand, 'trigger')) triggerAt.current[hand] = bodyUnderRay(pose, c.ray) ? now : null;
+      if (pressedNow(hand, 'trigger')) triggerAt.current[hand] = flightAt(c.ray) ? now : null;
       if (c.trigger || triggerAt.current[hand] == null) continue;
       const quick = now - triggerAt.current[hand] < PRESS_S;
       triggerAt.current[hand] = null;
-      const hit = quick && bodyUnderRay(pose, c.ray);
+      const hit = quick && flightAt(c.ray);
       if (hit) {
-        pose.flight = new BodyFlight(pose, hit.target, hit.lat, hit.lon, true, START_PITCH);
+        pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, true, START_PITCH, hit.distance);
         buzz(hand, PULSE.grab);
       }
     }
@@ -508,7 +526,7 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
     } else if (rightFree && rc.stick.x) {
       // turning about the line from the Earth's centre up through the head (pushed right: turned right)
       gl.xr.getCamera().getWorldPosition(_pos);
-      const axis = _axis.copy(_pos).sub(pose.centre(_centre));
+      const axis = pose.body === SKY ? _axis.set(0, 1, 0) : _axis.copy(_pos).sub(pose.centre(_centre));
       if (axis.lengthSq() > 1e-12) pose.turnAboutAxis(_pos, axis.normalize(), rc.stick.x * TURN_SPEED * dt);
     }
 

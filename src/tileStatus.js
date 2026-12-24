@@ -18,6 +18,9 @@ import { WGS84_A, geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.
 // colour and further in from the edge (they share the ground's grid), with
 // the same running stretch while a tile loads.
 //
+// The Sky Map's tiles have theirs too (skyMap.js), on the sky's ball seen from inside: drawn with the
+// sky, at infinity, so the ground goes over them.
+//
 // Its vertices are kept relative to the viewer (ECEF), so near ones are
 // precise in 32-bit floats; the mesh is a child of the Globe's root.
 
@@ -98,14 +101,15 @@ function facing(p, viewer) {
 }
 
 export class TileStatus {
-  /** `order`: its renderOrder (after its body and the depth clear, before the hands and panels). */
-  constructor(order = -45) {
+  /** `order`: its renderOrder (after its body and the depth clear, before the hands and panels); `sky`: at infinity. */
+  constructor(order = -45, sky = false) {
     this.capacity = 0;
     this.geometry = new THREE.BufferGeometry();
     this.material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false });
     // (seen from the front only: where the ground faces away from the viewer, over the horizon or seen from beneath, none drawn)
     this.material.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader.replace('void main() {', 'attribute float facing;\nvarying float vFacing;\nvoid main() {\n  vFacing = facing;');
+      if (sky) shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', 'gl_Position.z = gl_Position.w * 0.999999;');
       shader.fragmentShader = shader.fragmentShader.replace('void main() {', 'varying float vFacing;\nvoid main() {\n  if (vFacing > 0.0) discard;');
     };
     this.mesh = new THREE.Mesh(this.geometry, this.material);
@@ -153,8 +157,8 @@ export class TileStatus {
     if (this.count + 1 > this.capacity) this.grow(this.capacity * 2);
     const viewer = this.viewer;
     // (all of it facing away from the viewer, its middle and corners: over the horizon, or seen from beneath)
-    let away = true;
-    for (const [u, v] of CHECKS) {
+    let away = !shape.inside; // (`inside`: a ball seen from in it, all of it facing you)
+    if (away) for (const [u, v] of CHECKS) {
       shape.point(node, u, v, 0, _p);
       if (facing(_p, viewer) <= 0) {
         away = false;
@@ -184,7 +188,7 @@ export class TileStatus {
     const at = (s, k) => {
       const [u, v] = perimeter(s, k, _q);
       shape.point(node, u, v, lift, _p);
-      return [_p[0] - viewer.x, _p[1] - viewer.y, _p[2] - viewer.z, facing(_p, viewer)];
+      return [_p[0] - viewer.x, _p[1] - viewer.y, _p[2] - viewer.z, shape.inside ? -1 : facing(_p, viewer)];
     };
     // a ribbon from s0 to s1 round the perimeter, a quad a step (at the side steps between, so it bends round corners)
     const ribbon = (s0, s1, c, w = WIDTH) => {

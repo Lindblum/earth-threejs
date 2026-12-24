@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { surfaceNormal } from './geo.js';
-import { EARTH, turnFromEcef } from './bodies.js';
+import { EARTH, SKY, turnFromEcef } from './bodies.js';
 
 // Where the Earth is in the world. The viewer stays put (the XR origin is
 // never moved or scaled); the Earth moves, turns and scales round them, so
@@ -27,6 +27,13 @@ import { EARTH, turnFromEcef } from './bodies.js';
 // ground's up is always theirs, and it's the ground beneath them that's
 // followed as finer heights load.
 
+//
+// At the Sky (bodies.js SKY) you're inside it: a ball of stars, its wall at 1 from its middle, `eye`
+// where you are in it. It's drawn SKY_SIZE across the world, so nothing a head does shows against it.
+// There's no ground nor up there: moving takes you through it (fly), zooming toward its wall and back
+// to its middle, turning turns it round you, and nothing's levelled or followed (stay).
+
+const SKY_SIZE = 1e5; // world m: the ball's radius
 export const SCALE = Object.freeze({ min: 2e-8, max: 10, flight: 1e-9 }); // the smallest (1:50,000,000, an Earth about 25 cm across) and biggest the world gets; flying between the Earth and the Moon, this small
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
@@ -37,6 +44,7 @@ const HEAD_CLEARANCE = 0.3; // world m (twice the near plane's corners: the grou
 const AROUND = 0.35; // world m: the ground this far round the head counts too (a slope rising beside it)
 const AROUND_POINTS = 12; // (on two rings: half of them at half the way out)
 
+const _x = new THREE.Vector3(1, 0, 0);
 const _y = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -55,6 +63,16 @@ export function enuQuaternion(lat, lon) {
   // rows: east, up, south
   _m.set(east.x, east.y, east.z, 0, up.x, up.y, up.z, 0, -north.x, -north.y, -north.z, 0, 0, 0, 0, 1);
   return new THREE.Quaternion().setFromRotationMatrix(_m);
+}
+
+/** How a camera looking at the stars at (lat, lon) (rad) from the Sky's middle is turned, in its frame, its up `roll` clockwise of north. */
+export function skyCamera(lat, lon, roll = 0) {
+  const ahead = new THREE.Vector3().fromArray(SKY.toCartesian(lat, lon, 0, _arr));
+  const north = new THREE.Vector3(-Math.sin(lat) * Math.cos(lon), -Math.sin(lat) * Math.sin(lon), Math.cos(lat));
+  const east = new THREE.Vector3(-Math.sin(lon), Math.cos(lon), 0);
+  const up = north.multiplyScalar(Math.cos(roll)).addScaledVector(east, Math.sin(roll));
+  const back = ahead.negate();
+  return new THREE.Quaternion().setFromRotationMatrix(_m.makeBasis(new THREE.Vector3().crossVectors(up, back), up, back));
 }
 
 /** rad: the window's starting tilt, looking down (see Earth.jsx's DesktopControls). */
@@ -80,11 +98,15 @@ export class EarthPose {
     this.regrounded = true; // scaled or turned since: groundY taken afresh
     this.beneath = { lat: 0, lon: 0 }; // the point on the ground beneath the viewer's head (rad; see follow)
     this.head = new THREE.Vector3(0, 1.6, 0); // the viewer's head (world), as last followed
+    this.eye = new THREE.Vector3(); // at the Sky: where you are in it (its frame, within 1 of its middle)
+    this.skyNearest = 0.001; // ...and how near its wall you can go (by how fine the Sky Map is)
+    this.skyRoll = 0; // ...the way up the view is there, clockwise of north (rad)
     this.setLocation(0, 0);
   }
 
   /** The ground at (lat, lon) under `anchor` (world), facing `heading` (rad, clockwise from north). */
   setLocation(lat, lon, heading = 0, anchor = this.anchor, height = 0) {
+    if (this.body === SKY) return void this.lookAtSky(lat, lon, heading);
     this.lat = lat;
     this.lon = lon;
     this.p.fromArray(this.body.toCartesian(lat, lon, 0, _arr));
@@ -97,12 +119,21 @@ export class EarthPose {
 
   /** The way the world's -Z faces, clockwise from north (rad). */
   get heading() {
+    if (this.body === SKY) return this.skyRoll;
     // north at p, in the world
     const n = _v.set(-Math.sin(this.lat) * Math.cos(this.lon), -Math.sin(this.lat) * Math.sin(this.lon), Math.cos(this.lat)).applyQuaternion(this.q);
     return Math.atan2(-n.x, -n.z);
   }
 
   update() {
+    if (this.body === SKY) {
+      this.matrix.makeTranslation(-this.eye.x, -this.eye.y, -this.eye.z);
+      this.matrix.premultiply(_m.makeRotationFromQuaternion(this.q));
+      this.matrix.premultiply(_s.makeScale(SKY_SIZE, SKY_SIZE, SKY_SIZE));
+      this.matrix.premultiply(_m.makeTranslation(this.head.x, this.head.y, this.head.z));
+      this.inverse.copy(this.matrix).invert();
+      return this;
+    }
     const [ux, uy, uz] = this.body.normal(this.lat, this.lon);
     _v.set(ux, uy, uz).multiplyScalar(this.height).add(this.p);
     this.matrix.makeTranslation(-_v.x, -_v.y, -_v.z);
@@ -130,6 +161,11 @@ export class EarthPose {
 
   /** The Earth turned about its centre by `r` (a quaternion, ECEF): the point at the anchor moves with it, then the anchor's up is levelled. */
   rotateEarth(r) {
+    if (this.body === SKY) {
+      this.eye.applyQuaternion(r);
+      this.q.multiply(_q.copy(r).invert()).normalize();
+      return void this.update();
+    }
     // world = … R(q) T(-p) r⁻¹ · ecef  ==  … R(q r⁻¹) T(-r p) · ecef
     this.p.applyQuaternion(r);
     const geo = this.body.toGeodetic(this.p.x, this.p.y, this.p.z);
@@ -142,6 +178,7 @@ export class EarthPose {
 
   /** The anchor's up turned onto the world's +Y (a hair's turn about the anchor, after moving). */
   level() {
+    if (this.body === SKY) return;
     const [ux, uy, uz] = this.body.normal(this.lat, this.lon);
     const up = _n.set(ux, uy, uz).applyQuaternion(this.q);
     this.q.premultiply(_q.setFromUnitVectors(up, _y));
@@ -155,6 +192,7 @@ export class EarthPose {
    * for a camera tilted only about x to follow (its view of the world kept).
    */
   reanchor(head) {
+    if (this.body === SKY) return 0;
     const e = this.toEcef(head, new THREE.Vector3());
     const geo = this.body.toGeodetic(e.x, e.y, e.z);
     const [ux, uy, uz] = this.body.normal(geo.lat, geo.lon);
@@ -176,6 +214,7 @@ export class EarthPose {
 
   /** The viewer travels `delta` (world m, along the ground): the Earth turns under the anchor the other way. */
   travel(delta) {
+    if (this.body === SKY) return void this.fly(delta);
     const t = _v.copy(delta).divideScalar(this.scale).applyQuaternion(_q.copy(this.q).invert()); // (in the Earth's frame)
     const length = t.length();
     if (length < 1e-9) return;
@@ -186,6 +225,7 @@ export class EarthPose {
 
   /** The world turned `angle` (rad, counter-clockwise seen from above) about the vertical line through world point `pivot`. */
   turnAbout(pivot, angle) {
+    if (this.body === SKY) return void this.turnAboutAxis(pivot, _y, angle);
     _q.setFromAxisAngle(_y, angle);
     this.q.premultiply(_q);
     this.anchor.sub(pivot).applyQuaternion(_q).add(pivot);
@@ -196,6 +236,12 @@ export class EarthPose {
   /** The world turned `angle` (rad) about the line through world point `pivot` along `axis` (a unit vector, world). */
   turnAboutAxis(pivot, axis, angle) {
     _q.setFromAxisAngle(axis, angle);
+    if (this.body === SKY) {
+      // (where you are in it then: where the head was, before the turn, from the pivot)
+      this.eye.copy(this.toEcef(_v.copy(this.head).sub(pivot).applyQuaternion(_q2.copy(_q).invert()).add(pivot), _n));
+      this.q.premultiply(_q).normalize();
+      return void this.update();
+    }
     this.q.premultiply(_q);
     this.anchor.sub(pivot).applyQuaternion(_q).add(pivot);
     this.regrounded = true;
@@ -204,6 +250,7 @@ export class EarthPose {
 
   /** The viewer rises `dy` (world m; down if less than 0): the world moves the other way, the ground followed at its new height. */
   rise(dy) {
+    if (this.body === SKY) return void this.fly(_v.set(0, dy, 0));
     this.anchor.y -= dy;
     this.groundY -= dy;
     this.update();
@@ -216,6 +263,7 @@ export class EarthPose {
    * far as scaling by `factor` about `pivot` would seem to take you.
    */
   approach(pivot, head, factor) {
+    if (this.body === SKY) return void this.zoomSky(pivot, factor);
     const k = 1 - 1 / factor;
     this.anchor.addScaledVector(_v.copy(head).sub(pivot), k);
     this.regrounded = true; // (the height you're at now kept: see follow)
@@ -224,6 +272,7 @@ export class EarthPose {
 
   /** The viewer's head put `h` m (real) above the ground beneath the anchor. */
   liftTo(h) {
+    if (this.body === SKY) return;
     this.anchor.y = this.head.y - h * this.scale;
     this.regrounded = true;
     this.update();
@@ -236,6 +285,7 @@ export class EarthPose {
 
   /** The world scaled by `factor` about world point `pivot` (within SCALE); returns the factor applied. */
   scaleAbout(pivot, factor) {
+    if (this.body === SKY) return this.zoomSky(pivot, factor);
     if (this.realScale) return 1;
     const scale = THREE.MathUtils.clamp(this.scale * factor, SCALE.min, SCALE.max);
     factor = scale / this.scale;
@@ -248,7 +298,7 @@ export class EarthPose {
 
   /** A copy of the pose, for a gesture to work from (see gesture). */
   snapshot() {
-    return { anchor: this.anchor.clone(), q: this.q.clone(), scale: this.scale, p: this.p.clone(), lat: this.lat, lon: this.lon, height: this.height };
+    return { eye: this.eye.clone(), anchor: this.anchor.clone(), q: this.q.clone(), scale: this.scale, p: this.p.clone(), lat: this.lat, lon: this.lon, height: this.height };
   }
 
   /**
@@ -257,6 +307,18 @@ export class EarthPose {
    * midpoint, which has moved to `mid`. Returns the scale.
    */
   gesture(start, mid0, mid, factor, angle) {
+    if (this.body === SKY) {
+      // (the stars beyond the hands' midpoint held: nearer or further as the hands part or close, and kept beyond it)
+      this.eye.copy(start.eye);
+      this.q.copy(start.q);
+      this.update();
+      const held = this.skyAlong(_v.copy(mid0).sub(this.head));
+      this.zoomSky(this.toWorld(held, new THREE.Vector3()), factor);
+      this.turnAbout(this.head, angle);
+      const now = this.skyAlong(_v.copy(mid).sub(this.head));
+      this.rotateEarth(_q2.setFromUnitVectors(now.normalize(), held.normalize()));
+      return this.scale;
+    }
     this.p.copy(start.p);
     this.lat = start.lat;
     this.lon = start.lon;
@@ -343,6 +405,103 @@ export class EarthPose {
     this.update();
   }
 
+  // --- at the Sky ---
+
+  /** How far its wall is, at its nearest (1: you're in its middle). */
+  get skyDistance() {
+    return Math.max(this.skyNearest, 1 - this.eye.length());
+  }
+
+  /** Into the Sky, in its middle, its frame turned into the world's by `q`. */
+  enterSky(q) {
+    this.body = SKY;
+    this.scale = SKY_SIZE;
+    this.q.copy(q);
+    this.eye.set(0, 0, 0);
+    this.pitch = 0;
+    this.update();
+  }
+
+  /** The stars at (lat, lon) (rad: declination, right ascension) straight ahead, `distance` (1: from the middle) off, up `roll` clockwise of north. */
+  lookAtSky(lat, lon, roll = 0, distance = this.skyDistance) {
+    this.body = SKY;
+    this.scale = SKY_SIZE;
+    this.pitch = 0;
+    this.eye.fromArray(SKY.toCartesian(lat, lon, 0, _arr)).multiplyScalar(1 - THREE.MathUtils.clamp(distance, this.skyNearest, 1));
+    this.q.copy(skyCamera(lat, lon, roll)).invert();
+    this.update();
+  }
+
+  /** The point on its wall straight along world direction `d` from the head (its frame). */
+  skyAlong(d, out = new THREE.Vector3()) {
+    out.copy(d).applyQuaternion(_q.copy(this.q).invert()).normalize();
+    const b = this.eye.dot(out);
+    const t = -b + Math.sqrt(Math.max(0, b * b + 1 - this.eye.lengthSq()));
+    return out.multiplyScalar(t).add(this.eye);
+  }
+
+  /** The viewer flies `delta` (world m) through it, stopping short of its wall. */
+  fly(delta) {
+    this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), 1 / SKY_SIZE).clampLength(0, 1 - this.skyNearest);
+    this.update();
+  }
+
+  /**
+   * Toward the stars at world point `pivot`, on its wall (a factor over 1: what's left of the way divided
+   * by it), or back toward its middle; they're kept where they are in the view. Returns the factor.
+   */
+  zoomSky(pivot, factor) {
+    const at = this.toEcef(pivot, new THREE.Vector3());
+    const line = at.clone().sub(this.eye);
+    if (line.lengthSq() < 1e-12) line.copy(at.copy(this.skyAlong(_v.set(0, Math.sin(this.pitch), -Math.cos(this.pitch))))).sub(this.eye);
+    if (factor > 1) {
+      // (no nearer the wall than allowed: as much of the factor as there's room for)
+      const to = (f) => _n.copy(at).addScaledVector(line, -1 / f);
+      if (to(factor).length() > 1 - this.skyNearest) {
+        let [lo, hi] = [1, factor];
+        for (let i = 0; i < 24; i++) {
+          const mid = (lo + hi) / 2;
+          if (to(mid).length() > 1 - this.skyNearest) hi = mid;
+          else lo = mid;
+        }
+        factor = lo;
+      }
+      this.eye.copy(to(factor));
+    } else {
+      const out = this.eye.length();
+      if (out < 1e-9) return 1;
+      this.eye.multiplyScalar(Math.max(0, 1 - (1 - out) / factor) / out);
+      const now = _n.copy(at).sub(this.eye).normalize();
+      this.q.multiply(_q.setFromUnitVectors(now, line.normalize())).normalize();
+    }
+    this.update();
+    return factor;
+  }
+
+  /** The window's tilt taken into the turn of the stars (there's no level there for it to be from): the view's the same. */
+  foldPitch() {
+    if (!this.pitch) return;
+    this.q.premultiply(_q.setFromAxisAngle(_x, -this.pitch)).normalize();
+    this.pitch = 0;
+    this.update();
+  }
+
+  /** Each frame there: the head at `head` (world), looking as `camera` (its turn in the world): where it's looking, and which way up, worked out. */
+  stay(head, camera) {
+    this.head.copy(head);
+    this.anchor.copy(head);
+    this.update();
+    const at = this.skyAlong(_v.set(0, 0, -1).applyQuaternion(camera)).normalize();
+    const { lat, lon } = SKY.toGeodetic(at.x, at.y, at.z);
+    this.beneath.lat = lat;
+    this.beneath.lon = lon;
+    const up = _v.set(0, 1, 0).applyQuaternion(camera).applyQuaternion(_q.copy(this.q).invert());
+    const east = -Math.sin(lon) * up.x + Math.cos(lon) * up.y;
+    const north = -Math.sin(lat) * Math.cos(lon) * up.x - Math.sin(lat) * Math.sin(lon) * up.y + Math.cos(lat) * up.z;
+    this.skyRoll = Math.atan2(east, north);
+    this.clearance = this.skyDistance * SKY_SIZE;
+  }
+
   /** The highest ground (m, by `surfaceAt`) at `geo` and AROUND (world m) round it; -Infinity where none's loaded. */
   floorNear(geo, surfaceAt) {
     let top = surfaceAt(geo.lat, geo.lon) ?? -Infinity;
@@ -359,6 +518,7 @@ export class EarthPose {
 
   /** What's kept between visits: { body, lat, lon (beneath the viewer), heading (degrees), scale, height (the head's above the ground, m) }. */
   toJSON() {
+    if (this.body === SKY) return { body: 'sky', lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.skyRoll), pitch: 0, scale: 1, height: this.skyDistance };
     return { body: this.body.id, lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), pitch: THREE.MathUtils.radToDeg(this.pitch), scale: this.scale, height: this.clearance / this.scale };
   }
 }

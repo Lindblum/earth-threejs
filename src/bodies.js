@@ -71,7 +71,16 @@ export const SATURN = sphere('saturn', 'Saturn', 60268e3, { color: '#ead9a8', gi
 export const URANUS = sphere('uranus', 'Uranus', 25559e3, { color: '#b9e3ea', giant: true, flattening: 0.02293 });
 export const NEPTUNE = sphere('neptune', 'Neptune', 24764e3, { color: '#7d9cf0', giant: true, flattening: 0.01708 });
 
-export const BODIES = { earth: EARTH, moon: MOON, mercury: MERCURY, venus: VENUS, mars: MARS, phobos: PHOBOS, vesta: VESTA, ceres: CERES, io: IO, europa: EUROPA, ganymede: GANYMEDE, enceladus: ENCELADUS, jupiter: JUPITER, saturn: SATURN, uranus: URANUS, neptune: NEPTUNE, pluto: PLUTO, charon: CHARON };
+/**
+ * The sky, as a world seen from inside: a ball of stars you're in the middle of, its wall at 1 (its
+ * frame the stars', J2000: longitude the right ascension, latitude the declination). `at` (ECEF): where
+ * it's seen from, the Earth's centre once there; the worlds and the Sun are put on its wall as seen from there.
+ */
+export const SKY = sphere('sky', 'Sky', 1, { color: '#8fa8d8', at: new THREE.Vector3() });
+/** A stand-in for a flight out of the sky to begin at: nothing there, at `at` (ECEF; flight.js). */
+export const emptySpace = (at) => sphere('space', 'Space', 1, { at });
+
+export const BODIES = { earth: EARTH, moon: MOON, mercury: MERCURY, venus: VENUS, mars: MARS, phobos: PHOBOS, vesta: VESTA, ceres: CERES, io: IO, europa: EUROPA, ganymede: GANYMEDE, enceladus: ENCELADUS, jupiter: JUPITER, saturn: SATURN, uranus: URANUS, neptune: NEPTUNE, pluto: PLUTO, charon: CHARON, sky: SKY };
 /** The ones you can go to, in Location → World's order: out from the Sun, each planet's moons after it. */
 export const WORLDS = [MERCURY, VENUS, EARTH, MOON, MARS, PHOBOS, VESTA, CERES, JUPITER, IO, EUROPA, GANYMEDE, SATURN, ENCELADUS, URANUS, NEPTUNE, PLUTO, CHARON];
 
@@ -79,11 +88,12 @@ const _q = new THREE.Quaternion();
 const ORIGIN = new THREE.Vector3();
 
 /** `body`'s centre (ECEF, m, now): the Earth's the origin. Not to be changed. */
-export const bodyCentre = (body) => (body === EARTH ? ORIGIN : sky.centres[body.id]);
+export const bodyCentre = (body) => (body === EARTH ? ORIGIN : body.at ?? sky.centres[body.id]);
 
 /** The turn from `body`'s frame into the Earth's (ECEF), now, into `out`. */
 export function bodyTurn(body, out = new THREE.Quaternion()) {
-  return body === EARTH ? out.identity() : out.copy(sky.turns[body.id]);
+  if (body === SKY) return out.copy(sky.stars);
+  return body === EARTH || body.at ? out.identity() : out.copy(sky.turns[body.id]);
 }
 
 /** The turn from the Earth's frame (ECEF) into `body`'s, now, into `out`. */

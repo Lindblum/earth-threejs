@@ -76,6 +76,15 @@ export function formatLatLon(lat, lon, digits = 4) {
   return `${Math.abs(la).toFixed(digits)}° ${la >= 0 ? 'N' : 'S'}, ${Math.abs(lo).toFixed(digits)}° ${lo >= 0 || lo === -180 ? 'E' : 'W'}`;
 }
 
+/** A place in the sky (rad): "RA 05h 35.3m, Dec −5.4°", finer for `fine`. */
+export function formatRaDec(ra, dec, fine = false) {
+  const digits = fine ? 2 : 0;
+  const minutes = Number(((((angleDiff(ra, 0) / DEG + 360) % 360) * 4)).toFixed(digits)) % 1440;
+  const h = Math.floor(minutes / 60);
+  const d = Number((dec / DEG).toFixed(fine ? 3 : 1));
+  return `RA ${String(h).padStart(2, '0')}h ${(minutes - h * 60).toFixed(digits).padStart(fine ? 5 : 2, '0')}m, Dec ${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(fine ? 3 : 1)}°`;
+}
+
 /** A tile mesh's grid edge vertices, (i, j) of an n × n grid, clockwise from the north-west corner as seen from above (each corner once). */
 export function edgeLoop(n) {
   const loop = [];

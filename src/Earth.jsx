@@ -9,9 +9,11 @@ import { takeGyro } from './gyro.js';
 import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
 import { useFramePerf } from './perf.js';
 import { WorldGlobe } from './moonGlobe.js';
-import { BODIES, EARTH, bodyCentre, bodyTurn } from './bodies.js';
+import { BODIES, EARTH, SKY, bodyCentre, bodyTurn } from './bodies.js';
 import { sunInWorld } from './SkyLayer.jsx';
-import { BodyFlight, bodyUnderRay, facingPoint } from './flight.js';
+import { SkyWorld } from './skyWorld.js';
+import { skyNameAt, skyNames } from './constellations.js';
+import { BodyFlight, bodyUnderRay, facingPoint, flightTo } from './flight.js';
 import { sky } from './sky.js';
 import { START_PITCH } from './EarthPose.js';
 import { angleDiff } from './geo.js';
@@ -61,7 +63,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     globe.worldFor = (body) => {
       let world = globe.worlds.get(body.id);
       if (!world) {
-        world = new WorldGlobe(gl, body);
+        world = body === SKY ? new SkyWorld() : new WorldGlobe(gl, body);
         world.setOptions(optionsRef.current);
         scene.add(world.root);
         globe.worlds.set(body.id, world);
@@ -75,7 +77,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     scene.add(pin);
     globe.pin = pin;
     globeRef.current = globe;
-    if (import.meta.env.DEV) Object.assign(window, { __globe: globe, __bodies: BODIES, __BodyFlight: BodyFlight, __bodyUnderRay: bodyUnderRay, __sky: sky, __THREE: THREE, __bodyCentre: bodyCentre, __bodyTurn: bodyTurn, __facingPoint: facingPoint, __earthApart: earthApart, __camera: () => gl.xr.isPresenting ? gl.xr.getCamera() : null }); // (for tests)
+    if (import.meta.env.DEV) Object.assign(window, { __globe: globe, __bodies: BODIES, __BodyFlight: BodyFlight, __bodyUnderRay: bodyUnderRay, __sky: sky, __THREE: THREE, __bodyCentre: bodyCentre, __bodyTurn: bodyTurn, __facingPoint: facingPoint, __flightTo: flightTo, __skyNames: skyNames, __earthApart: earthApart, __camera: () => gl.xr.isPresenting ? gl.xr.getCamera() : null }); // (for tests)
     return () => {
       scene.remove(globe.root);
       for (const world of globe.worlds.values()) {
@@ -114,7 +116,9 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     const ground = globe.ground(pose);
     globe.root.visible = !atMoon;
     for (const world of globe.worlds.values()) world.setActive(world === ground);
-    if (!pose.flight?.free) pose.follow(head, (lat, lon) => ground.heightAt(lat, lon), Math.min(delta, 0.1), xr, (lat, lon) => ground.surfaceAt(lat, lon)); // (in XR, the Earth's centre kept straight below you)
+    const inSky = pose.body === SKY;
+    if (inSky) pose.stay(head, camera.getWorldQuaternion(new THREE.Quaternion())); // (no ground there: see EarthPose)
+    else if (!pose.flight?.free) pose.follow(head, (lat, lon) => ground.heightAt(lat, lon), Math.min(delta, 0.1), xr, (lat, lon) => ground.surfaceAt(lat, lon)); // (in XR, the Earth's centre kept straight below you)
     // an eye's height in pixels
     const eye = xr ? camera.cameras?.[0]?.viewport?.w : null;
     if (atMoon) ground.update(camera, pose, eye || size.height * viewport.dpr, sunInWorld(pose, _sun));
@@ -129,7 +133,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     const d = ground.viewer.ecef.length();
     const peaks = horizonPeaks(R, atMoon ? Math.max(MOON_PEAKS, ground.maxTerrain ?? 0) : PEAKS);
     const horizon = d > R ? Math.sqrt(d * d - R * R) + peaks : peaks;
-    const reach = Math.min(horizon, d + R) * pose.scale * 1.1;
+    const reach = inSky ? MIN_FAR : Math.min(horizon, d + R) * pose.scale * 1.1; // (the sky's drawn at infinity)
     const far = 2 ** Math.ceil(Math.log2(Math.max(MIN_FAR, reach)));
     const cam = state.camera;
     if (cam.far !== far || cam.near !== NEAR) {
@@ -207,6 +211,10 @@ function intersectSphere(o, d, radius) {
  * Tile Status on, a click on a tile asks for its finer tiles again; a click
  * (or a tap) on another world in the sky flies there. WASD /
  * arrows move, Q / E turn, R / F (or + / -) zoom in and out.
+ *
+ * At the Sky (bodies.js SKY: you're inside its ball of stars) they're the same: a drag moves the stars under
+ * the pointer, the wheel goes toward the ones under it, or back to the middle; Q / E roll the view, and WASD
+ * fly through it.
  *
  * Touch: one finger drags as the mouse does. Two fingers, as in Google Maps:
  * pinched apart / together they scale about the point between them, twisted
@@ -291,10 +299,17 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       canvas.setPointerCapture(e.pointerId);
       canvas.style.cursor = CURSORS.pan;
     };
+    /** Where a click at `e` would fly: { target, lat, lon } (another world; or a constellation, star or nebula, by its name, the ground not in front of it), or null. */
+    const flightAt = (e) => {
+      const body = bodyUnderRay(pose, rayAt(e));
+      if (body) return body;
+      const stars = (pose.body === SKY || !hitAt(e)) && skyNameAt(rayAt(e));
+      return stars ? { target: SKY, ...stars } : null;
+    };
     // the cursor while no button's held: what a press would do there (cursors.js), looked at once a frame at most
     let hoverAt = null; // the mouse's last move
     let hoverFrame = 0;
-    const hoverCursor = (e) => (gl.xr.isPresenting ? '' : hitAt(e) ? CURSORS.ground : bodyUnderRay(pose, rayAt(e)) ? CURSORS.body : CURSORS.sky);
+    const hoverCursor = (e) => (gl.xr.isPresenting ? '' : flightAt(e) ? CURSORS.body : hitAt(e) ? CURSORS.ground : CURSORS.sky);
     const hover = (e) => {
       hoverAt = e;
       if (hoverFrame) return;
@@ -349,6 +364,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       const eye = camera.getWorldPosition(new THREE.Vector3());
       const centre = pose.toWorld(_o.set(0, 0, 0), new THREE.Vector3());
       const p = pitch.current;
+      if (pose.body === SKY) [turn, lift] = [-turn, -lift]; // (inside it: its far side's the one ahead)
       if (turn) pose.turnAboutAxis(centre, new THREE.Vector3(0, Math.cos(p), Math.sin(p)), turn); // (the camera's up)
       if (lift) pose.turnAboutAxis(centre, _x, lift); // (the camera's right)
       pitch.current = tilted(pitch.current + pose.reanchor(eye));
@@ -432,7 +448,8 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         pose.scaleAbout(pivot, factor);
         onScale?.(pose.scale);
       }
-      if (twist) pose.turnAbout(pivot, -twist);
+      if (twist && pose.body === SKY) pose.turnAboutAxis(camera.position, camera.position.clone().sub(pivot).normalize(), -twist); // (no level to keep there: rolled)
+      else if (twist) pose.turnAbout(pivot, -twist);
       panTo(mid, pinch.point, pinch.radius); // (the point held kept between the fingers)
     };
     const touchDown = (e) => {
@@ -461,11 +478,11 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < (touch ? TAP_PX : CLICK_PX);
         const now = performance.now();
         if (still && !p.menu && now - p.t < CLICK_S * 1000 && globeRef.current?.options.tileStatus && pose.body.id === 'earth') globeRef.current.retryUnder(rayAt(e), pose);
-        // on another world in the sky (the Moon, the Earth, a planet, a moon…): flown there
+        // on another world in the sky (the Moon, the Earth, a planet, a moon…), or a name in it: flown there
         if (still && !p.menu && !landed && !pose.flight && !menuPointer.over && now - p.t < CLICK_S * 1000) {
-          const hit = bodyUnderRay(pose, rayAt(e));
+          const hit = flightAt(e);
           if (hit) {
-            pose.flight = new BodyFlight(pose, hit.target, hit.lat, hit.lon, false, START_PITCH);
+            pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, false, START_PITCH, hit.distance);
             flownAt = now;
           }
         }
@@ -547,6 +564,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const dt = Math.min(delta, 0.1);
     // the camera stands at eye height over the floor, tilted; turning is the world's
     camera.position.set(0, EYE, 0);
+    if (pose.body === SKY) pose.foldPitch(); // (nothing's level there: tilted, the stars are)
     camera.rotation.set(pitch.current, 0, 0, 'YXZ');
     camera.updateMatrixWorld();
     /** Zooms by `factor` about the ground at the view's centre (the keys' and the gamepad's; Scale 1:1: moves you instead, as the wheel does). */
@@ -653,7 +671,8 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       pose.travel(new THREE.Vector3(right * speed, 0, -forward * speed));
     }
     const turn = (sticks.current.keys = pose.flight ? 0 : eased(sticks.current.keys, (held('KeyQ') ? 1 : 0) - (held('KeyE') ? 1 : 0)));
-    if (turn) pose.turnAbout(camera.position, turn * KEY_TURN * upsideDown(pitch.current) * dt);
+    if (turn && pose.body === SKY) pose.turnAboutAxis(camera.position, camera.getWorldDirection(_d).negate(), turn * KEY_TURN * dt); // (rolled)
+    else if (turn) pose.turnAbout(camera.position, turn * KEY_TURN * upsideDown(pitch.current) * dt);
     const zoom = (held('KeyR', 'Equal', 'NumpadAdd') ? 1 : 0) - (held('KeyF', 'Minus', 'NumpadSubtract') ? 1 : 0);
     if (zoom) zoomCentre(Math.exp(zoom * KEY_ZOOM * boost * dt));
   }, -1); // (before the Earth's frame, which keeps the head out of the ground: so it has the last word, however these remount)

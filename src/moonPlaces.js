@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { BODIES, WORLDS } from './bodies.js';
+import { BODIES, SKY, WORLDS } from './bodies.js';
+import { distanceFor, skyNamesToSearch } from './skyMarkers.js';
 import { MarkerFader, makeMarker } from './places.js';
 
 // Map → Location Markers, at the Moon or another world (bodies.js): the IAU's
@@ -20,6 +21,7 @@ import { MarkerFader, makeMarker } from './places.js';
 const names = new Map(); // world id -> Promise
 /** The IAU's names on world `id` (public/data/<id>-names.json): a promise of [[name, lat, lon (degrees east), km, code]], fetched once. */
 export function worldNames(id) {
+  if (id === 'sky') return skyNamesToSearch();
   if (!names.has(id))
     names.set(
       id,
@@ -39,6 +41,7 @@ export function worldNames(id) {
 
 // (the Gazetteer's descriptor terms, as a search result names them)
 const KINDS = {
+  constellation: 'constellation', star: 'star', nebula: 'nebula', remnant: 'supernova remnant', dark: 'dark nebula', planetary: 'planetary nebula', cluster: 'star cluster', globular: 'globular cluster', galaxy: 'galaxy', object: 'group of stars',
   AA: 'crater', SF: 'crater', ME: 'mare', OC: 'ocean', LC: 'lake', SI: 'bay', PA: 'marsh', MO: 'mountain', RI: 'rille', DO: 'ridge', CA: 'crater chain', VA: 'valley', RU: 'scarp', PR: 'cape', PL: 'plain', AL: 'albedo feature', ST: 'landing site', LF: 'Apollo-named feature',
   CR: 'corona', PE: 'patera', TH: 'tholus', CM: 'chasma', FL: 'lava flow', SU: 'grooves', LI: 'linea', TE: 'tessera', MN: 'mesa', PM: 'plateau', RE: 'region', FA: 'bright spot', CH: 'chaos', CO: 'hill', CB: 'hollow', TA: 'highland', ER: 'eruptive centre', SC: 'scarp', LA: 'landslide', FR: 'pancake dome', UN: 'dunes', LB: 'labyrinth', MA: 'dark spot', LN: 'tongue', SE: 'sinuous ridge', FE: 'cycloid ridge', LG: 'ringed feature', VS: 'lowland', FO: 'trough',
 };
@@ -55,21 +58,21 @@ export async function searchWorlds(query, limit = 6, home = 'moon') {
   const q = fold(query.trim());
   if (!q) return [];
   const found = [];
-  const others = WORLDS.filter((w) => w.id !== 'earth');
+  const others = [...WORLDS.filter((w) => w.id !== 'earth'), SKY]; // (the Sky's: the stars, constellations, nebulae…)
   for (const w of others) if (fold(w.name) === q || fold(`the ${w.name}`) === q) found.push({ rank: -1, name: `The ${w.name}`.replace(/^The (?!Moon)/, ''), lat: 0, lon: 0, km: (2 * w.radius) / 1000, code: '', body: w.id });
   const named = others.filter((w) => !w.giant); // (the giants' clouds have no names)
   const lists = await Promise.allSettled(named.map((w) => worldNames(w.id)));
   lists.forEach((list, i) => {
     if (list.status !== 'fulfilled') return;
     const body = named[i].id;
-    for (const [name, lat, lon, km, code] of list.value) {
+    for (const [name, lat, lon, km, code, size] of list.value) {
       const n = fold(name);
       const rank = n === q ? 0 : n.startsWith(q) ? 1 : n.includes(` ${q}`) ? 2 : n.includes(q) ? 3 : -1;
-      if (rank >= 0) found.push({ rank, name, lat, lon, km, code, body });
+      if (rank >= 0) found.push({ rank, name, lat, lon, km, code, body, distance: body === 'sky' ? (code === 'constellation' ? 0.45 : distanceFor(size)) : undefined });
     }
   });
   found.sort((a, b) => a.rank - b.rank || (b.body === home) - (a.body === home) || b.km - a.km);
-  return found.slice(0, limit).map((f) => ({ name: f.code ? `${f.name}, ${KINDS[f.code] ?? 'feature'}, ${BODIES[f.body].name}` : f.name, lat: f.lat, lon: f.lon, km: f.km, body: f.body, whole: f.rank < 0 }));
+  return found.slice(0, limit).map((f) => ({ name: f.code ? `${f.name}, ${KINDS[f.code] ?? 'feature'}, ${BODIES[f.body].name}` : f.name, lat: f.lat, lon: f.lon, km: f.km, body: f.body, distance: f.distance, whole: f.rank < 0 }));
 }
 const MIN_ANGLE = 0.035; // rad: a feature named once its diameter over its distance is this much
 const LANDING_KM = 400; // landing sites (Statio …) count as this wide

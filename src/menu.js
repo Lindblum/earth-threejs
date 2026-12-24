@@ -5,8 +5,8 @@
 // slider sets a value along its track; the rest toggle when pressed.
 
 import { XR_RESOLUTION } from './xrResolution.js';
-import { IMAGERY, IMAGERY_IDS, WORLD_MAPS, worldMap } from './sources.js';
-import { BODIES, WORLDS } from './bodies.js';
+import { IMAGERY, IMAGERY_IDS, SKY_MAPS, WORLD_MAPS, worldMap } from './sources.js';
+import { BODIES, SKY, WORLDS } from './bodies.js';
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
 
@@ -38,15 +38,17 @@ export function scaleLabel(scale) {
  * Options: the gear, the title, the world's scale, the status lines (where
  * you are; in XR, which XR), the menu. `menu`: { open, status, items, labels, scale }.
  */
-export function optionsPanel({ scale, realScale, ...menu }) {
+export function optionsPanel({ scale, realScale, magnified, ...menu }) {
   return {
     id: 'options',
     toggle: { id: MENU_TOGGLE, icon: 'gear', label: menu.open ? 'Hide options' : 'Show options' },
     title: MENU_TITLE,
     corner: {
       id: SCALE_RESET,
-      label: scaleLabel(scale),
-      title: realScale
+      label: magnified ?? scaleLabel(scale),
+      title: magnified
+        ? "How many times nearer the stars you are than from the sky's middle. Press to go back there"
+        : realScale
         ? "The world's scale: kept at real size (Display → Scale: 1:1). Press to stand on the ground, where you are"
         : Math.abs(scale - 1) < 1e-3
           ? "The world's scale: real size. Scroll, or in XR hold both grips and move your hands apart or together, to scale it"
@@ -209,25 +211,55 @@ export const menuNav = { open: false, act: null, select: null };
  * What can be focused in `panel` (for the thumbsticks: see Grab.jsx), top to
  * bottom as drawn: its toggle button, and open, its items, the settings of
  * its open groups and the choices of its open dropdowns, each { id, parent
- * (the open group or dropdown it's in, or null), slider? }. Disabled ones are skipped.
+ * (the open group or dropdown it's in, or null), row, x (where it's drawn: see
+ * stepCell), slider? }. Disabled ones are skipped.
  */
 export function focusables(panel) {
-  const out = [{ id: panel.toggle.id, parent: null }];
+  const out = [{ id: panel.toggle.id, parent: null, row: 0, x: 0 }];
+  let row = 0;
   if (!panel.open) return out;
   const walk = (items, parent) => {
     for (const item of items) {
       if (item.row) {
-        walk(item.row, parent); // (side by side: left, then right)
+        row++; // (side by side: left, then right)
+        item.row.forEach((half, x) => !half.disabled && out.push({ id: half.id, parent, row, x }));
         continue;
       }
       if (item.disabled || item.well) continue; // (a well's for reading, not pressing)
-      out.push({ id: item.id, parent, slider: item.slider });
-      if (item.dropdown?.open) for (const option of item.dropdown.options) if (!option.disabled) out.push({ id: option.id, parent: item.id });
+      out.push({ id: item.id, parent, row: ++row, x: 0, slider: item.slider });
+      if (item.dropdown?.open) {
+        const cols = item.dropdown.wide ? 1 : 2; // (as XRMenuPanel.jsx lays them out)
+        item.dropdown.options.forEach((option, i) => !option.disabled && out.push({ id: option.id, parent: item.id, row: row + 1 + Math.floor(i / cols), x: i % cols }));
+        row += Math.ceil(item.dropdown.options.length / cols);
+      }
       if (item.group?.open) walk(item.group.items, item.id);
     }
   };
   walk(panel.items, null);
   return out;
+}
+
+/**
+ * Where a step goes ('up' | 'down' | 'left' | 'right') from cell `at` of `cells` (top to bottom as drawn, each { row,
+ * x }), as over a grid: up / down to the next row, the control there nearest across (round from the bottom to the top,
+ * and back); left / right along the row, stopping at its ends. Returns the cell's index.
+ */
+export function stepCell(cells, at, action) {
+  const n = cells.length;
+  const from = cells[at];
+  const nearest = (list) => list.reduce((best, i) => (best < 0 || Math.abs(cells[i].x - from.x) < Math.abs(cells[best].x - from.x) ? i : best), -1);
+  const inRow = (row) => cells.flatMap((c, i) => (c.row === row ? [i] : []));
+  if (action === 'left' || action === 'right') {
+    const side = action === 'left' ? -1 : 1;
+    const to = nearest(inRow(from.row).filter((i) => (cells[i].x - from.x) * side > 0));
+    return to < 0 ? at : to;
+  }
+  const by = action === 'up' ? -1 : 1;
+  for (let k = 1; k < n; k++) {
+    const { row } = cells[(at + by * k + n * k) % n];
+    if (row !== from.row) return nearest(inRow(row));
+  }
+  return at;
 }
 
 /** Every setting in `items`, the ones inside groups (and side by side in a row) included. */
@@ -267,14 +299,20 @@ export function menuItems(state, env) {
   controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale, state.orbit === 'object')) : null;
   return [
     // (at the Moon or another world, only what's there: its own maps, none of the Earth's layers; Search finds every world's names, and the Earth's places)
-    ...(state.body && state.body !== 'earth'
+    // (at the Sky, its maps are its Imagery)
+    ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['worldImagery', 'terrain', 'locationMarkers', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Map', 'layers', ['skyMap', 'locationMarkers', 'constellations', 'detail', 'clearCache']),
+        ]
+      : state.body && state.body !== 'earth'
+      ? [
+          group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
+          group('map', 'Map', 'layers', ['worldImagery', 'skyMap', 'terrain', 'locationMarkers', 'constellations', 'detail', 'tileMemory', 'clearCache']),
         ]
       : [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
-          group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Map', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
@@ -388,7 +426,7 @@ function settingsById(state, env) {
       dropdown: search.results.length
         ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
         : undefined,
-      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap), the other worlds by name, and the names on them (the IAU’s: seas, craters, mountains, valleys, landing sites…), flying to another world if need be',
+      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap), the other worlds by name, and the names on them (the IAU’s: seas, craters, mountains, valleys, landing sites…), and the sky’s stars, constellations, nebulae and galaxies, flying to another world if need be',
     },
     // views kept in this browser (savedLocations.js): choosing one flies there
     {
@@ -445,8 +483,8 @@ function settingsById(state, env) {
       id: 'world',
       label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
       icon: 'world',
-      dropdown: dropdown(state, 'world', WORLDS.map((w) => ({ value: w.id, label: w.name, icon: 'world' })), state.body ?? 'earth'),
-      title: 'Fly to another world, over the side of it facing you: the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids. A click on one in the sky flies there too',
+      dropdown: dropdown(state, 'world', [...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : 'world' })), state.body ?? 'earth'),
+      title: 'Fly to another world, over the side of it facing you: the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or the Sky, to go in among the stars. A click on a world in the sky flies there too, or on a constellation’s name, to it',
     },
     {
       id: 'terrain',
@@ -464,7 +502,7 @@ function settingsById(state, env) {
       id: 'locationMarkers',
       label: `Location Markers: ${state.locationMarkers ? 'On' : 'Off'}`,
       icon: state.locationMarkers ? 'markersOn' : 'markersOff',
-      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon or another world, the IAU's names of its seas, craters, mountains, valleys and landing sites, smaller ones as you go lower; and the worlds and the Sun in the sky once they're small. Off: none",
+      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon or another world, the IAU's names of its seas, craters, mountains, valleys and landing sites, smaller ones as you go lower; at the Sky, its bright stars, nebulae, clusters and galaxies, fainter ones as you go nearer; and the worlds and the Sun in the sky once they're small. Off: none",
     },
     {
       id: 'borders',
@@ -509,6 +547,13 @@ function settingsById(state, env) {
       label: `Night Lights: ${state.nightLights ? 'On' : 'Off'}`,
       icon: state.nightLights ? 'nightLightsOn' : 'nightLightsOff',
       title: "Cities' lights glowing on the night side, over any imagery (NASA's Black Marble 2016)",
+    },
+    {
+      id: 'skyMap',
+      label: `${state.body === 'sky' ? 'Imagery' : 'Sky Map'}: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).label}`,
+      icon: 'skybox',
+      ...(state.background === 'solid' && state.body !== 'sky' ? { disabled: true } : { dropdown: dropdown(state, 'skyMap', Object.entries(SKY_MAPS).map(([value, m]) => ({ value, label: m.label, icon: 'skybox', title: m.about })), state.skyMap ?? 'milkyWay') }),
+      title: state.background === 'solid' && state.body !== 'sky' ? 'Needs the Skybox background (Display → Background)' : `The stars behind everything: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).about}`,
     },
     {
       id: 'constellations',
@@ -582,7 +627,7 @@ function settingsById(state, env) {
       id: 'tileStatus',
       label: `Tile Status: ${state.tileStatus ? 'On' : 'Off'}`,
       icon: state.tileStatus ? 'tileStatusOn' : 'tileStatusOff',
-      title: "An outline round each tile, on the ground. The Earth's and the Moon's ground tiles: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Building tiles sky blue, marker tiles magenta, further in; a stretch runs round while one loads, dim while it's empty. Click an Earth tile to ask for its finer tiles again (a load stalled)",
+      title: "An outline round each tile, on the ground and in the sky. The ground's tiles, and the Sky Map's: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Building tiles sky blue, marker tiles magenta, further in; a stretch runs round while one loads, dim while it's empty. Click an Earth tile to ask for its finer tiles again (a load stalled)",
     },
     {
       id: 'vsync',
@@ -663,8 +708,9 @@ function labelSets(env) {
           }
         }
   labels.add('Saved Locations: 100');
-  for (const w of WORLDS) labels.add(`World: ${w.name}`);
+  for (const w of [...WORLDS, SKY]) labels.add(`World: ${w.name}`);
   for (const maps of Object.values(WORLD_MAPS)) for (const m of Object.values(maps)) labels.add(`Imagery: ${m.label}`);
+  for (const m of Object.values(SKY_MAPS)) labels.add(`Sky Map: ${m.label}`); // (at the Sky, "Imagery: …": shorter)
   labels.add('Forget This Location');
   labels.add(`Search: ${SEARCH_FINDING}`);
   labels.add(`Search: ${SEARCH_NONE}`);

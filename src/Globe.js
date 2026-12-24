@@ -13,6 +13,7 @@ import { FADE_S, endFade, fadeFrom, setLights, tileMaterial } from './tileMateri
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
+import { skyStats } from './skyWorld.js';
 
 // Tile Status's colours for the building and marker tiles (the ground's go by zoom, red to green)
 const BUILDING_STATUS = new THREE.Color().setHSL(200 / 360, 1, 0.6); // sky blue
@@ -323,9 +324,11 @@ export class Globe {
     const atEarth = this.root.visible;
     rows.push({ name: 'Earth tiles', drawn: atEarth ? g.drawn : 0, ready: g.ready, loading: atEarth ? g.loading : 0, deepest: atEarth ? g.deepest : null });
     for (const w of this.worlds?.values() ?? []) {
+      if (w.stats === skyStats) continue; // (below: the Sky Map's show at every world)
       const m = w.stats;
       rows.push({ name: `${w.body.name} tiles`, drawn: w.active ? m.drawn : 0, ready: m.ready, loading: m.loading, deepest: w.active ? m.deepest : null, extra: w.active && w.places ? `${w.places.shown.length} markers shown` : undefined });
     }
+    rows.push({ name: 'Sky tiles', drawn: skyStats.drawn, ready: skyStats.ready, loading: skyStats.loading, deepest: skyStats.deepest });
     if (this.buildings) rows.push({ name: 'Building tiles', drawn: this.buildings.stats.tiles, ...states(this.buildings.tiles.values()), extra: `${this.buildings.stats.buildings.toLocaleString()} buildings` });
     if (this.places) rows.push({ name: 'Marker tiles', drawn: null, ...states(this.places.tiles.values()), extra: `${this.places.shown.length} markers shown` });
     // (those with any, and always the ground of the body you're at)
@@ -335,8 +338,8 @@ export class Globe {
 
   /** Loads finished so far, every kind of tile (each kind's own count; one let go and made again starts at 0): Stats' progress bar. */
   loadsDoneAll() {
-    let worlds = 0;
-    for (const w of this.worlds?.values() ?? []) worlds += w.loadsDone ?? 0;
+    let worlds = skyStats.loadsDone;
+    for (const w of this.worlds?.values() ?? []) if (w.stats !== skyStats) worlds += w.loadsDone ?? 0;
     return (this.loadsDone ?? 0) + worlds + (this.buildings?.loadsDone ?? 0) + (this.places?.loadsDone ?? 0);
   }
 

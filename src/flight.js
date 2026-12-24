@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { ringSpan } from './rings.js';
-import { BODIES, EARTH, WORLDS, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
+import { BODIES, EARTH, SKY, WORLDS, emptySpace, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
 import { sky } from './sky.js';
+import { skyCamera } from './EarthPose.js';
 
 // Flying somewhere (Location → Search): along the great circle from where you
 // are, rising and coming down again, smoothly and quickly. The path in
@@ -512,30 +513,9 @@ export class BodyFlight {
     const pitch = this.pitchAt(k);
     if (!this.xr) pose.pitch = pitch;
     const Q = _qa.setFromAxisAngle(X, pitch).multiply(C.invert()); // (the Earth's frame into the world: the camera stands tilted there)
-    // the pose: home the nearer body; its point beneath the eye at the anchor
-    const near = b < a ? this.target : this.home;
+    // the pose: home the nearer body
     const h = Math.min(a, b);
-    pose.body = near;
-    const s = this.realScale ? pose.scale : this.eyeY / h;
-    pose.scale = s;
-    const eyeHome = this.toBody(near, E.clone());
-    const geo = near.toGeodetic(eyeHome.x, eyeHome.y, eyeHome.z);
-    pose.lat = geo.lat;
-    pose.lon = geo.lon;
-    pose.p.fromArray(near.toCartesian(geo.lat, geo.lon, 0, _arr3));
-    pose.height = 0;
-    // q: the body's frame into the world (Q is the Earth's: ECEF)
-    pose.q.copy(Q);
-    if (near !== EARTH) pose.q.multiply(bodyTurn(near, _qb));
-    // the anchor: the eye's place at the head
-    pose.anchor.copy(pose.p).sub(eyeHome).applyQuaternion(pose.q).multiplyScalar(s).add(this.head);
-    pose.update();
-    pose.beneath.lat = geo.lat;
-    pose.beneath.lon = geo.lon;
-    pose.clearance = h * s;
-    pose.head.copy(this.head);
-    pose.regrounded = true;
-    pose.anchored = false;
+    placeEye(pose, b < a ? this.target : this.home, E, h, Q, this.realScale ? pose.scale : this.eyeY / h, this.head);
   }
 
   /** ECEF point `p` into `body`'s frame (in place). */
@@ -547,6 +527,150 @@ export class BodyFlight {
   toEcef(body, p) {
     return bodyToEcef(body, p);
   }
+}
+
+/** `pose` put at body `near`, the eye at `E` (ECEF), `h` m over it, at `head` in the world; `Q` the Earth's frame's turn into the world, `s` the scale. */
+function placeEye(pose, near, E, h, Q, s, head) {
+  pose.body = near;
+  pose.scale = s;
+  const eyeHome = ecefToBody(near, E.clone());
+  const geo = near.toGeodetic(eyeHome.x, eyeHome.y, eyeHome.z);
+  pose.lat = geo.lat;
+  pose.lon = geo.lon;
+  pose.p.fromArray(near.toCartesian(geo.lat, geo.lon, 0, _arr3)); // (its point beneath the eye, at the anchor)
+  pose.height = 0;
+  // q: the body's frame into the world (Q is the Earth's: ECEF)
+  pose.q.copy(Q);
+  if (near !== EARTH) pose.q.multiply(bodyTurn(near, _qb));
+  // the anchor: the eye's place at the head
+  pose.anchor.copy(pose.p).sub(eyeHome).applyQuaternion(pose.q).multiplyScalar(s).add(head);
+  pose.update();
+  pose.beneath.lat = geo.lat;
+  pose.beneath.lon = geo.lon;
+  pose.clearance = h * s;
+  pose.head.copy(head);
+  pose.regrounded = true;
+  pose.anchored = false;
+}
+
+// To the Sky (bodies.js SKY) and back. The stars don't change on the way: from a world, you climb away
+// from it till it's too small to see, the view turning to the stars you're going to, if any; then you're
+// in the Sky's middle, and on toward them. The worlds, seen from where you'd got to, are eased to where
+// they are from the Earth. Back: to the Sky's middle, then down to the world from far off (a BodyFlight
+// from empty space).
+
+const FAR_OFF = 2e10; // m: a world this far away is too small to see (or 3000 of its radii)
+const CLIMB_SECONDS = [2, 0.2]; // climbing away takes this long, and this much for each time the height grows by e
+const SKY_SECONDS = [1.6, 0.25, 0.9]; // through the sky: this long, this much for each time nearer (or further) by e, and for each radian across
+const SKY_REST = 1.2; // s: with nowhere to go, the worlds eased to their places
+const SKY_VIEW = 0.45; // how near the stars flown to (a constellation): 1 is the Sky's middle
+
+export class SkyFlight {
+  /** From where `pose` is to the Sky: its middle, looking the same way (`to` null), or `to`: { lat, lon (rad: dec, RA), distance, roll }. */
+  constructor(pose, to, xr) {
+    this.free = true;
+    this.home = pose.body;
+    this.xr = xr;
+    this.head = pose.head.clone();
+    this.pitch0 = xr ? 0 : pose.pitch;
+    // (the camera's turns in the stars' frame, which both ends share)
+    const inStars = pose.ecefTurn(new THREE.Quaternion()).multiply(sky.stars);
+    this.C0 = cameraIn(inStars, this.pitch0);
+    this.C1 = to ? skyCamera(to.lat, to.lon, to.roll ?? 0) : this.C0.clone();
+    this.d1 = to ? THREE.MathUtils.clamp(to.distance ?? SKY_VIEW, pose.skyNearest, 1) : 1;
+    const turned = this.C0.angleTo(this.C1);
+    if (this.home === SKY) {
+      this.climb = 0;
+      this.d0 = pose.skyDistance;
+      this.across = forwardOf(this.C0, new THREE.Vector3()).angleTo(forwardOf(this.C1, new THREE.Vector3()));
+      this.aside = pose.eye.clone().sub(forwardOf(this.C0, _va).multiplyScalar(1 - this.d0)); // (off the line looked along: eased away)
+    } else {
+      const from = pose.toEcef(this.head, new THREE.Vector3());
+      this.h0 = Math.max(1, this.home.toGeodetic(from.x, from.y, from.z).h);
+      this.E0 = bodyToEcef(this.home, from);
+      this.up = this.E0.clone().sub(bodyCentre(this.home)).normalize();
+      this.span = Math.max(0, Math.log(Math.max(FAR_OFF, 3000 * this.home.radius) / this.h0));
+      this.climb = CLIMB_SECONDS[0] + CLIMB_SECONDS[1] * this.span;
+      this.scale = pose.realScale ? pose.scale : null;
+      this.d0 = 1;
+      this.across = 0;
+      this.aside = new THREE.Vector3();
+    }
+    const near = Math.abs(Math.log(this.d1 / this.d0));
+    this.duration = this.climb + (near || this.across || turned ? SKY_SECONDS[0] + SKY_SECONDS[1] * near + SKY_SECONDS[2] * this.across : SKY_REST);
+    this.t = 0;
+    this.done = false;
+  }
+
+  step(pose, dt) {
+    this.t = Math.min(this.duration, this.t + dt);
+    const turn = ease(this.t / this.duration);
+    const C = this.C0.clone().slerp(this.C1, turn); // (stars' frame)
+    const Q = (pitch) => new THREE.Quaternion().setFromAxisAngle(X, pitch).multiply(C.clone().invert()); // (the stars' frame into the world)
+    if (this.t < this.climb) {
+      const k = this.t / this.climb;
+      const h = this.h0 * Math.exp(this.span * k * k * (3 - 2 * k));
+      const E = this.E0.clone().addScaledVector(this.up, h - this.h0);
+      const pitch = this.pitch0 * (1 - k * k * (3 - 2 * k));
+      if (!this.xr) pose.pitch = pitch;
+      placeEye(pose, this.home, E, h, Q(pitch).multiply(_qa.copy(sky.stars).invert()), this.scale ?? Math.max(0.3, this.head.y) / h, this.head);
+      this.left = E;
+      return;
+    }
+    if (pose.body !== SKY) SKY.at.copy(this.left ?? this.E0);
+    const from = (this.seen ??= SKY.at.clone());
+    const k = ease((this.t - this.climb) / (this.duration - this.climb));
+    SKY.at.copy(from).multiplyScalar(1 - k);
+    pose.enterSky(Q(0));
+    // (further off half way, when it's far across, so the stars don't race by)
+    const d = Math.min(1, Math.exp(THREE.MathUtils.lerp(Math.log(this.d0), Math.log(this.d1), k)) + 0.7 * Math.min(1, this.across) * Math.sin(Math.PI * k) ** 2);
+    pose.eye.copy(forwardOf(C, _va)).multiplyScalar(1 - d).addScaledVector(this.aside, (1 - k) ** 2).clampLength(0, 1 - pose.skyNearest);
+    pose.head.copy(this.head);
+    pose.update();
+    this.done = this.t >= this.duration;
+  }
+}
+
+/** From the Sky to world `target`, over (`lat`, `lon`) (rad; null: facing you): first back to the Sky's middle, then a BodyFlight from far off. */
+class SkyLeave {
+  constructor(pose, target, lat, lon, xr, startPitch) {
+    this.free = true;
+    this.to = [target, lat, lon, xr, startPitch];
+    this.d0 = pose.skyDistance;
+    this.ahead = pose.skyAlong(new THREE.Vector3(0, 0, -1));
+    this.duration = this.d0 > 0.98 ? 0 : 0.6 + 0.3 * Math.log(1 / this.d0);
+    this.t = 0;
+    this.done = false;
+  }
+
+  step(pose, dt) {
+    this.t += dt;
+    if (this.t < this.duration) {
+      const d = this.d0 ** (1 - ease(this.t / this.duration));
+      pose.zoomSky(pose.toWorld(this.ahead, new THREE.Vector3()), Math.min(1, pose.skyDistance / d));
+      return;
+    }
+    const [target, lat, lon, xr, startPitch] = this.to;
+    const Q = pose.ecefTurn(new THREE.Quaternion());
+    // where it starts: near the Earth, on its far side from the world gone to; to the Earth or its Moon, looking at it
+    const centre = bodyCentre(target);
+    const way = target === EARTH || target.parent === 'earth' ? new THREE.Vector3(0, 0, -1).applyQuaternion(Q.clone().invert()) : centre.clone().normalize();
+    const E = (target === EARTH || target.parent === 'earth' ? centre.clone() : new THREE.Vector3()).addScaledVector(way, -FAR_OFF);
+    // (the empty space left lies as far behind)
+    const space = emptySpace(E.clone().multiplyScalar(2).sub(centre));
+    const h = E.distanceTo(space.at);
+    placeEye(pose, space, E, h, Q, pose.realScale ? 1 : Math.max(0.3, pose.head.y) / h, pose.head.clone());
+    pose.flight = lat == null ? flightTo(pose, target, null, null, xr, startPitch) : new BodyFlight(pose, target, lat, lon, xr, startPitch);
+    pose.flight.step(pose, 1e-6, () => null); // (at the world from here on: the empty space is no place to be drawn at)
+  }
+}
+
+/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in the Sky, `distance` from the stars there (1: its middle). */
+export function flightTo(pose, target, lat, lon, xr, startPitch, distance) {
+  if (target === SKY) return new SkyFlight(pose, lat == null ? null : { lat, lon, distance }, xr);
+  if (pose.body === SKY) return new SkyLeave(pose, target, lat, lon, xr, startPitch);
+  if (lat == null) ({ lat, lon } = facingPoint(pose, target));
+  return new BodyFlight(pose, target, lat, lon, xr, startPitch);
 }
 
 /** The camera's turn in the Earth's frame, tilted by `pitch` in the world that turn `Q` (the Earth's frame into it) gives. */
@@ -570,18 +694,26 @@ export function bodyUnderRay(pose, ray) {
   const o = bodyToEcef(home, pose.toEcef(ray.origin, new THREE.Vector3()));
   const tip = bodyToEcef(home, pose.toEcef(_va.copy(ray.origin).add(ray.direction), new THREE.Vector3()));
   const d = tip.sub(o).normalize();
+  let near = 1; // (at the Sky: how far its wall is, where the ray meets it)
+  if (home === SKY) {
+    // the worlds are on its wall, as seen from its middle
+    const at = pose.skyAlong(ray.direction);
+    near = at.distanceTo(pose.eye);
+    d.copy(at).applyQuaternion(sky.stars);
+    o.copy(SKY.at);
+  }
   const h = _vb.copy(bodyCentre(home)).sub(o);
   const th = h.dot(d);
   const homeBlocks = th > 0 && h.lengthSq() - th * th < home.radius * home.radius; // (the ray meets the body you're at, this far: th)
   let best = null;
   for (const target of WORLDS) {
-    if (target === home) continue;
+    if (target === home || (home === SKY && target === EARTH)) continue;
     const rel = bodyCentre(target).clone().sub(o);
     const distance = rel.length();
     const angle = Math.acos(THREE.MathUtils.clamp(rel.dot(d) / distance, -1, 1));
     const radius = Math.asin(Math.min(1, target.radius / distance));
     const onRings = overRings(target, o, d);
-    if (angle > Math.max(radius, DEG) && !onRings) continue;
+    if (angle > Math.max(radius, DEG * near) && !onRings) continue;
     const planet = target.parent && BODIES[target.parent];
     if (planet && home !== planet && home.parent !== target.parent && bodyCentre(planet).clone().sub(o).angleTo(rel) < MOON_APART) continue;
     if (homeBlocks && th < distance) continue; // (the body you're at, in front of it)

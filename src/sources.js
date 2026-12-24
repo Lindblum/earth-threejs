@@ -306,6 +306,26 @@ export const WORLD_MAPS = Object.fromEntries(Object.entries(WORLD_TILES).map(([i
 /** World `id`'s map as chosen (`chosen`: { world -> map id }), or its usual one. */
 export const worldMap = (id, chosen) => WORLD_MAPS[id]?.[chosen?.[id]] ?? WORLD_MAPS[id]?.default;
 
+const hips = (base, ext) => (order, pix) => `https://${base}/Norder${order}/Dir${Math.floor(pix / 10000) * 10000}/Npix${pix}.${ext}`;
+const cds = (path, ext = 'jpg') => hips(`alasky.cds.unistra.fr/${path}`, ext);
+/**
+ * Map → Sky Map: the whole sky, as the stars behind everything. `milkyWay` is the skybox kept here
+ * (public/img/skybox.jpg); the others are HiPS tiles (skyMap.js), live, no key: { label, about, url(order, pix),
+ * maxOrder, tilePx (a tile's picture's side), galactic (its frame; else J2000's equator), level ([its darkest,
+ * taken as black, its brightness times], linear), credit }.
+ */
+export const SKY_MAPS = {
+  milkyWay: { label: 'Milky Way', about: "ESO's panorama of the Milky Way by Serge Brunier, tinted blue (kept with the app)", credit: 'Sky: ESO/S. Brunier (CC BY 4.0), recoloured' },
+  dss: { label: 'DSS2 Colour', about: 'photographs from the Palomar and Siding Spring telescopes: visible light', url: cds('DSS/DSSColor'), maxOrder: 9, tilePx: 512, credit: 'Sky: Digitized Sky Survey, STScI/NASA, coloured by CDS' },
+  gaia: { label: 'Gaia Stars', about: "ESA's Gaia: the light of the stars it measured, in their colours", url: hips('skies.esac.esa.int/Gaia/dr4/RGB', 'png'), maxOrder: 8, tilePx: 512, galactic: true, credit: 'Sky: ESA/Gaia/DPAC, S. Moreira, A. Moitinho (CC BY-SA 3.0 IGO)' },
+  twoMass: { label: '2MASS Near Infrared', about: 'near infrared light, which comes through much of the dust', url: cds('2MASS/Color'), maxOrder: 9, tilePx: 512, credit: 'Sky: 2MASS, University of Massachusetts & IPAC/Caltech, via CDS' },
+  wise: { label: 'WISE Infrared', about: "NASA's WISE: infrared light, warm dust glowing red", url: cds('AllWISE/RGB-W4-W2-W1'), maxOrder: 8, tilePx: 512, level: [0, 1.8], credit: 'Sky: AllWISE, IPAC/NASA, via CDS' },
+  hydrogen: { label: 'Hydrogen Glow', about: 'the light of glowing hydrogen (H-alpha) alone, in grey: the great nebulae', url: cds('FinkbeinerHalpha'), maxOrder: 3, tilePx: 128, galactic: true, credit: 'Sky: D. Finkbeiner (2003), H-alpha composite, via CDS' },
+  planck: { label: 'Planck Dust', about: "ESA's Planck: microwaves from the galaxy's cold dust", url: cds('PLANCK/R2/HFI_Color_353_545_857'), maxOrder: 3, tilePx: 256, galactic: true, credit: 'Sky: ESA/Planck, via CDS' },
+  cmb: { label: 'Microwave Background', about: "the cosmic microwave background (CMB), the oldest light there is, as ESA's Planck mapped it: a hair cooler (blue) or warmer (red) from place to place", url: cds('PLANCK/R2/COM_CMB_IQU-smica-field-Int_2048_R2.00', 'png'), maxOrder: 3, tilePx: 256, galactic: true, heat: true, credit: 'Sky: ESA/Planck (SMICA, 2015), via CDS' },
+  fermi: { label: 'Fermi Gamma Rays', about: "NASA's Fermi: gamma rays, from pulsars and distant galaxies' black holes", url: cds('Fermi/Color'), maxOrder: 3, tilePx: 512, credit: 'Sky: NASA/Fermi, SkyView/HEASARC, via CDS' },
+};
+
 /** Map → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
 export const BUILDINGS = {
   tilejson: 'https://tiles.openfreemap.org/planet',
@@ -399,7 +419,7 @@ const FLAGS_CREDIT = 'Flags: Twemoji (CC BY 4.0)';
 const STORMS_CREDIT = 'Storms: GDACS (UN, European Commission)';
 
 /** A credit line "Name: who" (or "Name © who") as a well's row: [name, who, 0 (as many lines as it takes)]. */
-const creditRow = (credit) => {
+export const creditRow = (credit) => {
   const m = /^([A-Z][\w ,]*?)(?:: | (?=©))(.*)$/.exec(credit);
   return m ? [m[1], m[2], 0] : ['Data', credit, 0];
 };

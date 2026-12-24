@@ -199,11 +199,11 @@ function XRHeaderLabel({ world, text, view }) {
   return <primitive object={plaque.mesh} />;
 }
 
-function Player({ origin, pose, panels, menus, onSelect, onFocus, textSize, homeScale, children }) {
+function Player({ globeRef, origin, pose, panels, menus, onSelect, onFocus, textSize, homeScale, children }) {
   const left = useRef(null);
   const right = useRef(null);
   const probes = useMemo(() => ({ left, right }), []);
-  useControllers({ origin, pose, panels, probes, home: MENU_HOME, homeScale, textSize, menus, onSelect, onFocus });
+  useControllers({ globeRef, origin, pose, panels, probes, home: MENU_HOME, homeScale, textSize, menus, onSelect, onFocus });
   return (
     <XROrigin ref={origin}>
       <Probes probes={probes} />
@@ -217,9 +217,10 @@ function Player({ origin, pose, panels, menus, onSelect, onFocus, textSize, home
  * headset can be used; see menu.js), `onSelect(id)` for their buttons.
  * `pose`: the Earth's place (EarthPose); `globeRef`: the Globe, once made;
  * `globeOptions`: its settings; `onStatus`: where you are, now and then.
+ * `inSky`: you're at the Sky (bodies.js SKY): its stars show whatever the Background.
  * `menuOverlay`: the page shows Options over the scene (Phone AR), so no panel in it.
  */
-export default function Scene({ state, panels, onSelect, menuOverlay, phone, pose, globeRef, globeOptions, onStatus, header, world }) {
+export default function Scene({ state, panels, onSelect, menuOverlay, phone, pose, globeRef, globeOptions, onStatus, header, world, inSky }) {
   const inSession = useXR((s) => s.mode === 'immersive-vr' || s.mode === 'immersive-ar');
   const inAR = useXR((s) => s.mode === 'immersive-ar');
   const phoneStereo = phone && inAR && state.stereo;
@@ -237,8 +238,8 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
   menus.current = { menu: options, view };
   const [stickFocus, setStickFocus] = useState({});
   // the real world behind (a camera's view, or a headset's passthrough): no stars, Sun or Moon over it
-  const seeThrough = (cameraPassthrough && !cameraFailed) || (inAR && state.background === 'passthrough');
-  const showStars = state.background !== 'solid' && !seeThrough;
+  const seeThrough = !inSky && (cameraPassthrough && !cameraFailed) || (inAR && state.background === 'passthrough');
+  const showStars = inSky || (state.background !== 'solid' && !seeThrough);
   return (
     <>
       {cameraPassthrough && !cameraFailed ? (
@@ -250,7 +251,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
           }}
         />
       ) : (
-        <Backdrop background={state.background} />
+        <Backdrop background={inSky ? 'skybox' : state.background} />
       )}
       <FramePacing seeThrough={false} vsync={state.vsync} />
       <RestoreViewAfterXR />
@@ -266,6 +267,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       {!immersive && <DesktopControls pose={pose} globeRef={globeRef} />}
       <Player
         origin={origin}
+        globeRef={globeRef}
         pose={pose}
         panels={panelRefs}
         menus={menus}
@@ -282,7 +284,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       </Player>
       <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} stats={state.stats} />
       {/* (after the Earth's placed for the frame) */}
-      <SkyLayer pose={pose} stars={showStars} constellations={state.constellations} bodies={!seeThrough} markers={state.locationMarkers} />
+      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} bodies={!seeThrough} markers={state.locationMarkers} />
       {inSession && hasControllers && state.controllerGuide && <ControllerGuide textSize={state.textSize} />}
       {immersive && !hasControllers && <GazeReticle />}
       {inSession && <XRHeaderLabel world={world} text={header} view={VIEW_ICONS[state.view] && state.view.startsWith('phone') ? VIEW_ICONS[state.view] : 'vr'} />}

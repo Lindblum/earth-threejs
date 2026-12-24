@@ -107,6 +107,15 @@ export function makeMarker(l) {
     ctx.lineWidth = 1.5;
     ctx.fill();
     ctx.stroke();
+  } else if (style.mark === 'ring') {
+    // (round what's there: a nebula, a cluster; 'gap' leaves only its room)
+    for (const [width, colour] of [[3, 'rgba(0, 0, 0, 0.7)'], [1.4, style.color]]) {
+      ctx.beginPath();
+      ctx.arc(mx, cy, 3, 0, Math.PI * 2);
+      ctx.lineWidth = width;
+      ctx.strokeStyle = colour;
+      ctx.stroke();
+    }
   } else if (style.mark === 'storm') {
     // (the storm symbol: an eye and two arms, wound as storms there turn: anticlockwise north, clockwise south)
     ctx.save();
