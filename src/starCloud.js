@@ -20,13 +20,15 @@ const SUN = { mag: 4.83, colour: 0.82 };
 const AHEAD = 3; // world m: what you're going round (the Sun, or a star flown to) is drawn this far off, for the 3D views
 const RADIUS = 1e5; // (as SkyLayer.jsx's, from the Sun)
 
-/** How much of the Sky Map is left, `ly` light years from the Sun: 1 there, none by a few thousand. */
-export const skyLeft = (ly) => 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(ly, 1e-3)), 0, 3.5);
+/** How much of the Sky Map is left, `ly` light years from the Sun: 1 there, none by 4, the nearest star's distance (the 3D stars part from its own, and each would be seen twice). */
+export const skyLeft = (ly) => 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(ly, 1e-3)), -1, 0.6);
 /** The faintest magnitude shown there. */
 const limitFrom = (ly) => 6.5 + 4.2 * Math.log10(Math.max(1, ly / 300));
 
 /** How far out that's taken for: from the Sun, but less by something you've gone up to. */
 const seenFrom = (pose) => Math.min(pose.sunDistance, Math.max(pose.orbitDistance, 0.1 * pose.sunDistance));
+/** Out among them, world m a light year. */
+export const starScale = (pose) => AHEAD / Math.max(pose.orbitDistance, 1e-3);
 /** How bright they're drawn: less the more of them there are together. */
 const strengthFrom = (ly) => 1 - 0.8 * THREE.MathUtils.smoothstep(Math.log10(Math.max(1, ly)), 2.4, 4.8);
 
@@ -175,6 +177,7 @@ export class StarCloud {
     this.order = order;
     this.points = null;
     this.names = null;
+    this.stars = null;
     this.askAt = 0;
     this.gone = false;
   }
@@ -199,6 +202,7 @@ export class StarCloud {
         this.points.frustumCulled = false;
         this.points.renderOrder = this.order;
         this.points.raycast = () => {};
+        this.stars = { at, mag }; // (light years, absolute: for the constellations' figures)
         this.names = new StarNames(names, this.prepare);
         this.group.add(this.points, this.names.group);
       })
@@ -217,7 +221,7 @@ export class StarCloud {
     u.eye.value.copy(pose.eye).multiplyScalar(pose.out ? SKY_LY : 0);
     u.aside.value.copy(pose.eye);
     u.away.value = pose.out ? 1 : 0;
-    const scale = pose.out ? AHEAD / Math.max(pose.orbitDistance, 1e-3) : 1;
+    const scale = pose.out ? starScale(pose) : 1;
     u.scale.value = scale;
     u.limit.value = limitFrom(ly);
     u.px.value = dpr;

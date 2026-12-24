@@ -42,7 +42,7 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\n(on the sky: turn the view)\nClick a world in the sky:\nfly there\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
+      left: 'Drag: move over the Earth\n(on the sky: turn the view;\non the minimap: spin the world)\nClick a world in the sky:\nfly there\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
       middle: 'Drag: move over the Earth\n(on the sky: turn the view)',
       right: 'Drag: look round, on the spot\nShift + drag: spin the world\nround its centre',
       wheel: 'Scale, about the mouse',
@@ -61,7 +61,7 @@ export const CONTROLS = {
   },
   touch: {
     tap: "Tap a world in the sky: fly there\nTile Status on, a tile: its finer tiles asked for again",
-    drag: 'Drag: move over the Earth',
+    drag: 'Drag: move over the Earth\n(on the minimap: spin the world)',
     pinch: 'Pinch: scale, about the fingers',
     twist: 'Twist: turn',
     twoDrag: 'Two-finger drag: move over the Earth',

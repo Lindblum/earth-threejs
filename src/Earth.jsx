@@ -19,6 +19,7 @@ import { START_PITCH } from './EarthPose.js';
 import { angleDiff } from './geo.js';
 import { makePin, placePin } from './pin.js';
 import { CURSORS } from './cursors.js';
+import { minimapView } from './minimap.js';
 import { rayThrough, viewSpan } from './wideView.js';
 
 // The globe in the scene: placed each frame by the Earth's pose (after the
@@ -217,6 +218,8 @@ function intersectSphere(o, d, radius) {
  * Out among the 3D stars there (Map → 3D Stars), a drag turns them round the Sun, or the star flown to, and the
  * wheel goes nearer or further from it.
  *
+ * A drag that starts on the minimap (minimap.js), with any button or a finger, spins the world with it, as Orbit: Object does.
+ *
  * At the Sky (bodies.js SKY: you're inside its ball of stars) they're the same: a drag moves the stars under
  * the pointer, the wheel goes toward the ones under it, or back to the middle; Q / E roll the view, and WASD
  * fly through it.
@@ -249,6 +252,12 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       rayThrough(_ray, _ndc, camera);
       return _ray.ray;
     };
+    /** On the minimap at `e`: the turn there per px dragged (minimapView.at); else null. */
+    const minimapAt = (e) => {
+      if (!minimapView.at) return null;
+      const r = canvas.getBoundingClientRect();
+      return minimapView.at(e.clientX - r.left, e.clientY - r.top);
+    };
     const hitAt = (e) => globeRef.current?.ground(pose).raycast(rayAt(e), pose) ?? null;
     const centreHit = () => {
       _ndc.set(0, 0);
@@ -271,12 +280,21 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     let landed = false; // the press now down stopped a flight: it's no click on a world
     /** A left or middle drag (or a finger's) begun at `e`: on the ground, it's moved over (pan); on the sky, the sky's grabbed (the view turned). */
     const grabAt = (e, id) => {
+      const globe = minimapAt(e);
+      if (globe) return { mode: 'minimap', id, x: e.clientX, y: e.clientY, rate: globe };
       if (pose.out) return { mode: 'spin', id, x: e.clientX, y: e.clientY, rate: OUT_SPIN_RATE }; // (among the 3D stars: they're turned round what you're going round)
       const hit = hitAt(e);
       return hit ? { mode: 'pan', id, point: hit.ecef.clone().normalize(), radius: hit.ecef.length() } : { mode: 'sky', id, x: e.clientX, y: e.clientY };
     };
     const onDown = (e) => {
       if (gl.xr.isPresenting) return;
+      if (!drag && minimapAt(e)) {
+        // (whichever button; and no click on what's behind it)
+        drag = grabAt(e, e.pointerId);
+        canvas.setPointerCapture(e.pointerId);
+        canvas.style.cursor = CURSORS.orbit;
+        return;
+      }
       if (e.button === 1 && !drag) {
         // the middle button: dragged over the world, or the sky, as the left (but no click)
         drag = grabAt(e, e.pointerId);
@@ -315,7 +333,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     // the cursor while no button's held: what a press would do there (cursors.js), looked at once a frame at most
     let hoverAt = null; // the mouse's last move
     let hoverFrame = 0;
-    const hoverCursor = (e) => (gl.xr.isPresenting ? '' : flightAt(e) ? CURSORS.body : hitAt(e) ? CURSORS.ground : CURSORS.sky);
+    const hoverCursor = (e) => (gl.xr.isPresenting ? '' : minimapAt(e) ? CURSORS.orbit : flightAt(e) ? CURSORS.body : hitAt(e) ? CURSORS.ground : CURSORS.sky);
     const hover = (e) => {
       hoverAt = e;
       if (hoverFrame) return;
@@ -348,6 +366,12 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       t.dy += dy;
       t.apply = applyTurn;
     };
+    /** The camera's height over the plain globe (m); null at the Sky. */
+    const heightNow = () => {
+      if (pose.body === SKY) return null;
+      const at = pose.toEcef(camera.getWorldPosition(_o), _d);
+      return pose.body.toGeodetic(at.x, at.y, at.z).h;
+    };
     const applyTurn = (drag, dx, dy) => {
       if (drag.mode === 'sky') {
         // the sky held: what's under the pointer kept under it (moved right: turned left; down: looking up)
@@ -358,6 +382,12 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         // (moved right: turned right; up: looking up)
         pose.turnAbout(camera.position, dx * LOOK_RATE * upsideDown(pitch.current));
         pitch.current = tilted(pitch.current - dy * LOOK_RATE);
+      } else if (drag.mode === 'minimap') {
+        // (its globe kept under the pointer: the near side of a world, the far side of the ball of stars)
+        const side = pose.out ? -1 : 1;
+        const before = heightNow();
+        spinBy(side * dx * drag.rate.x, side * dy * drag.rate.y);
+        if (before != null) pose.rise((before - heightNow()) * pose.scale); // (so far round, the Earth's bulge would take you kilometres nearer its ground, or further)
       } else spinBy(dx * drag.rate, dy * drag.rate);
     };
     /**
@@ -513,7 +543,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       w.log += -e.deltaY * unit * ZOOM_RATE;
       w.body = pose.body;
       w.real = pose.realScale; // (Scale 1:1: toward the ground in the middle of the view)
-      if (!w.real) w.ecef = (hitAt(e) ?? centreHit())?.ecef.clone() ?? null;
+      if (!w.real) w.ecef = ((minimapAt(e) ? null : hitAt(e)) ?? centreHit())?.ecef.clone() ?? null;
     };
     const onContext = (e) => e.preventDefault();
     const onKey = (e) => {

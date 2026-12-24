@@ -315,16 +315,16 @@ export function menuItems(state, env) {
     ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'locationMarkers', 'constellations', 'detail', 'clearCache']),
+          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'locationMarkers', 'constellations', 'minimap', 'detail', 'clearCache']),
         ]
       : state.body && state.body !== 'earth'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['worldImagery', 'skyMap', 'terrain', 'locationMarkers', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Map', 'layers', ['worldImagery', 'skyMap', 'terrain', 'locationMarkers', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
         ]
       : [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
-          group('map', 'Map', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Map', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
     group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
@@ -585,7 +585,13 @@ function settingsById(state, env) {
       id: 'constellations',
       label: `Constellations: ${state.constellations ? 'On' : 'Off'}`,
       icon: state.constellations ? 'constellationsOn' : 'constellationsOff',
-      title: "The constellations' figures and names, over the stars where they are now (with the Skybox background)",
+      title: "The constellations' figures and names, over the stars where they are now (with the Skybox background); out among the 3D Stars, their lines go from star to star where they really are",
+    },
+    {
+      id: 'minimap',
+      label: `Minimap: ${state.minimap ? 'On' : 'Off'}`,
+      icon: state.minimap ? 'minimapOn' : 'minimapOff',
+      title: "A small globe of the world you're at, in the window's bottom-left corner: turned as the world is, a dot where you are and an arrow the way you face (at the Sky, the stars round you, a ring round what's ahead). Drag it to go round the world. In XR it's docked on the left controller: a grip takes it, as it does the panels",
     },
     {
       id: 'detail',
@@ -722,7 +728,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {

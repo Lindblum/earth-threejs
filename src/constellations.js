@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MarkerFader, makeMarker } from './places.js';
+import { fromRaDec } from './sky.js';
 import { inWindow, isWide, overlay } from './wideView.js';
 
 // Map → Constellations: the figures and names, from public/data/constellations.json (made from
@@ -18,7 +19,7 @@ export const CONSTELLATION_STYLES = [
   { font: 'italic 500 12px', color: '#9db3d6', mark: null },
 ];
 
-/** public/data/constellations.json: { names: [[name, ra, dec (degrees, J2000), rank]], lines: [ra0, dec0, ra1, dec1, …] }. */
+/** public/data/constellations.json: { names: [[name, ra, dec (degrees, J2000), rank]], lines: [ra0, dec0, ra1, dec1, …], figures: [[name's index, how many of the lines are its]] }. */
 export const loadConstellations = () =>
   fetch(`${import.meta.env.BASE_URL}data/constellations.json`).then((r) => {
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -154,4 +155,106 @@ export class SkyNames {
     this.shown = [];
     for (const m of this.names) if (m.sprite) this.freeSprite(m);
   }
+}
+
+const DEG = Math.PI / 180;
+const AT_STAR = Math.cos(0.05 * DEG); // a line's end is at a star this near it in the sky, the brightest of them
+const NAKED_EYE = 7; // (the faintest looked for, from the Sun)
+const NAMED_OVER = 0.09; // a figure's named while it's wider than this, seen from where you are (its middle's reach over how far that is)
+// (light years from the Sun, log10) the figures fade out as they shrink to a knot round the Sun
+const FADE_LY = [2.2, 3.8];
+
+/**
+ * The figures among the 3D stars (starCloud.js), each line from star to star where they really are, so from
+ * the Sun they look as they do in the sky, and from elsewhere come apart. `data`: loadConstellations';
+ * `stars`: the cloud's { at (light years), mag (absolute) }; `material`: the lines', with uniforms `eye`, `scale`, `opacity`.
+ */
+export class FiguresAmongStars {
+  constructor(data, stars, material, order, prepare) {
+    this.group = new THREE.Group();
+    this.group.name = 'figuresAmongStars';
+    this.opacity = material.uniforms.opacity.value;
+    const starAt = starFinder(stars);
+    const positions = [];
+    const named = [];
+    let next = 0;
+    this.missed = 0; // (lines with no star at an end: left out)
+    for (const [index, count] of data.figures) {
+      const reach = [];
+      for (const end = next + 4 * count; next < end; next += 4) {
+        const a = starAt(data.lines[next], data.lines[next + 1]);
+        const b = starAt(data.lines[next + 2], data.lines[next + 3]);
+        if (!a || !b) {
+          this.missed++;
+          continue;
+        }
+        positions.push(...a, ...b);
+        reach.push(a, b);
+      }
+      if (!reach.length) continue;
+      // its name: where the sky has it, as far as the middle one of its stars
+      const [name, ra, dec, rank] = data.names[index];
+      const far = reach.map((p) => p.length()).sort((p, q) => p - q);
+      const ly = fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(far[far.length >> 1]);
+      const wide = reach.map((p) => p.distanceTo(ly)).sort((p, q) => p - q);
+      named.push({ name, ly, rank, wide: wide[wide.length >> 1], style: CONSTELLATION_STYLES[rank - 1], at: new THREE.Vector3() });
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    this.lines = new THREE.LineSegments(geometry, material);
+    this.lines.frustumCulled = false;
+    this.lines.renderOrder = order;
+    this.lines.raycast = () => {};
+    this.all = named.sort((a, b) => a.rank - b.rank);
+    this.names = new SkyNames([], prepare);
+    // (a click on one: back to the Sun, to see it as it looks from there)
+    this.names.found = (m) => ({ name: m.name, lat: Math.asin(m.ly.z / m.ly.length()), lon: Math.atan2(m.ly.y, m.ly.x) });
+    this.group.add(this.lines, this.names.group);
+  }
+
+  /** Per frame, its group turned to the stars and stood at the viewer: seen from `eye` (light years), drawn at `scale` (world m a light year); `camera`; `height`, the view's (px). */
+  update(eye, scale, camera, height) {
+    const u = this.lines.material.uniforms;
+    const left = 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(1, eye.length())), ...FADE_LY);
+    u.eye.value.copy(eye);
+    u.scale.value = scale;
+    u.opacity.value = this.opacity * left;
+    this.group.visible = left > 0.01;
+    if (!this.group.visible) return;
+    this.names.fader.dim = left;
+    this.names.names = this.all.filter((m) => m.wide > NAMED_OVER * m.ly.distanceTo(eye));
+    for (const m of this.all) {
+      m.at.copy(m.ly).sub(eye).multiplyScalar(scale);
+      m.sprite?.position.copy(m.at);
+    }
+    this.names.update(camera, height);
+  }
+
+  dispose() {
+    this.names.names = this.all;
+    this.names.dispose();
+    this.lines.geometry.dispose();
+    this.lines.material.dispose();
+  }
+}
+
+/** (ra, dec) (degrees) -> the star there, where it really is (light years), or null. */
+function starFinder({ at, mag }) {
+  const bright = [];
+  for (let i = 1; i < mag.length; i++) { // (the first's the Sun)
+    const p = new THREE.Vector3().fromArray(at, 3 * i);
+    const seen = mag[i] + 5 * Math.log10(p.length() / 32.61564);
+    if (seen < NAKED_EYE) bright.push({ p, way: p.clone().normalize(), seen });
+  }
+  const found = new Map();
+  const v = new THREE.Vector3();
+  return (ra, dec) => {
+    const key = `${ra},${dec}`;
+    if (found.has(key)) return found.get(key);
+    fromRaDec(ra * DEG, dec * DEG, v);
+    let best = null;
+    for (const s of bright) if (s.way.dot(v) > AT_STAR && !(s.seen >= best?.seen)) best = s;
+    found.set(key, best?.p ?? null);
+    return best?.p ?? null;
+  };
 }

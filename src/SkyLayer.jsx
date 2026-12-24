@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GALACTIC_FROM_SKYBOX, J2000_FROM_GALACTIC, SUN_ANGULAR_RADIUS, fromRaDec, sky, updateSky } from './sky.js';
-import { CONSTELLATION_STYLES, SkyNames, loadConstellations, skyNames } from './constellations.js';
+import { CONSTELLATION_STYLES, FiguresAmongStars, SkyNames, loadConstellations, skyNames } from './constellations.js';
 import { ATMOSPHERE_GLSL, RT, altitudeKm, atmosphereUniforms, sunColorFrom } from './atmosphere.js';
 import { WGS84_A, WGS84_B } from './geo.js';
 import { SKY_MAPS } from './sources.js';
 import { SkyMap } from './skyMap.js';
 import { skyMarkers } from './skyMarkers.js';
-import { StarCloud, skyLeft } from './starCloud.js';
+import { StarCloud, skyLeft, starScale } from './starCloud.js';
+import { SKY_LY } from './EarthPose.js';
 import { BODIES, EARTH, MOON, SKY, bodyCentre, bodyToEcef, bodyTurn } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
 import { RINGED, RINGS, RING_SHADOW_GLSL, loadRings, placeRings, ringUniforms, ringsMesh } from './rings.js';
@@ -53,7 +54,7 @@ const DAY_HIDES = [6, 0.995]; // the air hides what's behind it by its brightnes
 const GLOW_IN_AIR = 0.6; // the Sun's glow, under the sky (which has its own, round it)
 // The Earth, seen from the Moon: NASA's Blue Marble (day) and Black Marble (night lights), one picture each from GIBS (equirectangular)
 const gibsWorld = (layer, w, extra = '') => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${layer}&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${w}&HEIGHT=${w / 2}&FORMAT=image/jpeg${extra}`;
-const EARTH_DAY_URL = gibsWorld('BlueMarble_ShadedRelief_Bathymetry', 2048);
+export const EARTH_DAY_URL = gibsWorld('BlueMarble_ShadedRelief_Bathymetry', 2048);
 const EARTH_NIGHT_URL = gibsWorld('VIIRS_Black_Marble', 1024, '&TIME=2016-01-01');
 // Map → Location Markers: the worlds and the Sun named, once they're this small in the sky (an angular radius)
 const BODY_NAMED_UNDER = 5 * DEG;
@@ -72,6 +73,21 @@ const MOON_NAME_APART = 1 * DEG; // a moon's name only once it's this far from i
 
 /** A vertex shader's end: at the far plane. */
 const AT_INFINITY = /* glsl */ `gl_Position.z = gl_Position.w * ${FAR_DEPTH};`;
+
+/** The figures' lines out among the 3D stars, their ends in light years: from `eye`, `scale` world m a light year. */
+const farLineMaterial = () => {
+  const m = lineMaterial();
+  m.name = 'ConstellationLinesFar';
+  Object.assign(m.uniforms, { eye: { value: new THREE.Vector3() }, scale: { value: 1 } });
+  m.vertexShader = /* glsl */ `
+      uniform vec3 eye;
+      uniform float scale;
+      void main() {
+        gl_Position = projectionMatrix * modelViewMatrix * vec4((position - eye) * scale, 1.0);
+        ${AT_INFINITY}
+      }`;
+  return m;
+};
 
 const lineMaterial = () =>
   new THREE.ShaderMaterial({
@@ -135,8 +151,10 @@ function constellationsGroup() {
     if (performance.now() < askAt) return;
     askAt = Infinity;
     loadConstellations()
-      .then(({ names, lines }) => {
+      .then((data) => {
         if (group.userData.gone) return;
+        const { names, lines } = data;
+        group.userData.data = data;
         const positions = new Float32Array((lines.length / 2) * 3);
         const v = new THREE.Vector3();
         for (let i = 0; i < lines.length / 2; i++) fromRaDec(lines[i * 2] * DEG, lines[i * 2 + 1] * DEG, v).toArray(positions, i * 3);
@@ -145,7 +163,7 @@ function constellationsGroup() {
         const figures = new THREE.LineSegments(geometry, lineMaterial());
         figures.frustumCulled = false;
         figures.renderOrder = ORDER.lines;
-        group.userData.names = new SkyNames(names.sort((a, b) => a[3] - b[3]).map(([name, ra, dec, rank]) => ({ name, style: CONSTELLATION_STYLES[rank - 1], at: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(RADIUS) })), inTheSky);
+        group.userData.names = new SkyNames([...names].sort((a, b) => a[3] - b[3]).map(([name, ra, dec, rank]) => ({ name, style: CONSTELLATION_STYLES[rank - 1], at: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(RADIUS) })), inTheSky);
         group.userData.figures = figures;
         group.add(figures, group.userData.names.group);
       })
@@ -617,6 +635,7 @@ function airMesh() {
 }
 
 const _off = new THREE.Vector3();
+const _eyeLy = new THREE.Vector3();
 const _cam = new THREE.Vector3();
 const _turn = new THREE.Quaternion();
 const _q = new THREE.Quaternion();
@@ -634,7 +653,7 @@ const _q2 = new THREE.Quaternion();
 const _ringAt = new THREE.Vector3();
 const _ringScale = new THREE.Vector3();
 const _ringMatrix = new THREE.Matrix4();
-const SKYBOX_TO_J2000 = J2000_FROM_GALACTIC.clone().multiply(GALACTIC_FROM_SKYBOX);
+export const SKYBOX_TO_J2000 = J2000_FROM_GALACTIC.clone().multiply(GALACTIC_FROM_SKYBOX);
 const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)));
 
 /**
@@ -678,6 +697,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       things.markers.userData.gone = true;
       things.markers.userData.names?.dispose();
       things.stars.dispose();
+      things.constellations.userData.among?.dispose();
       things.skybox.geometry.dispose();
       things.skybox.material.dispose(); // (its picture the background's)
       things.constellations.userData.names?.dispose();
@@ -742,7 +762,17 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     }
 
     const c = things.constellations;
-    c.visible = stars && constellations && left > 0.01;
+    const cloud = things.stars;
+    cloud.group.visible = inSky && (stars3d || pose.out);
+    // (out among the 3D stars, the figures join them where they are, not on the sky's wall: `among`)
+    if (cloud.group.visible && constellations) c.userData.load();
+    if (cloud.group.visible && constellations && cloud.stars && c.userData.data && !c.userData.among) {
+      c.userData.among = new FiguresAmongStars(c.userData.data, cloud.stars, farLineMaterial(), ORDER.lines, inTheSky);
+      cloud.group.add(c.userData.among.group);
+    }
+    const among = pose.out && stars && constellations ? c.userData.among : null;
+    if (c.userData.among) c.userData.among.group.visible = Boolean(among);
+    c.visible = stars && constellations && !among && left > 0.01;
     if (c.userData.figures) c.userData.figures.material.uniforms.opacity.value = LINE_OPACITY * left;
     if (c.userData.names) c.userData.names.fader.dim = left;
     c.quaternion.copy(starsToWorld);
@@ -764,11 +794,13 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     }
 
     // at the Sky, the 3D stars (Map → 3D Stars)
-    const cloud = things.stars;
-    cloud.group.visible = inSky && (stars3d || pose.out);
+    if (among) {
+      cloud.group.quaternion.copy(starsToWorld);
+      among.update(_eyeLy.copy(pose.eye).multiplyScalar(SKY_LY), starScale(pose), camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr);
+    }
     if (cloud.group.visible) {
       cloud.group.quaternion.copy(starsToWorld);
-      cloud.update(pose, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, c.visible && left > 0.3 ? c.userData.names : null);
+      cloud.update(pose, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, among?.group.visible ? among.names : c.visible && left > 0.3 ? c.userData.names : null);
     }
 
     // the air, on the Earth
@@ -804,7 +836,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       names.covered = home === SKY ? null : (at) => blocked(_viewer, _coveredDir.copy(at).sub(_cam).normalize().applyQuaternion(_coveredTurn.copy(ecefToWorld).invert()), bodyCentre(home), home.radius, Infinity);
     }
     things.names.userData.wideHidden = !dark;
-    skyNames.shown = dark ? [...[c, k].flatMap((g) => (g.visible && left > 0.3 && g.userData.names) || []), ...(cloud.group.visible && cloud.names?.group.visible ? [cloud.names] : [])] : [];
+    skyNames.shown = dark ? [...[c, k].flatMap((g) => (g.visible && left > 0.3 && g.userData.names) || []), ...(among?.group.visible ? [among.names] : []), ...(cloud.group.visible && cloud.names?.group.visible ? [cloud.names] : [])] : [];
     // (the quad's four corners all at the Sun's direction; `corner` spreads them)
     const p = things.sun.geometry.attributes.position;
     for (let i = 0; i < 4; i++) p.setXYZ(i, _sun.x, _sun.y, _sun.z);

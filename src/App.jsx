@@ -142,7 +142,7 @@ const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, minimap, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -160,6 +160,7 @@ function loadMap() {
     skyMap: SKY_MAPS[saved.skyMap] ? saved.skyMap : 'milkyWay',
     constellations: saved.constellations === true,
     stars3d: saved.stars3d === true,
+    minimap: saved.minimap === true,
     detail: snapToSlider(DETAIL, saved.detail),
     tileMemory: snapToSlider(TILE_MEMORY, saved.tileMemory ?? (isHeadsetBrowser() ? 350 : TILE_MEMORY.default)),
   };
@@ -1365,6 +1366,10 @@ export default function App() {
   pose.skyNearest = nearestFor(SKY_MAPS[state.skyMap]);
   const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   if (inSky && state.stars3d) groundCredits.push(creditRow('Stars in 3D: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
+  if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('The minimap: NASA Blue Marble, via NASA GIBS'));
+  if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
+  const minimapOf = state.minimap && !inSky && atMoon ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)
+  if (minimapOf && minimapOf !== worldMap(worldHere.id, state.worldImagery).credit) groundCredits.push(creditRow(minimapOf));
   const creditsWell = state.background === 'solid' && !inSky ? groundCredits : [...groundCredits, creditRow(SKY_MAPS[state.skyMap].credit)]; // (the stars' too)
   // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
@@ -1459,6 +1464,7 @@ export default function App() {
     else if (id === 'rain') actions.setMap({ rain: !state.rain });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
+    else if (id === 'minimap') actions.setMap({ minimap: !state.minimap });
     else if (id === 'stars3d') {
       if (state.stars3d && pose.out) pose.flight = skyFlight(pose, null, inXR); // (back to the Sun first)
       actions.setMap({ stars3d: !state.stars3d });

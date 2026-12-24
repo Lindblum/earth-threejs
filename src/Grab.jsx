@@ -47,8 +47,12 @@ import { START_PITCH } from './EarthPose.js';
 // panel, its thumbstick pushes it away or reels it in (up / down) and rolls
 // it (left / right).
 //
-// Without controllers (gaze, phones) the menu stands at `home` instead and
-// the View panel hides.
+// The minimap (Map → Minimap) docks, comes off and is held the same way, a globe
+// beside the panels' stack; it has nothing to press, so pointing at it leaves
+// the sticks alone.
+//
+// Without controllers (gaze, phones) the menu stands at `home` instead, the
+// minimap to its left, and the View panel hides.
 
 const HANDS = ['left', 'right'];
 const otherHand = (hand) => (hand === 'left' ? 'right' : 'left');
@@ -62,14 +66,16 @@ const PULSE = { grab: [0.6, 50], detach: [0.4, 30], dock: [0.9, 80], zone: [0.25
 
 /** Docked on one controller, the panels stand stacked upward in this order (the first nearest it). */
 const DOCK_STACK = ['view', 'menu'];
+const MINIMAP = 'minimap'; // (docked beside the stack, on its left, level with its foot)
 /** Where each panel docks at first. */
-const FIRST_DOCK = { menu: 'left', view: 'left' };
+const FIRST_DOCK = { menu: 'left', view: 'left', [MINIMAP]: 'left' };
 const dockPose = (mirror) => ({
   anchor: new THREE.Vector3(-0.01 * mirror, 0.06, 0.02),
   turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(-45), 0, THREE.MathUtils.degToRad(5 * mirror), 'YXZ')),
 });
 const DOCK_POSE = { left: dockPose(1), right: dockPose(-1) };
 const DOCK_GAP = 0.008; // m between docked panels
+const MINIMAP_GAP = 0.015; // m between the minimap and the panels
 const DOCK_SCALE = 0.5; // docked, the panels are half their free size
 const DOCK_REACH = 0.12; // m: a held panel let go this near the other controller docks there
 const TOUCH_REACH = 0.03; // m: a grip this near a panel's face takes it
@@ -145,6 +151,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
   const reportedFocus = useRef('');
   const pointedAt = useRef({}); // hand -> the control its ray was last on, "panel:id" (the lit one follows the ray as it moves)
   const docks = useRef(Object.fromEntries(Object.entries(FIRST_DOCK).map(([key, hand]) => [key, { dock: hand }])));
+  const minimapWas = useRef(null); // the minimap's group, last frame
   const taps = useRef({});
   const pressed = useRef({});
   const triggerAt = useRef({}); // hand -> when its trigger went down on another world in the sky (s: let go soon, it flies there)
@@ -164,6 +171,12 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     const groupOf = (key) => panels[key]?.current ?? null;
     const shownPanels = () => Object.keys(docks.current).filter((key) => groupOf(key) && isShown(groupOf(key)));
     if (o) _originInverse.copy(o.matrixWorld).invert();
+    // the minimap just turned on: docked, wherever it was left before
+    if (groupOf(MINIMAP) !== minimapWas.current) {
+      minimapWas.current = groupOf(MINIMAP);
+      docks.current[MINIMAP] = { dock: FIRST_DOCK[MINIMAP] };
+      for (const hand of HANDS) if (grabs.current[hand]?.key === MINIMAP) grabs.current[hand] = { target: 'none' };
+    }
 
     const placeWorld = (key, world) => {
       _local.multiplyMatrices(_originInverse, world).decompose(groupOf(key).position, groupOf(key).quaternion, groupOf(key).scale);
@@ -377,9 +390,12 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       return 0;
     };
     const pointing = {}; // hand -> the panel its ray is on: its stick scrolls that panel, not the world
+    const onMinimap = {}; // hand -> its ray is on the minimap
     for (const hand of HANDS) {
       const c = controllers[hand];
       pointing[hand] = c && !busy[hand] ? panelPointed(c) : null;
+      onMinimap[hand] = pointing[hand]?.key === MINIMAP;
+      if (onMinimap[hand]) pointing[hand] = null; // (nothing on it to work: the sticks move you still)
       const scrollBy = pointing[hand] && groupOf(pointing[hand].key)?.userData.scrollBy;
       if (scrollBy && c.stick.y) scrollBy(c.stick.y * MENU_SCROLL_SPEED * dt);
     }
@@ -478,7 +494,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     };
     for (const hand of HANDS) {
       const c = controllers[hand];
-      if (!c || pointing[hand] || busy[hand] || pose.flight) {
+      if (!c || pointing[hand] || onMinimap[hand] || busy[hand] || pose.flight) {
         triggerAt.current[hand] = null;
         continue;
       }
@@ -542,17 +558,25 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     // the panels not held: docked ones stacked on their controller, or at home without controllers
     const gaze = !controllers.left && !controllers.right;
     const rows = { left: [], right: [] };
-    for (const key of DOCK_STACK) {
+    for (const key of [...DOCK_STACK, MINIMAP]) {
       const g = groupOf(key);
       const d = docks.current[key];
       if (!g) continue;
-      if (key !== 'menu') g.visible = !gaze;
+      if (key === 'view') g.visible = !gaze;
       if (HANDS.some((hand) => grabs.current[hand]?.key === key) || !d.dock) continue;
       if (gaze) {
         if (key === 'menu') {
           g.position.copy(homePose.position);
           g.quaternion.copy(homePose.quaternion);
           g.scale.setScalar(homeScale * textSize);
+        } else if (key === MINIMAP) {
+          const s = homeScale * textSize;
+          const menu = groupOf('menu') ? boundsOf(groupOf('menu')) : { left: 0, bottom: 0 };
+          const r = boundsOf(g).right;
+          _pos.set((menu.left - r) * s - MINIMAP_GAP, (menu.bottom + r) * s, 0).applyQuaternion(homePose.quaternion);
+          g.position.copy(homePose.position).add(_pos);
+          g.quaternion.copy(homePose.quaternion);
+          g.scale.setScalar(s);
         }
         d.on = null;
         continue;
@@ -564,14 +588,15 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       const keys = rows[hand];
       if (!keys.length) continue;
       const sc = DOCK_SCALE * textSize;
-      const first = boundsOf(groupOf(keys[0]));
+      const first = keys[0] === MINIMAP ? { button: 0, left: 0 } : boundsOf(groupOf(keys[0]));
       const x = -(first.button - first.left) * sc;
       let y = 0;
       keys.forEach((key, i) => {
         const g = groupOf(key);
         const b = boundsOf(g);
         const dp = DOCK_POSE[hand];
-        _pos.set(x - b.left * sc, y - b.bottom * sc, i * 0.0005).applyQuaternion(dp.turn).add(dp.anchor);
+        const beside = key === MINIMAP;
+        _pos.set(beside ? x - b.right * sc - MINIMAP_GAP : x - b.left * sc, (beside ? 0 : y) - b.bottom * sc, beside ? 0 : i * 0.0005).applyQuaternion(dp.turn).add(dp.anchor);
         _world.compose(_pos, dp.turn, _scale.setScalar(sc)).premultiply(controllers[hand].rayMatrix);
         placeWorld(key, _world);
         const fly = docks.current[key].fly;

@@ -31,9 +31,14 @@ def add(kind, ra, dec, pc, mag, colour):
     count[kind] = count.get(kind, 0) + 1
 
 
+# Naked-eye stars AT-HYG has no distance for (each in a constellation's figure), by Hipparcos number, in parsecs: Beta Phoenicis
+# (its pair's orbit: Argyle et al. 2015), Mu Sagittarii (its companions' Gaia parallaxes), Mu Cephei (its neighbours'; disputed, 400 to 1,000)
+KNOWN = {'5165': 55.8, '89341': 1520, '107259': 940}
+
 with gzip.open(os.path.join(src, 'hyglike.csv.gz'), 'rt', encoding='utf8') as f:
     for r in csv.DictReader(f):
-        d = float(r['dist'] or 0)
+        known = KNOWN.get(r['hip'])
+        d = known or float(r['dist'] or 0)
         if r['proper'] == 'Sol' or not 0 < d < 1e5 or not r['mag']:
             continue
         mag, ra, dec = float(r['mag']), float(r['ra']) * 15, float(r['dec'])
@@ -41,7 +46,7 @@ with gzip.open(os.path.join(src, 'hyglike.csv.gz'), 'rt', encoding='utf8') as f:
             continue
         add('near', ra, dec, d, mag, float(r['ci'] or 0.6) * 1.2)
         if r['proper']:
-            names.append([r['proper'], ra, dec, d * LY, float(r['absmag']), 'star'])
+            names.append([r['proper'], ra, dec, d * LY, mag - 5 * math.log10(d / 10) if known else float(r['absmag']), 'star'])
 
 def magellanic(ra, dec):
     """In a Magellanic Cloud: another galaxy, its stars too far for the distances here (they'd make a spike pointing at it)"""

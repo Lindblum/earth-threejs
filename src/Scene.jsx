@@ -15,6 +15,7 @@ import { SideBySide } from './SideBySide.jsx';
 import { DesktopControls, Earth } from './Earth.jsx';
 import { playTick } from './sound.js';
 import { SkyLayer, sunInWorld } from './SkyLayer.jsx';
+import { MINIMAP_RADIUS, Minimap, minimapView } from './minimap.js';
 import { FLAT_MAX, WideRenderer, setFieldOfView, setFlat } from './wideView.js';
 
 const BASE = import.meta.env.BASE_URL;
@@ -128,6 +129,97 @@ function WideView() {
   useEffect(() => () => drawer.dispose(), [drawer]);
   useFrame(({ gl, scene, camera }) => drawer.render(gl, scene, camera), 1); // priority > 0: R3F skips its own render while this runs
   return null;
+}
+
+const MINIMAP_PX = 150; // windowed, across, at Text Size 100%...
+const MINIMAP_SHARE = 0.28; // ...and at most this much of the window's shorter side
+const MINIMAP_GAP = 6; // px between it and the panels' lowest reach
+
+/** Map → Minimap's globe (minimap.js), kept up with the pose each frame. */
+function useMinimap(pose, windowed) {
+  const minimap = useMemo(() => new Minimap(), []);
+  if (import.meta.env.DEV) window.__minimap = minimap; // (for tests)
+  useEffect(() => () => minimap.dispose(), [minimap]);
+  useFrame(({ gl, scene, camera }) => minimap.update(pose, gl.xr.isPresenting ? gl.xr.getCamera() : camera, scene, windowed));
+  return minimap;
+}
+
+/**
+ * The minimap over the window's bottom-left corner, in each eye's half in 3D: SBS (`sbs`: 'half', squeezed, or 'full').
+ * Drawn after the view: R3F then leaves that to us, unless SideBySide or WideView draws it (`drawn`).
+ */
+function WindowMinimap({ pose, textSize, sbs, drawn }) {
+  const minimap = useMinimap(pose, true);
+  const size = useThree((s) => s.size);
+  const own = useMemo(() => {
+    const scene = new THREE.Scene();
+    // (from far enough off to look nearly flat, its outline just within the square)
+    const camera = new THREE.PerspectiveCamera(2 * Math.asin((MINIMAP_RADIUS * 1.06) / 1) * THREE.MathUtils.RAD2DEG, 1, 0.5, 2);
+    camera.position.z = 1;
+    camera.updateMatrixWorld();
+    return { scene, camera };
+  }, []);
+  useEffect(() => {
+    own.scene.add(minimap.group);
+    return () => own.scene.remove(minimap.group);
+  }, [own, minimap]);
+  const across = Math.round(Math.min(MINIMAP_PX * textSize, MINIMAP_SHARE * Math.min(size.width, size.height)));
+  // (clear of a phone's notch and home bar)
+  const corner = useMemo(() => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;visibility:hidden;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom))';
+    document.body.append(probe);
+    const { left, bottom } = getComputedStyle(probe);
+    probe.remove();
+    return { left: parseFloat(left) || 12, bottom: parseFloat(bottom) || 12 };
+  }, [size.width, size.height]);
+  // where it takes a drag (in either eye's half)
+  useEffect(() => {
+    const squeeze = sbs === 'half' ? 0.5 : 1;
+    const half = across / 2;
+    minimapView.at = (x, y) => {
+      if (sbs) x %= size.width / 2;
+      const [dx, dy] = [x / squeeze - corner.left - half, size.height - y - corner.bottom - half];
+      if (Math.hypot(dx, dy) > half) return null;
+      const r = (half / 1.06) * (minimap.radius / MINIMAP_RADIUS); // (the globe's own radius, px)
+      return { x: 1 / (r * squeeze), y: 1 / r };
+    };
+    return () => void (minimapView.at = null);
+  }, [minimap, across, corner, size.width, size.height, sbs]);
+  // the panels stop above it
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--minimap-room', `${across + corner.bottom - 12 + MINIMAP_GAP}px`);
+    return () => document.documentElement.style.removeProperty('--minimap-room');
+  }, [across, corner]);
+  useFrame(({ gl, scene, camera }) => {
+    if (!drawn || gl.xr.isPresenting) gl.render(scene, camera);
+    if (gl.xr.isPresenting) return; // (a session just starting)
+    const { autoClear } = gl;
+    gl.autoClear = false;
+    gl.setScissorTest(true);
+    const squeeze = sbs === 'half' ? 0.5 : 1;
+    for (let eye = 0; eye < (sbs ? 2 : 1); eye++) {
+      const at = [(eye * size.width) / 2 + corner.left * squeeze, corner.bottom, across * squeeze, across];
+      gl.setViewport(...at);
+      gl.setScissor(...at);
+      gl.clearDepth();
+      gl.render(own.scene, own.camera);
+    }
+    gl.setScissorTest(false);
+    gl.setViewport(0, 0, size.width, size.height);
+    gl.autoClear = autoClear;
+  }, 2);
+  return null;
+}
+
+/** The minimap in XR: docked, taken and placed as the panels are (Grab.jsx), by its group. */
+function XRMinimap({ pose, groupRef }) {
+  const minimap = useMinimap(pose, false);
+  useLayoutEffect(() => {
+    groupRef.current = minimap.group;
+    return () => void (groupRef.current = null);
+  }, [groupRef, minimap]);
+  return <primitive object={minimap.group} />;
 }
 
 /** Out of XR: the window's projection back (three.js leaves the headset's on the camera). */
@@ -249,7 +341,8 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
   const origin = useRef(null);
   const menuPanel = useRef(null);
   const viewPanel = useRef(null);
-  const panelRefs = useMemo(() => ({ menu: menuPanel, view: viewPanel }), []);
+  const minimapGroup = useRef(null);
+  const panelRefs = useMemo(() => ({ menu: menuPanel, view: viewPanel, minimap: minimapGroup }), []);
   const { options, view } = panels;
   const menus = useRef(null);
   menus.current = { menu: options, view };
@@ -299,10 +392,19 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       >
         {immersive && !menuOverlay && <XRPanel panel={options} onSelect={onSelect} groupRef={menuPanel} focusKey={stickFocus.menu} />}
         {inSession && view && <XRPanel panel={view} onSelect={onSelect} groupRef={viewPanel} focusKey={stickFocus.view} />}
+        {immersive && state.minimap && <XRMinimap pose={pose} groupRef={minimapGroup} />}
       </Player>
       <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} stats={state.stats} />
       {/* (after the Earth's placed for the frame) */}
       <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} bodies={!seeThrough} markers={state.locationMarkers} />
+      {!immersive && state.minimap && (
+        <WindowMinimap
+          pose={pose}
+          textSize={state.textSize}
+          sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null}
+          drawn={SCREEN_STEREO_VIEWS.includes(state.view) || state.fov > FLAT_MAX}
+        />
+      )}
       {inSession && hasControllers && state.controllerGuide && <ControllerGuide textSize={state.textSize} />}
       {immersive && !hasControllers && <GazeReticle />}
       {inSession && <XRHeaderLabel world={world} text={header} view={VIEW_ICONS[state.view] && state.view.startsWith('phone') ? VIEW_ICONS[state.view] : 'vr'} />}

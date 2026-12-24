@@ -92,7 +92,7 @@ canvas { display: block; touch-action: none; }
   flex-direction: column;
   align-items: flex-start;
   gap: var(--ui-gap);
-  max-height: calc(100dvh - 2 * max(12px, env(safe-area-inset-top)));
+  max-height: calc(100dvh - 2 * max(12px, env(safe-area-inset-top)) - var(--minimap-room, 0px)); /* (Map → Minimap's corner left clear: Scene.jsx) */
 }
 
 .hud {
