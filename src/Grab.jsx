@@ -329,6 +329,11 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     }
 
     // both hands on the world: scaled by their distance apart, turned with the line between them, dragged with their midpoint
+    // (zoomed out so far it's left for the Sky, EarthPose pushOut: let go, to be taken again there)
+    if (pose.flight?.itself && holding.current) {
+      holding.current = null;
+      for (const hand of HANDS) grabs.current[hand] = { target: 'none' };
+    }
     const w = holding.current;
     if (w && controllers.left && controllers.right) {
       const l = controllers.left.position;

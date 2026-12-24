@@ -783,6 +783,34 @@ function useMirroredScroll(ref, active) {
   }, [ref, active]);
 }
 
+const FIELDS = 'button, input, .menu-btn';
+/**
+ * ...and what's lit in one eye's copy (pointed at, or stepped to by the keys or the gamepad) is lit in the
+ * other's: `data-twin`, `hover` and / or `lit` (styles.css). Looked at each frame, as the panels are drawn anew.
+ */
+function useMirroredLight(ref, active) {
+  useEffect(() => {
+    if (!active) return;
+    let frame = 0;
+    const look = () => {
+      frame = requestAnimationFrame(look);
+      const eyes = [...(ref.current?.querySelectorAll('.sbs-eye') ?? [])].map((eye) => [...eye.querySelectorAll(FIELDS)]);
+      if (eyes.length !== 2) return;
+      eyes.forEach((fields, k) => {
+        fields.forEach((field, i) => {
+          const twin = eyes[1 - k][i];
+          const light = twin ? [twin.matches(':hover') && 'hover', twin.matches(':focus-visible, [data-lit]:focus') && 'lit'].filter(Boolean).join(' ') : '';
+          if (light === (field.dataset.twin ?? '')) return;
+          if (light) field.dataset.twin = light;
+          else delete field.dataset.twin;
+        });
+      });
+    };
+    look();
+    return () => cancelAnimationFrame(frame); // (out of 3D: SBS, both copies go)
+  }, [ref, active]);
+}
+
 /**
  * The Header Label (headerLabel.js), at the top in the middle: the mode icons (the View Mode, Orbit: User / Object,
  * Gyro Turning while it's on), then `world`, the one you're at, and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
@@ -831,6 +859,7 @@ function Hud({ panels, onSelect, error, sbs, resizable }) {
   const [size, setSize] = useState(null);
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
+  useMirroredLight(panel, sbs);
   // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
   // (threejs-ui; the button's drawn anew as the panel opens, so the focus it had is gone). In 3D: SBS, the left eye's copy.
   // Lit by data-lit too, until it loses the focus: opened by a click, the browser doesn't count the focus as visible.

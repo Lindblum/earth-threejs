@@ -110,6 +110,15 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     const xr = gl.xr.isPresenting;
     const camera = xr ? gl.xr.getCamera() : state.camera;
     const head = camera.getWorldPosition(new THREE.Vector3());
+    // zoomed out from the world as far as it goes, and on (EarthPose pushOut): off to the Sky, looking the same way. The zooming out
+    // that set it off, going on, doesn't end it (`itself`), as taking the controls ends the others
+    if (pose.leaving) {
+      pose.leaving = false;
+      if (!pose.flight && pose.body !== SKY) {
+        pose.flight = flightTo(pose, SKY, null, null, xr, START_PITCH);
+        pose.flight.itself = true;
+      }
+    }
     // flying somewhere (Location → Search, or to another world and back): the pose set along the way (see flight.js)
     if (pose.flight) {
       pose.flight.step(pose, Math.min(delta, 0.1), (lat, lon) => globe.ground(pose).heightAt(lat, lon)); // (the body you're at as it asks: a flight to another world changes it)
@@ -172,6 +181,7 @@ const STICK_EASE_S = 0.1; // ...and the keys' and the gamepad's turning comes up
 const KEY_SPEED = 1.5; // world m/s, standing; and...
 const KEY_PER_HEIGHT = 1; // ...this many times the height over the ground a second, higher up
 const KEY_TURN = 1.2; // rad/s
+const ZOOM_OUT_KEYS = ['KeyF', 'Minus', 'NumpadSubtract'];
 const KEY_ZOOM = 1.5; // per second, ×e
 const BOOST = 8; // Shift held, or the gamepad's L3 pressed: this many times faster (as an XR trigger: see Grab.jsx)
 const PAD_PITCH = 1.0; // rad/s: the gamepad's right stick, up / down, at full tilt
@@ -460,6 +470,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         const sideBySide = Math.abs(as.x - bs.x) > Math.abs(as.y - bs.y);
         pinch.mode = vertical(da) && vertical(db) && together && sideBySide ? 'tilt' : 'move';
       }
+      if (pose.flight?.itself) return void (pinch = null); // (zoomed out to the Sky: begun again there)
       pinch.last = [{ ...a }, { ...b }];
       pose.flight = null;
       if (pinch.mode === 'tilt') {
@@ -537,6 +548,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const onWheel = (e) => {
       if (gl.xr.isPresenting) return;
       e.preventDefault();
+      if (pose.flight?.itself) return;
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
       // (eased in over the next frames: see the frame below; a turn more adds to what's left)
       const w = wheel.current;
@@ -552,7 +564,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       if (e.type === 'keydown') {
         if (!menuPointer.over) {
           keys.current.add(e.code); // (over a panel, the keys work it: see useMenuKeys in App.jsx)
-          pose.flight = null;
+          if (!(pose.flight?.itself && ZOOM_OUT_KEYS.includes(e.code))) pose.flight = null;
         }
       }
       else keys.current.delete(e.code);
@@ -568,7 +580,8 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       pose.flight = null;
     };
     canvas.addEventListener('pointerdown', land, true);
-    canvas.addEventListener('wheel', endFlight, true);
+    const wheelTaken = (e) => !(pose.flight?.itself && e.deltaY > 0) && endFlight();
+    canvas.addEventListener('wheel', wheelTaken, true);
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointerdown', touchDown);
     canvas.addEventListener('pointermove', onMove);
@@ -583,7 +596,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     return () => {
       cancelAnimationFrame(hoverFrame);
       canvas.removeEventListener('pointerdown', land, true);
-      canvas.removeEventListener('wheel', endFlight, true);
+      canvas.removeEventListener('wheel', wheelTaken, true);
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointerdown', touchDown);
       canvas.removeEventListener('pointermove', onMove);
@@ -608,6 +621,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     camera.updateMatrixWorld();
     /** Zooms by `factor` about the ground at the view's centre (the keys' and the gamepad's; Scale 1:1: moves you instead, as the wheel does). */
     const zoomCentre = (factor) => {
+      if (pose.flight?.itself) return;
       if (pose.realScale) return void zoomRef.current?.(factor);
       _ndc.set(0, 0);
       rayThrough(_ray, _ndc, camera);
@@ -641,7 +655,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       if (pose.flight && !pushed) st.x = st.y = 0;
       const turn = { x: (st.x = eased(st.x, pad.turn.x)), y: (st.y = eased(st.y, pad.turn.y)) };
       const zoom = Math.abs(pad.zoom) < 0.05 ? 0 : pad.zoom; // (a trigger resting not quite at 0)
-      if (move.x || move.y || turn.x || turn.y || zoom || pad.rise) pose.flight = null; // (taking the controls ends a flight)
+      if (move.x || move.y || turn.x || turn.y || (zoom && !(zoom < 0 && pose.flight?.itself)) || pad.rise) pose.flight = null; // (taking the controls ends a flight)
       if (move.x || move.y) {
         const speed = Math.max(KEY_SPEED, KEY_PER_HEIGHT * pose.clearance) * (1 + (BOOST - 1) * pad.boost) * dt;
         const forward = camera.getWorldDirection(new THREE.Vector3());
@@ -717,7 +731,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const turn = (sticks.current.keys = pose.flight ? 0 : eased(sticks.current.keys, (held('KeyQ') ? 1 : 0) - (held('KeyE') ? 1 : 0)));
     if (turn && pose.body === SKY) pose.turnAboutAxis(camera.position, camera.getWorldDirection(_d).negate(), turn * KEY_TURN * dt); // (rolled)
     else if (turn) pose.turnAbout(camera.position, turn * KEY_TURN * upsideDown(pitch.current) * dt);
-    const zoom = (held('KeyR', 'Equal', 'NumpadAdd') ? 1 : 0) - (held('KeyF', 'Minus', 'NumpadSubtract') ? 1 : 0);
+    const zoom = (held('KeyR', 'Equal', 'NumpadAdd') ? 1 : 0) - (held(...ZOOM_OUT_KEYS) ? 1 : 0);
     if (zoom) zoomCentre(Math.exp(zoom * KEY_ZOOM * boost * dt));
   }, -1); // (before the Earth's frame, which keeps the head out of the ground: so it has the last word, however these remount)
 

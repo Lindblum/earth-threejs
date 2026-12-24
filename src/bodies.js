@@ -55,10 +55,10 @@ function sphere(id, name, radius, extra = {}) {
 
 /**
  * The Sun: its visible surface for ground, though there's none (sunGlobe.js draws it; the giants' rules otherwise).
- * `minScale`: smaller than the rest get, it being 109 Earths across; `landing`: flown to, the height over it (of its
+ * `landing`: flown to, the height over it (of its
  * radius) and the window's pitch, high enough to see all of it (in XR, lower: it's looked down at).
  */
-export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', giant: true, minScale: 1.8e-10, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
+export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', giant: true, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
 export const MOON = sphere('moon', 'Moon', MOON_RADIUS, { color: '#e8e4dc', parent: 'earth' });
 export const MERCURY = sphere('mercury', 'Mercury', 2439400, { color: '#c9bfb2' });
 export const VENUS = sphere('venus', 'Venus', 6051800, { color: '#f3e3b8' });

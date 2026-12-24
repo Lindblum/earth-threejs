@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ringSpan } from './rings.js';
-import { BODIES, EARTH, SKY, WORLDS, emptySpace, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
+import { BODIES, EARTH, SKY, SUN, WORLDS, emptySpace, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
 import { sky } from './sky.js';
 import { SKY_LY, skyCamera } from './EarthPose.js';
 
@@ -748,6 +748,7 @@ class SkyLeave {
 
 /** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in the Sky, `distance` from the stars there (1: its middle), or to `star` (its place among the 3D ones, light years). */
 export function flightTo(pose, target, lat, lon, xr, startPitch, distance, star) {
+  if (target === SKY && star?.lengthSq() === 0) [target, lat, lon] = [SUN, null, null]; // (its name, among the 3D stars: over the side facing the Earth)
   if (target === SKY) return skyFlight(pose, star ? { star } : lat == null ? null : { lat, lon, distance }, xr);
   if (pose.out) return new Then(new StarFlight(pose, null, xr), (p) => flightTo(p, target, lat, lon, xr, startPitch));
   if (pose.body === SKY) return new SkyLeave(pose, target, lat, lon, xr, startPitch);
@@ -789,7 +790,7 @@ export function bodyUnderRay(pose, ray) {
   const h = _vb.copy(bodyCentre(home)).sub(o);
   const th = h.dot(d);
   const homeBlocks = th > 0 && h.lengthSq() - th * th < home.radius * home.radius; // (the ray meets the body you're at, this far: th)
-  if (home === SKY && _va.copy(sky.sunAt).sub(o).angleTo(d) < SUN_TAKEN * near) return { target: SKY, star: new THREE.Vector3() }; // (the Sun)
+  if (home === SKY && _va.copy(sky.sunAt).sub(o).angleTo(d) < SUN_TAKEN * near) return { target: SUN, lat: null, lon: null }; // (over the side facing you)
   let best = null;
   for (const target of WORLDS) {
     if (target === home || (home === SKY && target === EARTH)) continue;

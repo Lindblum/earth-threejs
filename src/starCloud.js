@@ -29,8 +29,14 @@ const limitFrom = (ly) => 6.5 + 4.2 * Math.log10(Math.max(1, ly / 300));
 const seenFrom = (pose) => Math.min(pose.sunDistance, Math.max(pose.orbitDistance, 0.1 * pose.sunDistance));
 /** Out among them, world m a light year. */
 export const starScale = (pose) => AHEAD / Math.max(pose.orbitDistance, 1e-3);
+// Leaving the Galaxy, over its Model, they fade further: by this much, from here to here (light years from the Sun, log10)
+const LEAVING = { by: 0.85, from: [3.6, 4.7] };
 /** How bright they're drawn: less the more of them there are together, and less still over the Galaxy Model (they're mostly those near the Sun, and would drown it). */
-const strengthFrom = (ly, model) => 1 - (model ? 0.93 : 0.8) * THREE.MathUtils.smoothstep(Math.log10(Math.max(1, ly)), 2.4, 4.8);
+const strengthFrom = (ly, model) => {
+  const far = Math.log10(Math.max(1, ly));
+  const { smoothstep } = THREE.MathUtils;
+  return (1 - (model ? 0.93 : 0.8) * smoothstep(far, 2.4, 4.8)) * (model ? 1 - LEAVING.by * smoothstep(far, ...LEAVING.from) : 1);
+};
 
 /** A star's colour (linear), by Gaia's BP-RP: blue-white to orange, stronger than an eye would have it. */
 const STOPS = [[-0.5, '#8fb0ff'], [0.2, '#c3d3ff'], [0.8, '#fff6ec'], [1.4, '#ffd9a8'], [2.2, '#ffb273'], [3.5, '#ff8a4c']].map(([at, c]) => [at, new THREE.Color(c)]);

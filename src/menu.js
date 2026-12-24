@@ -606,7 +606,7 @@ function settingsById(state, env) {
       label: `Galaxy Model: ${state.galaxyModel ? 'On' : 'Off'}`,
       icon: state.galaxyModel ? 'galaxyOn' : 'galaxyOff',
       disabled: !state.stars3d,
-      title: state.stars3d ? 'The whole Milky Way as a soft glow, stronger the further you go from the Sun: a model, from the measured arms, bar and disc, for what no survey has star by star (its far side is a guess)' : 'Needs 3D Stars',
+      title: state.stars3d ? 'The whole Milky Way as a soft glow, coming in as the Sky Map fades on leaving the Sun: a model, from the measured arms, bar and disc, for what no survey has star by star (its far side is a guess)' : 'Needs 3D Stars',
     },
     {
       id: 'constellations',

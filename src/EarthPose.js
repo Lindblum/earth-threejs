@@ -43,6 +43,10 @@ const NEAREST_LY = 0.1; // no nearer what you're going round; at the Sun, back i
 const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near the Sun is toward the Sun
 const FURTHEST = 0.95; // (of the ball's radius)
 const OUT_CLEARANCE = 100; // world m: what moving takes your height to be there: so its speed goes with how far you are from what you're going round
+// A world's zoomed out from no further than SCALE.min, or where it's drawn this big (its radius, world m): the giants
+// no bigger than the Earth gets, the smallest a dot. Zoomed out on past that (by this much more, as a log), it's left for the Sky
+const LEFT_AT = { big: 0.127, small: 0.01 };
+const PUSH = { out: 0.4, within: 1500 }; // (ms: a push let be this long is forgotten)
 export const SCALE = Object.freeze({ min: 2e-8, max: 10, flight: 1e-9 }); // the smallest (1:50,000,000, an Earth about 25 cm across) and biggest the world gets; flying between the Earth and the Moon, this small
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
@@ -110,6 +114,9 @@ export class EarthPose {
     this.eye = new THREE.Vector3(); // at the Sky: where you are in it (its frame, within 1 of its middle)
     this.galaxy = false; // Map → 3D Stars
     this.away = false; // ...and you're out among them (see `out`)
+    this.pushed = 0; // zoomed out past the furthest from the world you're at: how much, and when last (see pushOut)
+    this.pushedAt = 0;
+    this.leaving = false; // ...far enough that it's to be left for the Sky
     this.focus = new THREE.Vector3(); // ...going round this (the Sky's frame; the Sun: its middle)
     this.skyNearest = 0.001; // ...and how near its wall you can go (by how fine the Sky Map is)
     this.skyRoll = 0; // ...the way up the view is there, clockwise of north (rad)
@@ -276,6 +283,7 @@ export class EarthPose {
    */
   approach(pivot, head, factor) {
     if (this.body === SKY) return void this.zoomSky(pivot, factor);
+    this.pushOut(factor > 1 ? 1 : this.clearance * this.leastScale > this.head.y * this.scale ? Math.log(factor) : 0); // (as high as the smallest scale would have you)
     const k = 1 - 1 / factor;
     this.anchor.addScaledVector(_v.copy(head).sub(pivot), k);
     this.regrounded = true; // (the height you're at now kept: see follow)
@@ -295,11 +303,32 @@ export class EarthPose {
     return out.set(0, 0, 0).applyMatrix4(this.matrix);
   }
 
+  /** The smallest the world you're at gets (see LEFT_AT). */
+  get leastScale() {
+    const { radius } = this.body;
+    return Math.min(Math.max(SCALE.min, LEFT_AT.small / radius), LEFT_AT.big / radius);
+  }
+
+  /** Zoomed out past the furthest by `log` (below 0; 0: not past it; over 0: zoomed in): pushed far enough, `leaving` is set, for Earth.jsx to fly to the Sky. */
+  pushOut(log) {
+    const now = performance.now();
+    if (log > 0 || now - this.pushedAt > PUSH.within) this.pushed = 0;
+    if (log >= 0) return;
+    this.pushed -= log;
+    this.pushedAt = now;
+    if (this.pushed > PUSH.out) {
+      this.pushed = 0;
+      this.leaving = true;
+    }
+  }
+
   /** The world scaled by `factor` about world point `pivot` (within SCALE); returns the factor applied. */
   scaleAbout(pivot, factor) {
     if (this.body === SKY) return this.zoomSky(pivot, factor);
     if (this.realScale) return 1;
-    const scale = THREE.MathUtils.clamp(this.scale * factor, this.body.minScale ?? SCALE.min, SCALE.max);
+    const least = this.leastScale;
+    this.pushOut(factor < 1 ? Math.min(0, Math.log((this.scale * factor) / least)) : 1);
+    const scale = THREE.MathUtils.clamp(this.scale * factor, least, SCALE.max);
     factor = scale / this.scale;
     this.scale = scale;
     this.anchor.sub(pivot).multiplyScalar(factor).add(pivot);
@@ -344,7 +373,8 @@ export class EarthPose {
     this.lat = start.lat;
     this.lon = start.lon;
     this.height = start.height;
-    this.scale = this.realScale ? start.scale : THREE.MathUtils.clamp(start.scale * factor, this.body.minScale ?? SCALE.min, SCALE.max); // (1:1: turned and dragged, not scaled)
+    this.scale = this.realScale ? start.scale : THREE.MathUtils.clamp(start.scale * factor, this.leastScale, SCALE.max); // (1:1: turned and dragged, not scaled)
+    if (!this.realScale && start.scale * factor < this.leastScale * Math.exp(-PUSH.out)) this.leaving = true;
     factor = this.scale / start.scale;
     _q.setFromAxisAngle(_y, angle);
     this.q.copy(start.q).premultiply(_q);

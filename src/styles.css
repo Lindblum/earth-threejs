@@ -153,7 +153,7 @@ button {
   padding: 6px 10px;
   cursor: pointer;
 }
-button:hover { background: rgba(90, 160, 255, 0.3); }
+button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); }
 
 /* options: equal-width grey buttons, one per setting, "icon  Name: Value" */
 .menu-items { display: flex; flex-direction: column; gap: var(--ui-gap); }
@@ -177,7 +177,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   text-align: left;
   font-size: calc(14px * var(--text-scale));
 }
-.menu-btn:hover:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-btn:hover:not(:disabled), .menu-btn[data-twin~='hover']:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
 .menu-btn:disabled { opacity: 0.45; cursor: default; }
 .menu-btn .label { display: flex; flex: 1; gap: 18px; justify-content: space-between; min-width: 0; white-space: nowrap; line-height: 1.25; }
 .menu-btn .name { flex: none; }
@@ -254,7 +254,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   color: inherit;
   cursor: pointer;
 }
-.menu-search .search-mic:hover { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-search .search-mic:hover, .menu-search .search-mic[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
 .menu-search .search-mic.listening { color: #fff; background: rgba(229, 57, 53, 0.85); border-color: rgba(255, 120, 110, 0.9); animation: mic-pulse 1.2s ease-in-out infinite; }
 @keyframes mic-pulse { 50% { background: rgba(229, 57, 53, 0.5); } }
 /* the places found: one to a row (long names) */
@@ -284,7 +284,7 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
   text-align: left;
   font-size: calc(13.5px * var(--text-scale));
 }
-.menu-option:hover:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-option:hover:not(:disabled), .menu-option[data-twin~='hover']:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
 .menu-option.selected { background: rgba(90, 160, 255, 0.28); border-color: rgba(90, 160, 255, 0.7); } /* (the focus ring's blue, #5aa0ff: physics-sandbox's) */
 .menu-option:disabled { opacity: 0.45; cursor: default; }
 .menu-option .option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -372,6 +372,8 @@ button:hover { background: rgba(90, 160, 255, 0.3); }
 /* ...ringed in the focus blue, as physics-sandbox's gamepad lights one ([data-pad-focus]) */
 .hud button:focus-visible:not(:disabled),
 .hud button[data-lit]:focus:not(:disabled),
+.hud button[data-twin~='lit']:not(:disabled), /* (in 3D: SBS, the other eye's copy: useMirroredLight) */
+.menu-btn:has(input[data-twin~='lit']),
 .menu-btn:has(input:focus-visible) { background: rgba(90, 160, 255, 0.42); border-color: rgba(90, 160, 255, 0.9); outline: 2px solid #5aa0ff; outline-offset: -2px; }
 
 /* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */

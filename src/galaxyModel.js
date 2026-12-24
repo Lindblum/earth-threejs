@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { J2000_FROM_GALACTIC } from './sky.js';
+import { skyLeft } from './starCloud.js';
 
 // Map → Galaxy Model, with 3D Stars at the Sky: the whole Milky Way as a soft glow, for the most of it no survey has
 // star by star. It's a model, not a map, from measurements:
@@ -18,8 +19,6 @@ const EDGE = 17; // kpc: nothing further from the centre
 const THICK = 2; // kpc: nor from its plane
 const PLAN = 512; // px across
 const STEPS = { window: 44, xr: 24 };
-// (light years from the Sun, log10) it comes in from here to here
-const COMES_IN = [1, 4.2];
 const GAIN = [0.22, 1.1]; // how bright it's taken for: in the disc, and well outside it
 const _at = new THREE.Vector3();
 const _toGalactic = J2000_FROM_GALACTIC.clone().invert();
@@ -177,8 +176,8 @@ const material = () =>
     blendDst: THREE.OneFactor,
   });
 
-/** How strong it is, `ly` light years from the Sun. */
-export const galaxyStrength = (ly) => 0.9 * smooth(Math.log10(Math.max(1, ly)), ...COMES_IN);
+/** How strong it is, `ly` light years from the Sun: it comes in as the Sky Map goes, its glow taking over from the Milky Way's there. */
+export const galaxyStrength = (ly) => 0.9 * (1 - skyLeft(ly));
 
 export class GalaxyModel {
   constructor(order) {
