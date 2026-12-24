@@ -29,8 +29,8 @@ const limitFrom = (ly) => 6.5 + 4.2 * Math.log10(Math.max(1, ly / 300));
 const seenFrom = (pose) => Math.min(pose.sunDistance, Math.max(pose.orbitDistance, 0.1 * pose.sunDistance));
 /** Out among them, world m a light year. */
 export const starScale = (pose) => AHEAD / Math.max(pose.orbitDistance, 1e-3);
-/** How bright they're drawn: less the more of them there are together. */
-const strengthFrom = (ly) => 1 - 0.8 * THREE.MathUtils.smoothstep(Math.log10(Math.max(1, ly)), 2.4, 4.8);
+/** How bright they're drawn: less the more of them there are together, and less still over the Galaxy Model (they're mostly those near the Sun, and would drown it). */
+const strengthFrom = (ly, model) => 1 - (model ? 0.93 : 0.8) * THREE.MathUtils.smoothstep(Math.log10(Math.max(1, ly)), 2.4, 4.8);
 
 /** A star's colour (linear), by Gaia's BP-RP: blue-white to orange, stronger than an eye would have it. */
 const STOPS = [[-0.5, '#8fb0ff'], [0.2, '#c3d3ff'], [0.8, '#fff6ec'], [1.4, '#ffd9a8'], [2.2, '#ffb273'], [3.5, '#ff8a4c']].map(([at, c]) => [at, new THREE.Color(c)]);
@@ -212,8 +212,8 @@ export class StarCloud {
       });
   }
 
-  /** Per frame, the group turned to the stars and stood at the viewer: `pose`; `camera`; `height`, the view's (px); `named`: their names too (Location Markers); `others`: names to keep clear of. */
-  update(pose, camera, height, dpr, named, others) {
+  /** Per frame, the group turned to the stars and stood at the viewer: `pose`; `camera`; `height`, the view's (px); `named`: their names too (Location Markers); `others`: names to keep clear of; `model`: the Galaxy Model shows. */
+  update(pose, camera, height, dpr, named, others, model) {
     this.load();
     if (!this.points) return;
     const u = this.points.material.uniforms;
@@ -225,7 +225,7 @@ export class StarCloud {
     u.scale.value = scale;
     u.limit.value = limitFrom(ly);
     u.px.value = dpr;
-    u.strength.value = pose.out ? strengthFrom(ly) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
+    u.strength.value = pose.out ? strengthFrom(ly, model) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
     this.names.group.visible = named && pose.out;
     if (this.names.group.visible) {
       this.names.see(u.eye.value, scale, pose.sunDistance, limitFrom(ly) - 3.5);

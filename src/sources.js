@@ -1,3 +1,4 @@
+import { SOLAR_MAPS } from './solar.js';
 // Where the tiles come from: free, keyless, CORS-enabled XYZ tile services,
 // all Web Mercator 256 px tiles. Each: { label, group, url(z, x, y),
 // maxZoom (its finest; finer tiles stretch it, so world-scale sources such
@@ -159,6 +160,8 @@ const usgsPluto = (body, layer) => (z, x, y) => {
 };
 const TOPOGRAPHY = 'its heights, coloured from low to high, and shaded';
 export const WORLD_TILES = {
+  // (the Sun's: pictures as they come, no tiles: solar.js, sunGlobe.js)
+  sun: { label: SOLAR_MAPS.default.label, about: SOLAR_MAPS.default.about, imagery: SOLAR_MAPS.default, more: Object.fromEntries(Object.entries(SOLAR_MAPS).filter(([id]) => id !== 'default')), elevation: null },
   moon: MOON_TILES,
   mercury: {
     label: 'MESSENGER',
@@ -443,7 +446,7 @@ export function credits(imagery, terrain, clouds = false, nightLights = false, b
 export function worldCredits(id, name, terrain, markers, chosen) {
   const tiles = WORLD_TILES[id];
   const { credit } = worldMap(id, chosen);
-  return [credit ? creditRow(credit) : null, RING_CREDITS[id] ? creditRow(RING_CREDITS[id]) : null, terrain && tiles.elevation ? creditRow(tiles.elevation.credit) : null, markers && !RING_CREDITS[id] ? creditRow(`${name} names: IAU / USGS Gazetteer of Planetary Nomenclature`) : null, creditRow('The Earth: NASA Blue Marble and Black Marble, via NASA GIBS')].filter(Boolean);
+  return [credit ? creditRow(credit) : null, RING_CREDITS[id] ? creditRow(RING_CREDITS[id]) : null, terrain && tiles.elevation ? creditRow(tiles.elevation.credit) : null, id === 'sun' ? creditRow('Sunspot regions, features, flares, solar wind: NOAA SWPC') : markers && !RING_CREDITS[id] ? creditRow(`${name} names: IAU / USGS Gazetteer of Planetary Nomenclature`) : null, creditRow('The Earth: NASA Blue Marble and Black Marble, via NASA GIBS')].filter(Boolean);
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

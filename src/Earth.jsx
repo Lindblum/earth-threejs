@@ -9,9 +9,11 @@ import { takeGyro } from './gyro.js';
 import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
 import { useFramePerf } from './perf.js';
 import { WorldGlobe } from './moonGlobe.js';
-import { BODIES, EARTH, SKY, bodyCentre, bodyTurn } from './bodies.js';
+import { BODIES, EARTH, SKY, SUN, bodyCentre, bodyTurn } from './bodies.js';
 import { sunInWorld } from './SkyLayer.jsx';
 import { SkyWorld } from './skyWorld.js';
+import { noContextMenu } from './noContextMenu.js';
+import { SunGlobe } from './sunGlobe.js';
 import { skyNameAt, skyNames } from './constellations.js';
 import { BodyFlight, bodyUnderRay, facingPoint, flightTo } from './flight.js';
 import { sky } from './sky.js';
@@ -65,7 +67,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     globe.worldFor = (body) => {
       let world = globe.worlds.get(body.id);
       if (!world) {
-        world = body === SKY ? new SkyWorld() : new WorldGlobe(gl, body);
+        world = body === SKY ? new SkyWorld() : body === SUN ? new SunGlobe(gl) : new WorldGlobe(gl, body);
         world.setOptions(optionsRef.current);
         scene.add(world.root);
         globe.worlds.set(body.id, world);
@@ -545,7 +547,6 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       w.real = pose.realScale; // (Scale 1:1: toward the ground in the middle of the view)
       if (!w.real) w.ecef = ((minimapAt(e) ? null : hitAt(e)) ?? centreHit())?.ecef.clone() ?? null;
     };
-    const onContext = (e) => e.preventDefault();
     const onKey = (e) => {
       if (e.target.closest?.('input, select, textarea')) return;
       if (e.type === 'keydown') {
@@ -574,7 +575,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
     canvas.addEventListener('wheel', onWheel, { passive: false });
-    canvas.addEventListener('contextmenu', onContext);
+    const menuBack = noContextMenu(canvas);
     canvas.addEventListener('mousedown', onMouseDown);
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKey);
@@ -589,7 +590,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onUp);
       canvas.removeEventListener('wheel', onWheel);
-      canvas.removeEventListener('contextmenu', onContext);
+      menuBack();
       canvas.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);

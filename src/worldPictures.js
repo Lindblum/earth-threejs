@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WORLD_TILES } from './sources.js';
 import { BODIES } from './bodies.js';
 import { fetchTile } from './tileCache.js';
+import { solarPicture } from './solar.js';
 
 // Each world's whole picture, small: the Moon's NASA SVS one (public/img/moon.jpg),
 // the others' put together from their imagery's zoom-1 tiles (4 × 2 of 256 px,
@@ -158,6 +159,7 @@ export async function mapTile(map, z, x, y, signal) {
 
 /** `id`'s picture (a texture, filled in as it loads; null for a world with no imagery). */
 export function worldPicture(id) {
+  if (id === 'sun') return solarPicture();
   if (made.has(id)) return made.get(id);
   let texture = null;
   if (id === 'moon') {

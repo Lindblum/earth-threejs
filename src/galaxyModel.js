@@ -1,0 +1,216 @@
+import * as THREE from 'three';
+import { J2000_FROM_GALACTIC } from './sky.js';
+
+// Map → Galaxy Model, with 3D Stars at the Sky: the whole Milky Way as a soft glow, for the most of it no survey has
+// star by star. It's a model, not a map, from measurements:
+//   - the arms: Reid et al. 2019 (https://arxiv.org/abs/1910.03357, table 2), log spirals fitted to young stars' radio
+//     parallaxes, over the stretch each was fitted on (`from`, `to`: the stars', and round to where we look along the arm, at -60°). Past that, the far side above all, they're carried on
+//     as spirals of about the same pitch: a guess.
+//   - the disc (2.6 kpc in scale, 0.3 thick), and the bar (5 kpc either way, its near end 30° from the Sun's side) and
+//     its bulge: Bland-Hawthorn & Gerhard 2016 (https://arxiv.org/abs/1602.07702).
+// The clumps in it are noise. A picture of it from above (`plan`), once made, is given its thickness in the shader, which
+// adds up its light, less the dust's shade, along each pixel's line of sight: so it's right from anywhere, inside it too.
+
+const DEG = Math.PI / 180;
+const KPC = 3261.564; // light years
+const CENTRE = 8.177; // kpc from the Sun (starCloud.js's Galactic Centre, 26,670 light years)
+const EDGE = 17; // kpc: nothing further from the centre
+const THICK = 2; // kpc: nor from its plane
+const PLAN = 512; // px across
+const STEPS = { window: 44, xr: 24 };
+// (light years from the Sun, log10) it comes in from here to here
+const COMES_IN = [1, 4.2];
+const GAIN = [0.22, 1.1]; // how bright it's taken for: in the disc, and well outside it
+const _at = new THREE.Vector3();
+const _toGalactic = J2000_FROM_GALACTIC.clone().invert();
+
+// { kink: the azimuth from the Sun's side, the way it turns (degrees) and the radius (kpc) the two spirals meet at; pitch either side (degrees); width (kpc) }.
+// `inTo`, `outTo`: carried on in to, and out to, these radii (kpc), at pitch `on`. `young`, `old`: how strong in young stars, and in old (mostly in two arms)
+const ARMS = [
+  { name: '3-kpc', from: -60, to: 60, kink: [15, 3.52], pitch: [-4.2, -4.2], width: 0.18, inTo: 9, outTo: 0, on: 4.2, young: 0.3, old: 0.15 },
+  { name: 'Norma', from: -60, to: 54, kink: [18, 4.46], pitch: [-1, 19.5], width: 0.2, inTo: 3.3, outTo: 10.5, on: 12.4, young: 0.8, old: 0.25 }, // (on round to meet the Outer)
+  { name: 'Scutum-Centaurus', from: -60, to: 104, kink: [23, 4.91], pitch: [14.1, 12.1], width: 0.23, inTo: 3.6, outTo: 15.5, on: 10, young: 1, old: 0.8 },
+  { name: 'Sagittarius-Carina', from: -60, to: 97, kink: [24, 6.04], pitch: [17.1, 1], width: 0.27, inTo: 4, outTo: 15, on: 10, young: 0.9, old: 0.2 },
+  { name: 'Local', from: -8, to: 34, kink: [9, 8.26], pitch: [11.4, 11.4], width: 0.31, inTo: 7.4, outTo: 9, on: 11.4, young: 0.55, old: 0.15 },
+  { name: 'Perseus', from: -23, to: 115, kink: [40, 8.87], pitch: [10.3, 8.7], width: 0.35, inTo: 4, outTo: 15.5, on: 10, young: 1, old: 0.8 },
+  { name: 'Outer', from: -16, to: 71, kink: [18, 12.24], pitch: [3, 9.4], width: 0.5, inTo: 10.5, outTo: 15.5, on: 9.4, young: 0.7, old: 0.2 },
+];
+const tan = (d) => Math.tan(d * DEG);
+
+/** An arm as { at(azimuth, unwound, degrees) -> its radius (kpc), least, most (its azimuths) }. */
+export function spiral({ from, to, kink: [turn, radius], pitch: [out, inward], inTo, outTo, on }) {
+  const fitted = (b) => radius * Math.exp(-(b - turn) * DEG * tan(b < turn ? out : inward));
+  const [outer, inner] = [fitted(from), fitted(to)];
+  return {
+    at: (b) => (b < from ? outer * Math.exp((from - b) * DEG * tan(on)) : b > to ? inner * Math.exp(-(b - to) * DEG * tan(on)) : fitted(b)),
+    least: from - Math.max(0, Math.log(outTo / outer) / tan(on)) / DEG,
+    most: to + Math.max(0, Math.log(inner / inTo) / tan(on)) / DEG,
+  };
+}
+
+const smooth = THREE.MathUtils.smoothstep;
+/** Value noise, 0 to 1, over a lattice. */
+function noise(x, y) {
+  const hash = (i, j) => {
+    const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const [i, j] = [Math.floor(x), Math.floor(y)];
+  const [u, v] = [smooth(x - i, 0, 1), smooth(y - j, 0, 1)];
+  return THREE.MathUtils.lerp(THREE.MathUtils.lerp(hash(i, j), hash(i + 1, j), u), THREE.MathUtils.lerp(hash(i, j + 1), hash(i + 1, j + 1), u), v);
+}
+const clumps = (x, y) => 0.5 * noise(x, y) + 0.3 * noise(2.1 * x + 7, 2.1 * y + 3) + 0.2 * noise(4.3 * x + 1, 4.3 * y + 9);
+
+/** The Galaxy from above, the Sun toward -x and the way it turns there +y: old stars, young, dust, glowing gas (each the root of it, 0 to 255). */
+function plan() {
+  const arms = ARMS.map((arm) => ({ ...arm, ...spiral(arm) }));
+  const data = new Uint8Array(4 * PLAN * PLAN);
+  for (let j = 0; j < PLAN; j++) {
+    for (let i = 0; i < PLAN; i++) {
+      const x = ((i + 0.5) / PLAN) * 2 * EDGE - EDGE;
+      const y = ((j + 0.5) / PLAN) * 2 * EDGE - EDGE;
+      const r = Math.hypot(x, y);
+      if (r > EDGE) continue;
+      const azimuth = Math.atan2(y, -x) / DEG;
+      let young = 0;
+      let old = 0;
+      let lanes = 0;
+      for (const arm of arms) {
+        for (let b = azimuth + 360 * Math.ceil((arm.least - azimuth) / 360); b <= arm.most; b += 360) {
+          const off = r - arm.at(b);
+          const width = arm.width * (0.75 + r / 20);
+          if (Math.abs(off) > 5 * width) continue;
+          const ends = smooth(b, arm.least, arm.least + 25) * (1 - smooth(b, arm.most - 25, arm.most));
+          young += ends * arm.young * Math.exp(-0.5 * (off / width) ** 2);
+          old += ends * arm.old * Math.exp(-0.5 * (off / (1.9 * width)) ** 2);
+          lanes += ends * arm.young * Math.exp(-0.5 * ((off + 0.9 * width) / (0.6 * width)) ** 2); // (along their inner edges)
+        }
+      }
+      const fade = 1 - smooth(r, 12, EDGE);
+      const disc = Math.exp(-(r - 4) / 2.6) * fade;
+      const hole = smooth(r, 2, 4.5); // (little young, and little gas, about the bar)
+      const c = clumps(1.6 * x, 1.6 * y);
+      const fine = clumps(4 * x + 40, 4 * y + 11);
+      const along = Math.exp(-(r - 5) / 4.5) * fade * hole;
+      const out = [
+        0.3 * disc * (0.6 + 0.9 * old) * (0.85 + 0.3 * c),
+        0.55 * along * (0.07 + young) * (0.35 + 1.3 * c) * (0.6 + 0.8 * fine),
+        0.5 * along * (0.16 + lanes + 0.25 * young) * (0.4 + 1.2 * fine),
+        0.8 * along * young * smooth(fine, 0.6, 0.85),
+      ];
+      out.forEach((v, k) => (data[4 * (j * PLAN + i) + k] = Math.round(255 * Math.sqrt(Math.min(1, v)))));
+    }
+  }
+  const texture = new THREE.DataTexture(data, PLAN, PLAN);
+  texture.minFilter = texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+const material = () =>
+  new THREE.ShaderMaterial({
+    name: 'GalaxyModel',
+    uniforms: { plan: { value: null }, strength: { value: 1 }, gain: { value: 1 }, steps: { value: STEPS.window } },
+    vertexShader: /* glsl */ `
+      varying vec3 vAt; // kpc from the centre, z out of the plane
+      varying vec3 vEye;
+      void main() {
+        vAt = position;
+        vEye = (inverse(modelViewMatrix) * vec4(0.0, 0.0, 0.0, 1.0)).xyz; // (each eye's own)
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        gl_Position.z = gl_Position.w * 0.999999; // (at infinity)
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D plan;
+      uniform float strength;
+      uniform float gain;
+      uniform int steps;
+      varying vec3 vAt;
+      varying vec3 vEye;
+      const vec2 BAR = vec2(${(-Math.cos(30 * DEG)).toFixed(4)}, ${Math.sin(30 * DEG).toFixed(4)});
+
+      void main() {
+        vec3 way = normalize(vAt - vEye);
+        // the stretch of the line in the disc's box
+        vec3 inv = 1.0 / (way + vec3(lessThan(abs(way), vec3(1e-6))) * 1e-6);
+        vec3 size = vec3(${EDGE.toFixed(1)}, ${EDGE.toFixed(1)}, ${THICK.toFixed(1)});
+        vec3 a = (-size - vEye) * inv, b = (size - vEye) * inv;
+        vec3 lo = min(a, b), hi = max(a, b);
+        float t0 = max(max(max(lo.x, lo.y), lo.z), 0.0), t1 = min(min(hi.x, hi.y), hi.z);
+        if (t1 <= t0) discard;
+        // looked at more closely the nearer the plane, where it's thin
+        float mid = clamp(-vEye.z * inv.z, t0, t1);
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        vec3 light = vec3(0.0);
+        vec3 through = vec3(1.0);
+        for (int i = 0; i < steps; i++) {
+          float u = (float(i) + jitter) / float(steps) * 2.0 - 1.0;
+          float side = u < 0.0 ? mid - t0 : t1 - mid;
+          float t = mid + sign(u) * u * u * side;
+          float dt = 2.0 * abs(u) * side * 2.0 / float(steps);
+          vec3 p = vEye + way * t;
+          float r = length(p.xy);
+          float z = abs(p.z);
+          vec4 m = texture2D(plan, p.xy / ${(2 * EDGE).toFixed(1)} + 0.5);
+          m *= m * step(r, ${EDGE.toFixed(1)});
+          float up = 1.0 / cosh(z / 0.3);
+          // the bar, long and thin, and the bulge about its middle
+          vec2 q = vec2(dot(p.xy, BAR), dot(p.xy, vec2(-BAR.y, BAR.x)));
+          float bulge = 5.0 * exp(-length(vec3(q / vec2(0.8, 0.5), p.z / 0.4)));
+          float bar = 0.55 * exp(-0.5 * (q.y * q.y / 0.3 + p.z * p.z / 0.06)) * (1.0 - smoothstep(3.4, 5.2, abs(q.x)));
+          vec3 shines = vec3(1.0, 0.80, 0.58) * m.r * up * up + vec3(1.0, 0.72, 0.45) * (bulge + bar)
+            + vec3(0.50, 0.70, 1.0) * m.g * exp(-z / 0.12) + vec3(1.0, 0.30, 0.42) * m.a * exp(-z / 0.1);
+          light += through * shines * dt;
+          through *= exp(-vec3(0.7, 1.0, 1.4) * 3.5 * m.b * exp(-z / 0.12) * dt);
+        }
+        gl_FragColor = vec4(1.0 - exp(-gain * light), 1.0);
+        #include <colorspace_fragment>
+        gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb - 0.1) / 0.9; // (its faintest dark, as an eye would have it, not a grey fog)
+        gl_FragColor.rgb *= strength; // (as shown, not linear: added to the stars on the screen)
+      }`,
+    side: THREE.BackSide, // (seen from inside it too)
+    transparent: false,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneFactor,
+  });
+
+/** How strong it is, `ly` light years from the Sun. */
+export const galaxyStrength = (ly) => 0.9 * smooth(Math.log10(Math.max(1, ly)), ...COMES_IN);
+
+export class GalaxyModel {
+  constructor(order) {
+    this.mesh = new THREE.Mesh(new THREE.BoxGeometry(2 * EDGE, 2 * EDGE, 2 * THICK), material());
+    this.mesh.name = 'galaxyModel';
+    this.mesh.quaternion.copy(J2000_FROM_GALACTIC);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = order;
+    this.mesh.raycast = () => {};
+    this.mesh.visible = false;
+    this.centre = new THREE.Vector3(CENTRE * KPC, 0, 0).applyQuaternion(J2000_FROM_GALACTIC); // (light years, the stars' frame)
+  }
+
+  /** Per frame, in a group turned to the stars and stood at the viewer: `shown`; from `eye` (light years), at `scale` (world m a light year); `xr`. */
+  update(shown, eye, scale, xr) {
+    const { mesh } = this;
+    const u = mesh.material.uniforms;
+    u.strength.value = galaxyStrength(eye.length());
+    mesh.visible = shown && u.strength.value > 0.005;
+    if (!mesh.visible) return;
+    u.plan.value ??= plan();
+    // (eyes used to the dark outside it, less so the deeper in)
+    _at.copy(eye).sub(this.centre).divideScalar(KPC).applyQuaternion(_toGalactic);
+    u.gain.value = THREE.MathUtils.lerp(...GAIN, smooth(Math.max(Math.abs(_at.z), Math.hypot(_at.x, _at.y) - 0.7 * EDGE), 0.5, 14));
+    u.steps.value = xr ? STEPS.xr : STEPS.window;
+    mesh.position.copy(this.centre).sub(eye).multiplyScalar(scale);
+    mesh.scale.setScalar(scale * KPC);
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.uniforms.plan.value?.dispose();
+    this.mesh.material.dispose();
+  }
+}

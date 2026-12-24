@@ -16,7 +16,8 @@ import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from
 import { gyroUse, orbitMode, padHoldsArrow } from './gamepad.js';
 import { EarthPose, START_PITCH } from './EarthPose.js';
 import { BODIES, EARTH, SKY, WORLDS } from './bodies.js';
-import { DEG, angleDiff, formatLatLon, formatRaDec } from './geo.js';
+import { DEG, angleDiff, formatLatLon, formatRaDec, formatSolar } from './geo.js';
+import { SOLAR_MOTIONS, solarRows } from './solar.js';
 import { nearestFor } from './skyMap.js';
 import { IMAGERY, SKY_MAPS, WORLD_MAPS, WORLD_TILES, creditRow, credits, imageryDate, worldCredits, worldMap } from './sources.js';
 import { clearTileCache } from './tileCache.js';
@@ -142,7 +143,7 @@ const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, minimap, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -160,6 +161,9 @@ function loadMap() {
     skyMap: SKY_MAPS[saved.skyMap] ? saved.skyMap : 'milkyWay',
     constellations: saved.constellations === true,
     stars3d: saved.stars3d === true,
+    galaxyModel: saved.galaxyModel !== false,
+    solarMotion: SOLAR_MOTIONS[saved.solarMotion] ? saved.solarMotion : 'off',
+    solarFeatures: saved.solarFeatures === true,
     minimap: saved.minimap === true,
     detail: snapToSlider(DETAIL, saved.detail),
     tileMemory: snapToSlider(TILE_MEMORY, saved.tileMemory ?? (isHeadsetBrowser() ? 350 : TILE_MEMORY.default)),
@@ -1172,7 +1176,6 @@ export default function App() {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
-    if (found.body === 'sun') return void (pose.flight = flightToSun(pose, inXR));
     if (found.whole) return void goToWorld(BODIES[found.body]); // (a world's own name: to it)
     if (found.body === 'sky') return void (pose.flight = flightTo(pose, SKY, found.lat * DEG, found.lon * DEG, inXR, START_PITCH, found.distance)); // (named there: no pin)
     pose.pin = { body: found.body ?? 'earth', lat: found.lat * DEG, lon: found.lon * DEG };
@@ -1196,7 +1199,7 @@ export default function App() {
   };
   const saveHere = () => {
     const view = pose.toJSON();
-    const at = pose.out ? fromTheSun(pose.sunDistance) : pose.body === SKY ? formatRaDec(pose.beneath.lon, pose.beneath.lat) : formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
+    const at = pose.out ? fromTheSun(pose.sunDistance) : pose.body === SKY ? formatRaDec(pose.beneath.lon, pose.beneath.lat) : pose.body.id === 'sun' ? formatSolar(pose.beneath.lat, pose.beneath.lon) : formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
     // (named by the address's first parts, the house number left out; off the Earth, or with none, by where it is)
     const parts = pose.body.id === 'earth' && typeof address === 'string' ? address.split(',').map((p) => p.trim()).filter((p) => p && !/^\d/.test(p)) : [];
     const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id !== 'earth' ? `${pose.body.name}, ${at}` : at;
@@ -1366,9 +1369,10 @@ export default function App() {
   pose.skyNearest = nearestFor(SKY_MAPS[state.skyMap]);
   const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   if (inSky && state.stars3d) groundCredits.push(creditRow('Stars in 3D: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
+  if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('The Galaxy: a model, after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
   if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('The minimap: NASA Blue Marble, via NASA GIBS'));
   if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
-  const minimapOf = state.minimap && !inSky && atMoon ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)
+  const minimapOf = state.minimap && !inSky && atMoon && worldHere.id !== 'sun' ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)
   if (minimapOf && minimapOf !== worldMap(worldHere.id, state.worldImagery).credit) groundCredits.push(creditRow(minimapOf));
   const creditsWell = state.background === 'solid' && !inSky ? groundCredits : [...groundCredits, creditRow(SKY_MAPS[state.skyMap].credit)]; // (the stars' too)
   // the status lines: where you're being found; which XR
@@ -1409,7 +1413,7 @@ export default function App() {
   // Location's well: where you are, how high, the address there, the imagery's date
   const nearer = where ? 1 / (where.clearance / where.scale) : 1; // (at the Sky: how many times nearer the stars than from its middle)
   const among = inSky ? where?.away : null; // (out among the 3D stars)
-  const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
+  const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where?.body === 'sun' ? formatSolar(where.lat, where.lon) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
   const locationInfo = among ? [
     ['Distance', fromTheSun(among.sun)],
     ['Looking', formatRaDec(where.lon, where.lat)],
@@ -1422,7 +1426,7 @@ export default function App() {
     ['Coordinate', coordinate],
     ['Altitude', where ? heightLabel(where.clearance, where.scale) : '–'],
     // (two lines in XR: addresses are long)
-    ['Address', atMoon ? `On ${worldHere === BODIES.moon ? 'the Moon' : worldHere.name}` : address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2],
+    ...(worldHere.id === 'sun' ? solarRows() : [['Address', atMoon ? `On ${worldHere === BODIES.moon ? 'the Moon' : worldHere.name}` : address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2]]),
     ['Imagery', atMoon ? WORLD_TILES[worldHere.id].plain ? 'None: its plain colour' : worldMap(worldHere.id, state.worldImagery).label : dataDate ?? IMAGERY[state.imagery].label],
   ];
 
@@ -1465,6 +1469,8 @@ export default function App() {
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
     else if (id === 'minimap') actions.setMap({ minimap: !state.minimap });
+    else if (id === 'solarFeatures') actions.setMap({ solarFeatures: !state.solarFeatures });
+    else if (id === 'galaxyModel') actions.setMap({ galaxyModel: !state.galaxyModel });
     else if (id === 'stars3d') {
       if (state.stars3d && pose.out) pose.flight = skyFlight(pose, null, inXR); // (back to the Sun first)
       actions.setMap({ stars3d: !state.stars3d });
@@ -1511,12 +1517,13 @@ export default function App() {
   };
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
-    else if (id === 'world') value === 'sun' ? (pose.flight = flightToSun(pose, inXR)) : goToWorld(BODIES[value]);
+    else if (id === 'world') value === 'sunStar' ? (pose.flight = flightToSun(pose, inXR)) : goToWorld(BODIES[value]);
     else if (id === 'savedLocations') flyToSaved(saved[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
     else if (id === 'worldImagery') actions.setMap({ worldImagery: { ...state.worldImagery, [worldHere.id]: value } });
     else if (id === 'skyMap') actions.setMap({ skyMap: value });
     else if (id === 'wind') actions.setMap({ wind: value });
+    else if (id === 'solarMotion') actions.setMap({ solarMotion: value });
     else if (id === 'clouds') actions.setMap({ clouds: value });
     else if (id === 'background') actions.setBackground(value);
     else if (id === 'view') selectView(value);
@@ -1542,8 +1549,8 @@ export default function App() {
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.worldImagery, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, solarMotion: state.solarMotion, solarFeatures: state.solarFeatures, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.worldImagery, state.solarMotion, state.solarFeatures, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);

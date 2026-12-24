@@ -66,7 +66,7 @@ export class Minimap {
     this.shell.scale.setScalar(SHELL);
     this.turned = new THREE.Group(); // (the world's own frame)
     this.scaled.add(this.turned);
-    this.uniforms = { map: { value: null }, pictured: { value: 0 }, color: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(1, 0, 0) }, inside: { value: 0 } };
+    this.uniforms = { map: { value: null }, pictured: { value: 0 }, color: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(1, 0, 0) }, inside: { value: 0 }, glows: { value: 0 } };
     this.ball = new THREE.Mesh(
       this.sphere,
       new THREE.ShaderMaterial({
@@ -91,6 +91,7 @@ export class Minimap {
           uniform vec3 color;
           uniform vec3 sun;
           uniform float inside;
+          uniform float glows;
           varying vec2 vUv;
           varying vec3 vAt;
           varying float vFacing;
@@ -98,6 +99,7 @@ export class Minimap {
             vec3 c = pictured > 0.5 ? texture2D(map, vUv).rgb : color;
             // (night's dim, not dark: it's a map)
             float light = mix(0.22, 1.15, smoothstep(-0.12, 0.35, dot(normalize(vAt), sun)));
+            light = mix(light, 1.0, glows); // (the Sun)
             c *= mix(light * mix(0.5, 1.0, smoothstep(0.0, 0.4, vFacing)), 1.6, inside);
             gl_FragColor = vec4(c, 1.0);
             #include <colorspace_fragment>
@@ -130,6 +132,7 @@ export class Minimap {
       else this.ball.quaternion.setFromAxisAngle(_way.set(1, 0, 0), Math.PI / 2); // (the picture's poles onto z)
       this.ball.scale.set(1, 1 - (body.flattening ?? 0), 1); // (its own y: the poles)
       u.inside.value = inside ? 1 : 0;
+      u.glows.value = body.id === 'sun' ? 1 : 0;
       u.color.value.set(body.color).multiplyScalar(inside ? 0.05 : 1);
       if (this.rings) {
         this.rings.removeFromParent();

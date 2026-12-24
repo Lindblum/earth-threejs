@@ -105,3 +105,9 @@ export function shapeOf(radius, f, lat) {
   const s = Math.sin(lat);
   return radius * ((1 - f) / Math.sqrt(c * c + s * s) - 1);
 }
+
+/** A place on the Sun (rad): "15.0° S, Carrington 316.0°". */
+export function formatSolar(lat, lon) {
+  const around = (((lon / DEG) % 360) + 360) % 360;
+  return `${Math.abs(lat / DEG).toFixed(1)}° ${lat < 0 ? 'S' : 'N'}, Carrington ${around.toFixed(1)}°`;
+}

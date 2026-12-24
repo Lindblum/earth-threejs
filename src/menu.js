@@ -5,6 +5,7 @@
 // slider sets a value along its track; the rest toggle when pressed.
 
 import { XR_RESOLUTION } from './xrResolution.js';
+import { SOLAR_MOTIONS } from './solar.js';
 import { IMAGERY, IMAGERY_IDS, SKY_MAPS, WORLD_MAPS, worldMap } from './sources.js';
 import { BODIES, SKY, WORLDS } from './bodies.js';
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
@@ -315,7 +316,12 @@ export function menuItems(state, env) {
     ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'locationMarkers', 'constellations', 'minimap', 'detail', 'clearCache']),
+          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'locationMarkers', 'constellations', 'minimap', 'detail', 'clearCache']),
+        ]
+      : state.body === 'sun'
+      ? [
+          group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
+          group('map', 'Map', 'layers', ['worldImagery', 'solarMotion', 'solarFeatures', 'skyMap', 'locationMarkers', 'constellations', 'minimap', 'clearCache']),
         ]
       : state.body && state.body !== 'earth'
       ? [
@@ -503,8 +509,8 @@ function settingsById(state, env) {
       id: 'world',
       label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
       icon: 'world',
-      dropdown: dropdown(state, 'world', [...[...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : 'world' })), { value: 'sun', label: 'Sun', icon: 'stars3dOn', title: "The Sun, in the sky's middle, as a star among the 3D Stars" }], state.body ?? 'earth'),
-      title: 'Fly to another world, over the side of it facing you: the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or the Sky, to go in among the stars, and the Sun in its middle. A click on a world in the sky flies there too, or on a constellation’s name, to it',
+      dropdown: dropdown(state, 'world', [...[...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : 'world' })), ...(state.body === 'sky' ? [{ value: 'sunStar', label: 'Sun as a Star', icon: 'stars3dOn', title: "The Sun, in the sky's middle, as a star among the 3D Stars" }] : [])], state.body ?? 'earth'),
+      title: 'Fly to another world, over the side of it facing you: the Sun, as it is now, the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or the Sky, to go in among the stars, and the Sun in its middle. A click on a world in the sky flies there too, or on a constellation’s name, to it',
     },
     {
       id: 'terrain',
@@ -522,7 +528,7 @@ function settingsById(state, env) {
       id: 'locationMarkers',
       label: `Location Markers: ${state.locationMarkers ? 'On' : 'Off'}`,
       icon: state.locationMarkers ? 'markersOn' : 'markersOff',
-      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon or another world, the IAU's names of its seas, craters, mountains, valleys and landing sites, smaller ones as you go lower; at the Sky, its bright stars, nebulae, clusters and galaxies, fainter ones as you go nearer; and the worlds and the Sun in the sky once they're small. Off: none",
+      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon or another world, the IAU's names of its seas, craters, mountains, valleys and landing sites, smaller ones as you go lower; at the Sun, the numbered sunspot regions; at the Sky, its bright stars, nebulae, clusters and galaxies, fainter ones as you go nearer; and the worlds and the Sun in the sky once they're small. Off: none",
     },
     {
       id: 'borders',
@@ -580,6 +586,27 @@ function settingsById(state, env) {
       label: `3D Stars: ${state.stars3d ? 'On' : 'Off'}`,
       icon: state.stars3d ? 'stars3dOn' : 'stars3dOff',
       title: "The Milky Way's stars where they really are: from the middle, zoom out to leave the Sun behind and go among them, the sky fading as you do. Drag to go round the Sun, or click a star's name to fly to it",
+    },
+    // --- the Sun's (solar.js) ---
+    {
+      id: 'solarMotion',
+      label: `Time-Lapse: ${SOLAR_MOTIONS[state.solarMotion ?? 'off'].label}`,
+      icon: 'timeLapse',
+      dropdown: dropdown(state, 'solarMotion', Object.entries(SOLAR_MOTIONS).map(([value, m]) => ({ value, label: m.label, icon: 'timeLapse' })), state.solarMotion ?? 'off'),
+      title: "The Sun's pictures of the last hours played over and over, so its plasma's seen to move: loops, prominences, flares (about 10 to 40 MB)",
+    },
+    {
+      id: 'solarFeatures',
+      label: `Solar Features: ${state.solarFeatures ? 'On' : 'Off'}`,
+      icon: state.solarFeatures ? 'solarFeaturesOn' : 'solarFeaturesOff',
+      title: "What's what, as NOAA's computers tell it from the pictures, in colour: prominences pink, filaments purple, active regions yellow, coronal holes green, flares white; the biggest prominences named",
+    },
+    {
+      id: 'galaxyModel',
+      label: `Galaxy Model: ${state.galaxyModel ? 'On' : 'Off'}`,
+      icon: state.galaxyModel ? 'galaxyOn' : 'galaxyOff',
+      disabled: !state.stars3d,
+      title: state.stars3d ? 'The whole Milky Way as a soft glow, stronger the further you go from the Sun: a model, from the measured arms, bar and disc, for what no survey has star by star (its far side is a guess)' : 'Needs 3D Stars',
     },
     {
       id: 'constellations',
@@ -728,7 +755,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -742,6 +769,8 @@ function labelSets(env) {
   labels.add('Saved Locations: 100');
   for (const w of [...WORLDS, SKY]) labels.add(`World: ${w.name}`);
   for (const maps of Object.values(WORLD_MAPS)) for (const m of Object.values(maps)) labels.add(`Imagery: ${m.label}`);
+  labels.add('World: Sun as a Star');
+  for (const m of Object.values(SOLAR_MOTIONS)) labels.add(`Time-Lapse: ${m.label}`);
   for (const m of Object.values(SKY_MAPS)) labels.add(`Sky Map: ${m.label}`); // (at the Sky, "Imagery: …": shorter)
   labels.add('Forget This Location');
   labels.add(`Search: ${SEARCH_FINDING}`);

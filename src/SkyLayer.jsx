@@ -9,6 +9,7 @@ import { SKY_MAPS } from './sources.js';
 import { SkyMap } from './skyMap.js';
 import { skyMarkers } from './skyMarkers.js';
 import { StarCloud, skyLeft, starScale } from './starCloud.js';
+import { GalaxyModel } from './galaxyModel.js';
 import { SKY_LY } from './EarthPose.js';
 import { BODIES, EARTH, MOON, SKY, bodyCentre, bodyToEcef, bodyTurn } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
@@ -45,7 +46,7 @@ const GLOW_DEG = 9; // the Sun's glow reaches this far out
 const EARTHSHINE = 0.025; // the Moon's dark side, lit faintly by the Earth
 
 // drawn first (the ground goes over them), in this order
-const ORDER = { skybox: -1060, skyMap: -1050, starCloud: -1042, lines: -1040, names: -1039, dots: -1030, moonDisc: -1020, air: -1010, sun: -1005, moon: -1000, earth: -1000, worlds: -1000, bodyNames: -999 }; // (the worlds: the furthest first, a hundredth apart, each one's rings just after it)
+const ORDER = { skybox: -1060, skyMap: -1050, galaxy: -1043, starCloud: -1042, lines: -1040, names: -1039, dots: -1030, moonDisc: -1020, air: -1010, sun: -1005, moon: -1000, earth: -1000, worlds: -1000, bodyNames: -999 }; // (the worlds: the furthest first, a hundredth apart, each one's rings just after it)
 const RINGS_AT_HOME = EARTH_ORDER.tiles + 5; // (at their planet: over its globe, before the depth's cleared for what's near)
 const FIRST = { transparent: false, depthTest: false, depthWrite: false }; // (opaque, so before the ground; blending as set)
 const OVER = { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
@@ -662,14 +663,15 @@ const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Ma
  * (skyMap.js; `detail`: Map → Detail; `tileStatus`: Display → Tile Status, round its tiles); `constellations`: Map →
  * Constellations; `bodies`: the Sun and the Moon show (not over passthrough).
  */
-export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, stars3d = false, bodies, markers = true }) {
+export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, stars3d = false, galaxyModel = true, bodies, markers = true }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
   const things = useMemo(() => {
     const sphere = new THREE.SphereGeometry(1, 48, 24);
-    const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
+    const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), galaxy: new GalaxyModel(ORDER.galaxy), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
+    t.stars.group.add(t.galaxy.mesh); // (Map → Galaxy Model, round them)
     t.worlds = Object.fromEntries(SKY_IDS.slice(2).map((id) => [id, worldMesh(id, sphere)]));
     t.rings = Object.fromEntries(RINGED.map((id) => [id, ringsMesh(id)]));
     t.meshes = { earth: t.earth, moon: t.moon, ...t.worlds }; // (each world's, SKY_IDS' ids)
@@ -697,6 +699,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       things.markers.userData.gone = true;
       things.markers.userData.names?.dispose();
       things.stars.dispose();
+      things.galaxy.dispose();
       things.constellations.userData.among?.dispose();
       things.skybox.geometry.dispose();
       things.skybox.material.dispose(); // (its picture the background's)
@@ -794,13 +797,15 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     }
 
     // at the Sky, the 3D stars (Map → 3D Stars)
+    _eyeLy.copy(pose.eye).multiplyScalar(SKY_LY);
+    things.galaxy.update(cloud.group.visible && pose.out && galaxyModel, _eyeLy, starScale(pose), gl.xr.isPresenting);
     if (among) {
       cloud.group.quaternion.copy(starsToWorld);
-      among.update(_eyeLy.copy(pose.eye).multiplyScalar(SKY_LY), starScale(pose), camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr);
+      among.update(_eyeLy, starScale(pose), camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr);
     }
     if (cloud.group.visible) {
       cloud.group.quaternion.copy(starsToWorld);
-      cloud.update(pose, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, among?.group.visible ? among.names : c.visible && left > 0.3 ? c.userData.names : null);
+      cloud.update(pose, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, among?.group.visible ? among.names : c.visible && left > 0.3 ? c.userData.names : null, things.galaxy.mesh.visible);
     }
 
     // the air, on the Earth
@@ -819,7 +824,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     // (at the Sky, on its wall: `sunNear`, how far that is)
     const sunNear = inSky ? _sun.sub(off).length() || 1 : 1;
     if (inSky) _sun.divideScalar(sunNear);
-    things.sun.visible = bodies && !pose.out; // (from out there, one of the stars)
+    things.sun.visible = bodies && !pose.out && home.id !== 'sun'; // (from out there, one of the stars)
     // its colour: through the air from where you are; its glow less under the sky (the sky has its own)
     const sunMaterial = things.sun.material.uniforms;
     if (inSky) sunMaterial.tint.value.setRGB(1, 1, 1);
@@ -919,7 +924,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     });
     dots.position.needsUpdate = true;
     dots.fade.needsUpdate = true;
-    if (names.visible) placeName(names, 2, _sun, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)), !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance), dt);
+    if (names.visible) placeName(names, 2, _sun, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)), home.id !== 'sun' && !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance), dt);
   });
 
   return (

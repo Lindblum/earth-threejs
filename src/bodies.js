@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WGS84_A, ecefToGeodetic, geodeticToEcef, surfaceNormal } from './geo.js';
 import { MOON_RADIUS, sky } from './sky.js';
+import { SUN_RADIUS } from './solar.js';
 
 // The bodies you can be at: the Earth, the Moon, and the other worlds NASA
 // Trek maps (Mercury, Venus, Mars and its Phobos, Jupiter's Io, Europa and
@@ -52,6 +53,12 @@ function sphere(id, name, radius, extra = {}) {
   };
 }
 
+/**
+ * The Sun: its visible surface for ground, though there's none (sunGlobe.js draws it; the giants' rules otherwise).
+ * `minScale`: smaller than the rest get, it being 109 Earths across; `landing`: flown to, the height over it (of its
+ * radius) and the window's pitch, high enough to see all of it (in XR, lower: it's looked down at).
+ */
+export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', giant: true, minScale: 1.8e-10, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
 export const MOON = sphere('moon', 'Moon', MOON_RADIUS, { color: '#e8e4dc', parent: 'earth' });
 export const MERCURY = sphere('mercury', 'Mercury', 2439400, { color: '#c9bfb2' });
 export const VENUS = sphere('venus', 'Venus', 6051800, { color: '#f3e3b8' });
@@ -80,9 +87,9 @@ export const SKY = sphere('sky', 'Sky', 1, { color: '#8fa8d8', at: new THREE.Vec
 /** A stand-in for a flight out of the sky to begin at: nothing there, at `at` (ECEF; flight.js). */
 export const emptySpace = (at) => sphere('space', 'Space', 1, { at });
 
-export const BODIES = { earth: EARTH, moon: MOON, mercury: MERCURY, venus: VENUS, mars: MARS, phobos: PHOBOS, vesta: VESTA, ceres: CERES, io: IO, europa: EUROPA, ganymede: GANYMEDE, enceladus: ENCELADUS, jupiter: JUPITER, saturn: SATURN, uranus: URANUS, neptune: NEPTUNE, pluto: PLUTO, charon: CHARON, sky: SKY };
+export const BODIES = { sun: SUN, earth: EARTH, moon: MOON, mercury: MERCURY, venus: VENUS, mars: MARS, phobos: PHOBOS, vesta: VESTA, ceres: CERES, io: IO, europa: EUROPA, ganymede: GANYMEDE, enceladus: ENCELADUS, jupiter: JUPITER, saturn: SATURN, uranus: URANUS, neptune: NEPTUNE, pluto: PLUTO, charon: CHARON, sky: SKY };
 /** The ones you can go to, in Location → World's order: out from the Sun, each planet's moons after it. */
-export const WORLDS = [MERCURY, VENUS, EARTH, MOON, MARS, PHOBOS, VESTA, CERES, JUPITER, IO, EUROPA, GANYMEDE, SATURN, ENCELADUS, URANUS, NEPTUNE, PLUTO, CHARON];
+export const WORLDS = [SUN, MERCURY, VENUS, EARTH, MOON, MARS, PHOBOS, VESTA, CERES, JUPITER, IO, EUROPA, GANYMEDE, SATURN, ENCELADUS, URANUS, NEPTUNE, PLUTO, CHARON];
 
 const _q = new THREE.Quaternion();
 const ORIGIN = new THREE.Vector3();

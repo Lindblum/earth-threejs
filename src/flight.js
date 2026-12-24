@@ -343,6 +343,8 @@ export class BodyFlight {
    * then, not pose.pitch); `startPitch`: the window's pitch to land with.
    */
   constructor(pose, target, lat, lon, xr, startPitch) {
+    const landing = target.landing?.[xr ? 'xr' : 'window']; // (the Sun's its own)
+    startPitch = landing?.pitch ?? startPitch;
     this.free = true; // (Earth.jsx: the pose isn't followed meanwhile)
     this.home = pose.body;
     this.target = target;
@@ -360,7 +362,7 @@ export class BodyFlight {
     this.r0 = this.E0.distanceTo(bodyCentre(this.home)) - this.h0; // (home's radius there)
     // the landing: over the point, LAND_HEIGHT up, a little short of it (so looking ahead and down, it's in the middle)
     this.heading = pose.heading;
-    this.h1 = LAND_HEIGHT * target.radius;
+    this.h1 = (landing?.height ?? LAND_HEIGHT) * target.radius;
     this.s1 = this.realScale ? pose.scale : this.eyeY / this.h1;
     this.aim = { lat, lon, down: -startPitch };
     this.aimGround = 0;
@@ -837,9 +839,9 @@ function overRings(target, o, d) {
 export function facingPoint(pose, target) {
   const centre = bodyCentre(target);
   const toYou = bodyToEcef(pose.body, pose.toEcef(pose.head, new THREE.Vector3())).sub(centre).normalize();
-  const toSun = new THREE.Vector3().copy(sky.sunAt).sub(centre).normalize();
+  const toSun = new THREE.Vector3().copy(sky.sunAt).sub(centre).normalize(); // (at the Sun itself, none: the side facing you)
   const aim = toYou.add(toSun);
-  if (aim.lengthSq() < 1e-6) aim.copy(toSun); // (the Sun straight behind it: its day side, then)
+  if (aim.lengthSq() < 1e-6) aim.copy(toSun.lengthSq() ? toSun : toYou); // (the Sun straight behind it: its day side, then)
   const point = ecefToBody(target, aim.normalize().multiplyScalar(target.radius).add(centre));
   const geo = target.toGeodetic(point.x, point.y, point.z);
   return { lat: geo.lat, lon: geo.lon };

@@ -219,6 +219,7 @@ function heliocentric(id, date, out) {
 // For the moons below, longitude 0 faces their planet (the IAU's
 // definition, near enough), and that's how they're placed: see skyAt.
 const SPINS = {
+  sun: { ra: [286.13, 0], dec: [63.87, 0], w: [84.176, 14.1844] }, // (its longitudes Carrington's)
   mercury: { ra: [281.0103, -0.0328], dec: [61.4155, -0.0049], w: [329.5988, 6.1385108] },
   venus: { ra: [272.76, 0], dec: [67.16, 0], w: [160.2, -1.4813688] },
   mars: { ra: [317.269202, -0.10927547], dec: [54.432516, -0.05827105], w: [176.049863, 350.891982443297] },
@@ -282,6 +283,8 @@ export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THRE
     // (longitude 0 faces the planet: the planet's that way, so the moon's the other)
     out.centres[id].set(-a, 0, 0).applyQuaternion(out.turns[id]).add(out.centres[planet]);
   }
+  out.centres.sun = out.sunAt;
+  spinTurn('sun', date, (out.turns.sun ??= new THREE.Quaternion())).premultiply(out.stars);
   out.centres.moon = out.moon;
   out.turns.moon = out.moonTurn;
   return out;

@@ -1,0 +1,274 @@
+import * as THREE from 'three';
+import { skyAt } from './sky.js';
+
+// The Sun as it is now, from NOAA's Space Weather Prediction Center (https://services.swpc.noaa.gov, US government
+// work; any page may read it): pictures every four minutes from GOES's SUVI, in six kinds of extreme ultraviolet, and
+// a map of what's what worked out from them; the visible Sun from NASA's SDO about every quarter hour; the numbered
+// sunspot regions, the latest flare, the day's odds of more, and the solar wind.
+//
+// All of it's seen from the Earth's side: nothing shows the far side as it is now.
+
+const SWPC = 'https://services.swpc.noaa.gov';
+const DEG = Math.PI / 180;
+export const SUN_RADIUS = 695.7e6; // m
+const ARCSEC = DEG / 3600;
+
+const suvi = (band) => ({ feed: `suvi-primary-${band}`, px: 1280, focal: 1 / (2.5 * ARCSEC), height: 1.015, corona: true, credit: 'The Sun: NOAA GOES SUVI, via NOAA SWPC' });
+/** The Sun's maps (sources.js WORLD_TILES.sun): `feed`, its pictures' list; `px` across; `focal`, px a radian (the visible one's measured from its disc); `height`, where it's seen, in Sun's radii (the corona's over the surface: measured from how its features turn); `corona`: it shows what's round the Sun; `tint`, `gain`: a grey one coloured, and brightened; `even`: see measure. */
+export const SOLAR_MAPS = {
+  default: { label: 'Prominences (304 Å)', about: 'extreme ultraviolet of helium at about 50,000 °C: prominences standing off the edge, filaments (the same, seen from above) dark across the face', ...suvi('304'), color: '#ff6a1c' },
+  loops: { label: 'Plasma Loops (171 Å)', about: 'extreme ultraviolet of iron at about 600,000 °C: plasma strung along the magnetic field in loops and plumes', ...suvi('171'), color: '#c99a18' },
+  corona: { label: 'Corona (195 Å)', about: 'extreme ultraviolet of iron at about 1.5 million °C: the corona, bright over sunspots, and dark in its holes, where the fast solar wind leaves', ...suvi('195'), color: '#a9702c' },
+  active: { label: 'Active Regions (284 Å)', about: 'extreme ultraviolet of iron at about 2 million °C: the hot corona over the active regions', ...suvi('284'), color: '#5d8fc4' },
+  flares: { label: 'Flares (131 Å)', about: 'extreme ultraviolet of iron at about 10 million °C, in flares (and of cooler, 400,000 °C, elsewhere)', ...suvi('131'), color: '#138a86' },
+  hottest: { label: 'Hottest Plasma (94 Å)', about: 'extreme ultraviolet of iron at about 6 million °C: flares, and the cores of active regions', ...suvi('094'), color: '#1f7a4c' },
+  visible: { label: 'Sunspots (Visible)', about: "the visible surface, at about 5,500 °C, with its sunspots (NASA's SDO, warmed in colour)", feed: 'sdo-hmii', px: 512, focal: 50595, height: 1, corona: false, tint: '#ffd9a0', gain: 3, even: { floor: 0.0005, most: 25 }, color: '#e8b46a', credit: 'The Sun: NASA SDO/HMI, via NOAA SWPC' },
+};
+/** Map → Time-Lapse at the Sun. */
+export const SOLAR_MOTIONS = { off: { label: 'Off' }, hours: { label: 'Last 3 Hours', hours: 3 }, day: { label: 'Last 24 Hours', hours: 24 } };
+const MOVIE_FRAMES = 30; // at most
+const MOVIE_PX = 800;
+
+/** Map → Solar Features' kinds, as SUVI's map colours them (`from`), and as they're shown here. */
+export const SOLAR_FEATURES = [
+  { name: 'Prominence', from: [230, 159, 0], as: [255, 120, 200] },
+  { name: 'Filament', from: [213, 94, 0], as: [200, 110, 255] },
+  { name: 'Flare', from: [204, 121, 167], as: [255, 255, 255] },
+  { name: 'Coronal hole', from: [0, 158, 115], as: [60, 230, 170] },
+  { name: 'Active region', from: [240, 228, 66], as: [255, 235, 90] },
+];
+const FEATURE_MAP = { feed: 'suvi-primary-map', px: 1280, focal: 1 / (2.5 * ARCSEC), height: 1.015 };
+
+const getJson = async (path, signal) => {
+  const r = await fetch(`${SWPC}${path}`, { signal, cache: 'no-cache' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+};
+
+/** When picture `url` was taken (ms): "…_s20261224T064400Z_…", or "…/20261224_062238_…". */
+export function takenAt(url) {
+  const m = /_s(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.exec(url) ?? /\/(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_/.exec(url);
+  return m ? Date.UTC(m[1], m[2] - 1, m[3], m[4], m[5], m[6]) : null;
+}
+
+let _sky = null;
+const _q = new THREE.Quaternion();
+/** Where the Earth is from the Sun at `time` (ms): { to (unit, the Sun's own frame), right (west on the disc), up (its north), distance (Sun's radii) }. */
+export function viewFromEarth(time) {
+  _sky = _sky ? skyAt(time, _sky) : skyAt(time);
+  const to = _sky.sunAt.clone().negate();
+  const distance = to.length() / SUN_RADIUS;
+  to.normalize().applyQuaternion(_q.copy(_sky.turns.sun).invert());
+  const up = new THREE.Vector3(0, 0, 1).addScaledVector(to, -to.z).normalize();
+  return { to, up, right: new THREE.Vector3().crossVectors(up, to), distance };
+}
+
+/** `map`'s pictures of the past day, the oldest first: [{ url, time }]. */
+export async function pictures(map, signal) {
+  const list = await getJson(`/products/animations/${map.feed}.json`, signal);
+  return list.map(({ url }) => ({ url: `${SWPC}${url}`, time: takenAt(url) })).filter((p) => p.time);
+}
+export const featurePictures = (signal) => pictures(FEATURE_MAP, signal);
+
+/** Those of `list` for a time-lapse over the last `hours`: at most MOVIE_FRAMES, evenly apart. */
+export function movieOf(list, hours) {
+  const from = list.at(-1).time - hours * 3600e3;
+  const span = list.filter((p) => p.time >= from);
+  const n = Math.min(MOVIE_FRAMES, span.length);
+  return Array.from({ length: n }, (_, i) => span[Math.round((i * (span.length - 1)) / Math.max(1, n - 1))]);
+}
+
+/** A picture as a bitmap, `small` for a time-lapse. */
+export async function loadBitmap({ url }, small, signal) {
+  const r = await fetch(url, { signal });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const blob = await r.blob();
+  const whole = await createImageBitmap(blob);
+  if (!small || whole.width <= MOVIE_PX) return whole;
+  const bitmap = await createImageBitmap(whole, { resizeWidth: MOVIE_PX, resizeHeight: MOVIE_PX, resizeQuality: 'medium' });
+  whole.close();
+  return bitmap;
+}
+
+/**
+ * SUVI's map of features, latest: { canvas (its kinds in SOLAR_FEATURES' colours, the rest clear), time, focal, height,
+ * places: [{ name, x, y }] (the biggest prominences and flares: px from the disc's middle, over the Sun's radius in px, y up) }.
+ */
+export async function loadFeatures(signal) {
+  const picture = (await featurePictures(signal)).at(-1);
+  const bitmap = await loadBitmap(picture, false, signal);
+  const size = FEATURE_MAP.px;
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0); // (its left, square: the rest's its key)
+  bitmap.close();
+  const image = ctx.getImageData(0, 0, size, size);
+  const d = image.data;
+  const discPx = FEATURE_MAP.focal / viewFromEarth(picture.time).distance;
+  const PARTS = 36; // (round the disc: 10° each)
+  const parts = Array.from({ length: PARTS }, () => ({ n: 0, x: 0, y: 0 }));
+  const flare = { n: 0, x: 0, y: 0 };
+  for (let i = 0; i < d.length; i += 4) {
+    const px = (i / 4) % size;
+    const py = Math.floor(i / 4 / size);
+    const kind = py > size * 0.965 ? -1 : SOLAR_FEATURES.findIndex(({ from }) => Math.abs(d[i] - from[0]) + Math.abs(d[i + 1] - from[1]) + Math.abs(d[i + 2] - from[2]) < 24); // (its foot: its name and time)
+    if (kind < 0) {
+      d[i + 3] = 0;
+      continue;
+    }
+    [d[i], d[i + 1], d[i + 2]] = SOLAR_FEATURES[kind].as;
+    d[i + 3] = 255;
+    const x = (px + 0.5 - size / 2) / discPx;
+    const y = -(py + 0.5 - size / 2) / discPx;
+    const r = Math.hypot(x, y);
+    const into = kind === 0 && r > 1.03 && r < 1.5 ? parts[Math.floor(((Math.atan2(y, x) / (2 * Math.PI) + 1) % 1) * PARTS)] : kind === 2 ? flare : null;
+    if (into) (into.n++, (into.x += x), (into.y += y));
+  }
+  ctx.putImageData(image, 0, 0);
+  const places = [];
+  // (the biggest first, none next to one already named)
+  parts.map((p, i) => ({ ...p, i })).filter((p) => p.n > 150).sort((a, b) => b.n - a.n).forEach((p) => {
+    if (places.length < 6 && !places.some((q) => Math.min(Math.abs(q.i - p.i), PARTS - Math.abs(q.i - p.i)) < 3)) places.push({ name: 'Prominence', i: p.i, x: p.x / p.n, y: p.y / p.n });
+  });
+  if (flare.n > 20) places.push({ name: 'Flare', i: -9, x: flare.x / flare.n, y: flare.y / flare.n });
+  return { canvas, time: picture.time, focal: FEATURE_MAP.focal, height: FEATURE_MAP.height, places };
+}
+
+/** The numbered sunspot regions, from the last fortnight's reports: [{ name, lat, lon (degrees, Carrington), spots, area, here (on the Earth's side now), seen (its last day, ms) }]. */
+export function regionsOf(reports) {
+  const latest = new Map();
+  for (const r of reports) if (r.carrington_longitude != null && !(latest.get(r.region)?.observed_date >= r.observed_date)) latest.set(r.region, r);
+  const newest = Math.max(...[...latest.values()].map((r) => Date.parse(`${r.observed_date}T00:00:00Z`)));
+  const regions = [];
+  for (const r of latest.values()) {
+    const seen = Date.parse(`${r.observed_date}T00:00:00Z`);
+    const age = (newest - seen) / 86400e3;
+    const west = -r.longitude; // (east of the middle's the positive way in the reports)
+    const here = age <= 1 && west < 90;
+    // (gone from the disc: round its west edge, or if well short of it, faded away)
+    if (!here && (west < 70 || age > 14)) continue;
+    regions.push({ name: `AR ${r.region}`, lat: r.latitude, lon: r.carrington_longitude, spots: r.number_spots ?? 0, area: r.area ?? 0, here, seen });
+  }
+  return regions;
+}
+
+/** What's known of the Sun now, for Location's well: { regions, flare ({ class, at }), odds ({ M, X } %), wind (km/s) }, each null till it comes. */
+export const solarNow = { picture: null, regions: null, flare: null, odds: null, wind: null };
+
+/** Brings solarNow to date (each part on its own: one that fails is left as it was). */
+export async function refreshReports(signal) {
+  const parts = [
+    getJson('/json/solar_regions.json', signal).then((d) => (solarNow.regions = regionsOf(d))),
+    getJson('/json/goes/primary/xray-flares-latest.json', signal).then(([f]) => f?.max_class && (solarNow.flare = { class: f.max_class, at: Date.parse(f.max_time) })),
+    getJson('/json/solar_probabilities.json', signal).then(([p]) => p && (solarNow.odds = { M: p.m_class_1_day, X: p.x_class_1_day })),
+    getJson('/products/summary/solar-wind-speed.json', signal).then((d) => (solarNow.wind = [].concat(d)[0]?.proton_speed ?? null)),
+  ];
+  for (const r of await Promise.allSettled(parts)) if (r.status === 'rejected' && r.reason?.name !== 'AbortError') console.warn('[earth] a solar report unavailable:', r.reason?.message ?? r.reason);
+}
+
+const time = (ms) => `${new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })} ${new Date(ms).toISOString().slice(11, 16)} UTC`;
+/** Location's rows at the Sun. */
+export function solarRows() {
+  const { picture, regions, flare, odds, wind } = solarNow;
+  const here = regions?.filter((r) => r.here && r.spots);
+  const n = here?.reduce((sum, r) => sum + r.spots, 0);
+  const some = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
+  return [
+    ['Picture', picture ? time(picture) : 'Loading…'],
+    ['Sunspots', here ? (here.length ? `${some(n, 'spot')} in ${some(here.length, 'region')}` : 'None now') : '–'],
+    ['Latest Flare', flare ? `${flare.class}, ${time(flare.at)}` : '–'],
+    ['Flare Odds', odds ? `Today: M ${odds.M}%, X ${odds.X}%` : '–'],
+    ['Solar Wind', wind ? `${Math.round(wind)} km/s at the Earth` : '–'],
+  ];
+}
+
+// The Sun has no night: its pictures' shading toward the edge (darker in visible light, brighter in ultraviolet) is only
+// from being seen aslant. So each map's evened out, and the side not seen takes its average colour.
+const SMALL = 400; // px: a picture shrunk, for these sums
+export const LEVELS = 64;
+const EVEN = { floor: 0.01, most: 4 }; // (so black's not divided by; and at most so many times brighter: the visible one, dark at its edge, its own)
+/** How much of a picture shows where the Sun's surface faces the Earth by `z` (its cosine): from none to all, the average colour beneath. As sunGlobe.js's shader. */
+export const SEEN = [0.03, 0.3];
+const linear = Float32Array.from({ length: 256 }, (_, i) => new THREE.Color().setRGB(i / 255, 0, 0, THREE.SRGBColorSpace).r);
+const middle = (list) => (list.length ? Float32Array.from(list).sort()[list.length >> 1] : null);
+
+/** `bitmap` of `map`, seen as `view` (viewFromEarth), summed up: { pixels (SMALL square, RGBA), average ([r, g, b], linear, its tint in), even (Float32Array, LEVELS × RGBA: what to multiply it by, by how squarely the surface faces the Earth) }. */
+export function measure(bitmap, map, view) {
+  const ctx = new OffscreenCanvas(SMALL, SMALL).getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0, SMALL, SMALL);
+  const pixels = ctx.getImageData(0, 0, SMALL, SMALL).data;
+  const disc = ((map.focal / map.px) * SMALL * map.height) / view.distance; // its radius, px
+  const levels = Array.from({ length: LEVELS }, () => [[], [], []]);
+  const all = [[], [], []];
+  const facing = (i) => {
+    const r2 = (((i % SMALL) + 0.5 - SMALL / 2) ** 2 + (Math.floor(i / SMALL) + 0.5 - SMALL / 2) ** 2) / (disc * disc);
+    return r2 < 1 ? Math.sqrt(1 - r2) : -1;
+  };
+  for (let i = 0; i < SMALL * SMALL; i++) {
+    const z = facing(i);
+    if (z < 0) continue;
+    for (let c = 0; c < 3; c++) {
+      const v = linear[pixels[4 * i + c]];
+      levels[Math.min(LEVELS - 1, Math.floor(z * LEVELS))][c].push(v);
+      all[c].push(v);
+    }
+  }
+  const typical = all.map(middle);
+  const { floor, most } = map.even ?? EVEN;
+  const even = new Float32Array(LEVELS * 4).fill(1);
+  for (let k = 0; k < LEVELS; k++) for (let c = 0; c < 3; c++) even[4 * k + c] = THREE.MathUtils.clamp((typical[c] + floor) / ((middle(levels[k][c]) ?? typical[c]) + floor), 0.25, most);
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < SMALL * SMALL; i++) {
+    const z = facing(i);
+    if (z < SEEN[1]) continue;
+    n++;
+    for (let c = 0; c < 3; c++) sum[c] += linear[pixels[4 * i + c]] * even[4 * Math.min(LEVELS - 1, Math.floor(z * LEVELS)) + c];
+  }
+  const tint = new THREE.Color(map.tint ?? '#ffffff').multiplyScalar(map.gain ?? 1).toArray();
+  return { pixels, average: sum.map((v, c) => (v / n) * tint[c]), even };
+}
+
+// The Sun's whole picture (longitude -180° at the left, north at the top), for the minimap: the side seen, the rest its average colour.
+const PICTURE = [512, 256];
+let picture = null;
+export function solarPicture() {
+  if (!picture) {
+    const canvas = document.createElement('canvas');
+    [canvas.width, canvas.height] = PICTURE;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = SOLAR_MAPS.default.color;
+    ctx.fillRect(0, 0, ...PICTURE);
+    picture = new THREE.CanvasTexture(canvas);
+    picture.colorSpace = THREE.SRGBColorSpace;
+  }
+  return picture;
+}
+/** Redrawn from `measured` (measure) of `map`, seen as `view`. */
+export function paintPicture({ pixels, average, even }, map, view) {
+  const texture = solarPicture();
+  const [w, h] = PICTURE;
+  const ctx = texture.image.getContext('2d');
+  const image = ctx.createImageData(w, h);
+  const tint = new THREE.Color(map.tint ?? '#ffffff').multiplyScalar(map.gain ?? 1).toArray();
+  const n = new THREE.Vector3();
+  const colour = new THREE.Color();
+  const mixed = [0, 0, 0];
+  for (let j = 0; j < h; j++) {
+    const lat = (0.5 - (j + 0.5) / h) * Math.PI;
+    for (let i = 0; i < w; i++) {
+      const lon = ((i + 0.5) / w - 0.5) * 2 * Math.PI;
+      n.set(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat));
+      const z = n.dot(view.to);
+      const seen = THREE.MathUtils.smoothstep(z, ...SEEN);
+      const k = (map.focal / map.px) * SMALL * (map.height / (view.distance - z));
+      const at = 4 * (Math.floor(SMALL / 2 - n.dot(view.up) * k) * SMALL + Math.floor(SMALL / 2 + n.dot(view.right) * k));
+      const level = 4 * Math.min(LEVELS - 1, Math.max(0, Math.floor(z * LEVELS)));
+      for (let c = 0; c < 3; c++) mixed[c] = average[c] + ((seen ? linear[pixels[at + c]] * even[level + c] * tint[c] : 0) - average[c]) * seen;
+      colour.setRGB(...mixed).convertLinearToSRGB();
+      image.data.set([colour.r * 255, colour.g * 255, colour.b * 255, 255], 4 * (j * w + i));
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  texture.needsUpdate = true;
+}

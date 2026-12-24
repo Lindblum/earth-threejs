@@ -59,9 +59,9 @@ export async function searchWorlds(query, limit = 6, home = 'moon') {
   const q = fold(query.trim()).replace(/^(?:messier|m)\s*(\d+)$/, 'm$1').replace(/^ngc\s*0*(?=\d)/, 'ngc '); // ("M 6", "Messier 6": "M6"; "NGC6405": "NGC 6405")
   if (!q) return [];
   const found = [];
-  if (['sun', 'the sun', 'sol'].includes(q)) found.push({ rank: -1, name: 'The Sun', lat: 0, lon: 0, km: 1e9, code: '', body: 'sun' });
+  if (q === 'sol') found.push({ rank: -1, name: 'The Sun', lat: 0, lon: 0, km: 1e9, code: '', body: 'sun' });
   const others = [...WORLDS.filter((w) => w.id !== 'earth'), SKY]; // (the Sky's: the stars, constellations, nebulae…)
-  for (const w of others) if (fold(w.name) === q || fold(`the ${w.name}`) === q) found.push({ rank: -1, name: `The ${w.name}`.replace(/^The (?!Moon)/, ''), lat: 0, lon: 0, km: (2 * w.radius) / 1000, code: '', body: w.id });
+  for (const w of others) if (fold(w.name) === q || fold(`the ${w.name}`) === q) found.push({ rank: -1, name: `The ${w.name}`.replace(/^The (?!Moon|Sun)/, ''), lat: 0, lon: 0, km: (2 * w.radius) / 1000, code: '', body: w.id });
   const named = others.filter((w) => !w.giant); // (the giants' clouds have no names)
   const lists = await Promise.allSettled(named.map((w) => worldNames(w.id)));
   lists.forEach((list, i) => {
@@ -107,6 +107,14 @@ function styleOf(code, km) {
   return { font: km >= 100 ? '700 13px' : '600 12px', color: '#ffffff', mark: 'dot' }; // (craters)
 }
 
+/** Whether a ball of `radius` round the origin stands between `eye` and `at`. */
+function hidden(eye, at, radius) {
+  const way = _way.copy(at).sub(eye);
+  const t = THREE.MathUtils.clamp(-eye.dot(way) / way.lengthSq(), 0, 1);
+  return way.multiplyScalar(t).add(eye).length() < radius;
+}
+
+const _way = new THREE.Vector3();
 const _p = [0, 0, 0];
 const _world = new THREE.Vector3();
 const _ndc = new THREE.Vector3();
@@ -168,7 +176,7 @@ export class MoonPlaces {
       const d = v.ecef.distanceTo(f.ecef);
       if (f.size < MIN_ANGLE * Math.max(d, r - MOON.radius)) continue;
       // over the horizon: none of it to see
-      if (v.ecef.dot(f.ecef) < MOON.radius * MOON.radius) continue;
+      if (f.aloft ? hidden(v.ecef, f.ecef, MOON.radius) : v.ecef.dot(f.ecef) < MOON.radius * MOON.radius) continue;
       if (!f.heightKnown) {
         const h = heightAt(f.lat, f.lon);
         f.heightKnown = h != null;
@@ -178,7 +186,7 @@ export class MoonPlaces {
       if (!inWindow(_world, camera, _ndc)) continue;
       const sx = ((_ndc.x + 1) / 2) * viewport.width;
       const sy = ((1 - _ndc.y) / 2) * viewport.height;
-      if (!f.sprite) Object.assign(f, makeMarker({ name: f.name, style: styleOf(f.code, f.km) }));
+      if (!f.sprite) Object.assign(f, makeMarker({ name: f.name, style: f.style ?? styleOf(f.code, f.km) }));
       const box = { x0: sx - f.anchorX - GAP_PX, y0: sy - f.h / 2 - GAP_PX, x1: sx - f.anchorX + f.w + GAP_PX, y1: sy + f.h / 2 + GAP_PX };
       if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
       boxes.push(box);

@@ -299,7 +299,7 @@ export class EarthPose {
   scaleAbout(pivot, factor) {
     if (this.body === SKY) return this.zoomSky(pivot, factor);
     if (this.realScale) return 1;
-    const scale = THREE.MathUtils.clamp(this.scale * factor, SCALE.min, SCALE.max);
+    const scale = THREE.MathUtils.clamp(this.scale * factor, this.body.minScale ?? SCALE.min, SCALE.max);
     factor = scale / this.scale;
     this.scale = scale;
     this.anchor.sub(pivot).multiplyScalar(factor).add(pivot);
@@ -344,7 +344,7 @@ export class EarthPose {
     this.lat = start.lat;
     this.lon = start.lon;
     this.height = start.height;
-    this.scale = this.realScale ? start.scale : THREE.MathUtils.clamp(start.scale * factor, SCALE.min, SCALE.max); // (1:1: turned and dragged, not scaled)
+    this.scale = this.realScale ? start.scale : THREE.MathUtils.clamp(start.scale * factor, this.body.minScale ?? SCALE.min, SCALE.max); // (1:1: turned and dragged, not scaled)
     factor = this.scale / start.scale;
     _q.setFromAxisAngle(_y, angle);
     this.q.copy(start.q).premultiply(_q);
