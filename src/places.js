@@ -3,6 +3,7 @@ import { MERCATOR_MAX_LAT, angleDiff, geodeticToEcef, mercatorX, mercatorY, surf
 import { BUILDINGS } from './sources.js';
 import { EARTH_ORDER } from './earthDepth.js';
 import { Storms } from './storms.js';
+import { inApe, onApe } from './apeMode.js';
 import { bendSprite, inWindow, overlay } from './wideView.js';
 
 // Map → Location Markers: the names of places (countries, cities, towns,
@@ -256,6 +257,9 @@ export class Places {
       this.stormTile.labels = this.storms.labels;
       this.stormTile.x++; // (laid out again)
     });
+    this.offApe = onApe(() => {
+      for (const m of this.markers.values()) if (m.sprite) this.freeSprite(m, true);
+    });
     // the flag font in: the countries drawn again, with their flags
     loadFlagFont().then((ok) => {
       if (!ok || this.gone) return;
@@ -400,7 +404,7 @@ export class Places {
     const shown = [];
     for (const m of candidates) {
       if (shown.length >= MAX_SHOWN) break;
-      if (!m.sprite) Object.assign(m, makeMarker(m.label));
+      if (!m.sprite) Object.assign(m, makeMarker(inApe(m.label)));
       const box = { x0: m.sx - m.anchorX - GAP_PX, y0: m.sy - m.h / 2 - GAP_PX, x1: m.sx - m.anchorX + m.w + GAP_PX, y1: m.sy + m.h / 2 + GAP_PX };
       if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
       boxes.push(box);
@@ -439,7 +443,7 @@ export class Places {
     m.sprite.material.dispose();
     m.sprite = null;
     if (!redraw) return;
-    Object.assign(m, makeMarker(m.label));
+    Object.assign(m, makeMarker(inApe(m.label)));
     m.sprite.position.copy(m.ecef);
     if (shown) this.group.add(m.sprite);
   }
@@ -451,6 +455,7 @@ export class Places {
 
   dispose() {
     this.gone = true;
+    this.offApe();
     this.storms.dispose();
     for (const tile of this.tiles.values()) if (tile.jobId) this.cancel(tile.jobId);
     for (const m of this.markers.values()) if (m.sprite) this.freeSprite(m);

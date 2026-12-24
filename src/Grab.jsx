@@ -329,8 +329,8 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     }
 
     // both hands on the world: scaled by their distance apart, turned with the line between them, dragged with their midpoint
-    // (zoomed out so far it's left for the Sky, EarthPose pushOut: let go, to be taken again there)
-    if (pose.flight?.itself && holding.current) {
+    // (gone over to another world, or the Sky, context.js: let go, to be taken again there)
+    if ((pose.flight?.itself || pose.settling) && holding.current) {
       holding.current = null;
       for (const hand of HANDS) grabs.current[hand] = { target: 'none' };
     }
@@ -529,7 +529,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
     const lc = controllers.left;
     const rc = controllers.right;
     const boost = 1 + (BOOST - 1) * Math.max(lc?.triggerValue ?? 0, rc?.triggerValue ?? 0);
-    const speed = Math.max(MOVE_SPEED, MOVE_PER_HEIGHT * pose.clearance) * boost * dt;
+    const speed = Math.max(MOVE_SPEED, MOVE_PER_HEIGHT * pose.pace) * boost * dt;
     if (lc && !w && !busy.left && !menuMode.current.left && !pointing.left && !stepping.left && (lc.stick.x || lc.stick.y)) {
       const forward = _v.copy(lc.ray.direction);
       const right = _right.setFromMatrixColumn(lc.rayMatrix, 0).setY(0); // (sideways stays level)

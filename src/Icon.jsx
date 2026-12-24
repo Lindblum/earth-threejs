@@ -230,7 +230,11 @@ ${vibrationBody}
 <path d="M3.5 3.5l17 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 </svg>`;
 
+// (in the Header Label alone: see apeMode.js) an ape's face: its ears, the brow over its eyes, its muzzle
+const ape = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M5.75 9.5C5.75 5.75 8.25 3.25 12 3.25s6.25 2.5 6.25 6.25M5.75 9.5a2.4 2.4 0 1 0 .35 4.75M18.25 9.5a2.4 2.4 0 1 1-.35 4.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 9c-1-1.6-4.25-1.35-4.25 1.25 0 1.3.55 1.95.55 2.6-1.5 1-2.2 2.2-2.2 3.55 0 2.6 2.4 4.35 5.9 4.35s5.9-1.75 5.9-4.35c0-1.35-.7-2.55-2.2-3.55 0-.65.55-1.3.55-2.6C16.25 7.65 13 7.4 12 9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 16.9c1.6 1.35 4.4 1.35 6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10.9" r="1" fill="currentColor"/><circle cx="14" cy="10.9" r="1" fill="currentColor"/></svg>`;
+
 const ICONS = {
+  ape,
   location: recolour(mapMarker),
   myLocation: recolour(locationArrow),
   bookmark: recolour(bookmark),

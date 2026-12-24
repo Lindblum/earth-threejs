@@ -15,8 +15,9 @@ import { SUN_RADIUS } from './solar.js';
 // Each: { id, name, radius (m, at the equator: the plain sphere its heights
 // are over), toCartesian(lat, lon, h, out, o) (its frame, m, into array `out`
 // at `o`), toGeodetic(x, y, z) ({ lat, lon, h }), normal(lat, lon) (the
-// ground's up, [x, y, z]), color (a dot's, in the sky), parent (a
-// moon's planet), giant (no ground: its cloud tops, no names on them),
+// ground's up, [x, y, z]), color (a dot's, in the sky), parent (the
+// world whose space it's in: a moon's planet, a planet's Sun, the Sun's Sky; see context.js),
+// reach (how far off you're still at it, × its diameter, where not REACH), giant (no ground: its cloud tops, no names on them),
 // flattening (a giant's, spun out at its equator: see geo.js shapeOf) }.
 
 export const EARTH = {
@@ -27,6 +28,7 @@ export const EARTH = {
   toGeodetic: ecefToGeodetic,
   normal: surfaceNormal,
   color: '#9cc4ff',
+  parent: 'sun',
 };
 
 /** A round world of `radius` (m): latitude and longitude on a sphere (planetocentric, as the maps are). */
@@ -58,25 +60,26 @@ function sphere(id, name, radius, extra = {}) {
  * `landing`: flown to, the height over it (of its
  * radius) and the window's pitch, high enough to see all of it (in XR, lower: it's looked down at).
  */
-export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', giant: true, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
+export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', parent: 'sky', reach: 1e4, giant: true, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
+export const SUN_SMALL = 0.003; // rad: the Sun, from further out than it looks this big (its radius), a star again, though it's the world you're at
 export const MOON = sphere('moon', 'Moon', MOON_RADIUS, { color: '#e8e4dc', parent: 'earth' });
-export const MERCURY = sphere('mercury', 'Mercury', 2439400, { color: '#c9bfb2' });
-export const VENUS = sphere('venus', 'Venus', 6051800, { color: '#f3e3b8' });
-export const MARS = sphere('mars', 'Mars', 3396190, { color: '#e3906a' });
+export const MERCURY = sphere('mercury', 'Mercury', 2439400, { color: '#c9bfb2', parent: 'sun' });
+export const VENUS = sphere('venus', 'Venus', 6051800, { color: '#f3e3b8', parent: 'sun' });
+export const MARS = sphere('mars', 'Mars', 3396190, { color: '#e3906a', parent: 'sun' });
 export const PHOBOS = sphere('phobos', 'Phobos', 11100, { color: '#b8aa9a', parent: 'mars' });
-export const VESTA = sphere('vesta', 'Vesta', 262700, { color: '#cfc8bd' });
-export const CERES = sphere('ceres', 'Ceres', 470000, { color: '#bdb8b0' });
-export const PLUTO = sphere('pluto', 'Pluto', 1188300, { color: '#dcc4a6' });
+export const VESTA = sphere('vesta', 'Vesta', 262700, { color: '#cfc8bd', parent: 'sun' });
+export const CERES = sphere('ceres', 'Ceres', 470000, { color: '#bdb8b0', parent: 'sun' });
+export const PLUTO = sphere('pluto', 'Pluto', 1188300, { color: '#dcc4a6', parent: 'sun' });
 export const CHARON = sphere('charon', 'Charon', 606000, { color: '#b9b4ae', parent: 'pluto' });
 export const IO = sphere('io', 'Io', 1821600, { color: '#f0e08a', parent: 'jupiter' });
 export const EUROPA = sphere('europa', 'Europa', 1560800, { color: '#efe6d6', parent: 'jupiter' });
 export const GANYMEDE = sphere('ganymede', 'Ganymede', 2634100, { color: '#c8bfb4', parent: 'jupiter' });
 export const ENCELADUS = sphere('enceladus', 'Enceladus', 252100, { color: '#f4f7fb', parent: 'saturn' });
 // (flattening: the IAU's, from their radii at the equator and the poles)
-export const JUPITER = sphere('jupiter', 'Jupiter', 71492e3, { color: '#e2c9a2', giant: true, flattening: 0.06487 });
-export const SATURN = sphere('saturn', 'Saturn', 60268e3, { color: '#ead9a8', giant: true, flattening: 0.09796 });
-export const URANUS = sphere('uranus', 'Uranus', 25559e3, { color: '#b9e3ea', giant: true, flattening: 0.02293 });
-export const NEPTUNE = sphere('neptune', 'Neptune', 24764e3, { color: '#7d9cf0', giant: true, flattening: 0.01708 });
+export const JUPITER = sphere('jupiter', 'Jupiter', 71492e3, { color: '#e2c9a2', parent: 'sun', giant: true, flattening: 0.06487 });
+export const SATURN = sphere('saturn', 'Saturn', 60268e3, { color: '#ead9a8', parent: 'sun', giant: true, flattening: 0.09796 });
+export const URANUS = sphere('uranus', 'Uranus', 25559e3, { color: '#b9e3ea', parent: 'sun', giant: true, flattening: 0.02293 });
+export const NEPTUNE = sphere('neptune', 'Neptune', 24764e3, { color: '#7d9cf0', parent: 'sun', giant: true, flattening: 0.01708 });
 
 /**
  * The sky, as a world seen from inside: a ball of stars you're in the middle of, its wall at 1 (its
@@ -90,6 +93,18 @@ export const emptySpace = (at) => sphere('space', 'Space', 1, { at });
 export const BODIES = { sun: SUN, earth: EARTH, moon: MOON, mercury: MERCURY, venus: VENUS, mars: MARS, phobos: PHOBOS, vesta: VESTA, ceres: CERES, io: IO, europa: EUROPA, ganymede: GANYMEDE, enceladus: ENCELADUS, jupiter: JUPITER, saturn: SATURN, uranus: URANUS, neptune: NEPTUNE, pluto: PLUTO, charon: CHARON, sky: SKY };
 /** The ones you can go to, in Location → World's order: out from the Sun, each planet's moons after it. */
 export const WORLDS = [SUN, MERCURY, VENUS, EARTH, MOON, MARS, PHOBOS, VESTA, CERES, JUPITER, IO, EUROPA, GANYMEDE, SATURN, ENCELADUS, URANUS, NEPTUNE, PLUTO, CHARON];
+
+/** The planet moon `body` goes round, or null (a planet, the Sun). */
+export const planetOf = (body) => (body.parent && body.parent !== 'sun' && body.parent !== 'sky' ? BODIES[body.parent] : null);
+
+const REACH = 40; // × its diameter: a world left further behind than this, you're at its parent...
+const MOON_REACH = 0.4; // ...a moon's, no further than this share of the way to its planet
+/** How far from `body`'s centre (m) you're still at it (context.js); the Sun's (`reach`) well past Pluto. */
+export function reachOf(body) {
+  const reach = 2 * body.radius * (body.reach ?? REACH);
+  const planet = planetOf(body);
+  return planet ? Math.min(reach, MOON_REACH * bodyCentre(body).distanceTo(bodyCentre(planet))) : reach;
+}
 
 const _q = new THREE.Quaternion();
 const ORIGIN = new THREE.Vector3();

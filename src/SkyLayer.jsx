@@ -11,7 +11,7 @@ import { skyMarkers } from './skyMarkers.js';
 import { StarCloud, skyLeft, starScale } from './starCloud.js';
 import { GalaxyModel } from './galaxyModel.js';
 import { SKY_LY } from './EarthPose.js';
-import { BODIES, EARTH, MOON, SKY, bodyCentre, bodyToEcef, bodyTurn } from './bodies.js';
+import { BODIES, EARTH, MOON, SKY, bodyCentre, bodyToEcef, bodyTurn, planetOf, SUN_SMALL } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
 import { RINGED, RINGS, RING_SHADOW_GLSL, loadRings, placeRings, ringUniforms, ringsMesh } from './rings.js';
 import { EARTH_ORDER } from './earthDepth.js';
@@ -824,7 +824,8 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     // (at the Sky, on its wall: `sunNear`, how far that is)
     const sunNear = inSky ? _sun.sub(off).length() || 1 : 1;
     if (inSky) _sun.divideScalar(sunNear);
-    things.sun.visible = bodies && !pose.out && home.id !== 'sun'; // (from out there, one of the stars)
+    const sunInSky = home.id !== 'sun' || SUN_RADIUS / sunDistance < SUN_SMALL;
+    things.sun.visible = bodies && !pose.out && sunInSky; // (at it, once it's a dot; (from out there, one of the stars)
     // its colour: through the air from where you are; its glow less under the sky (the sky has its own)
     const sunMaterial = things.sun.material.uniforms;
     if (inSky) sunMaterial.tint.value.setRGB(1, 1, 1);
@@ -854,7 +855,6 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     const dots = things.dots.geometry.attributes;
     const names = things.names;
     names.visible = bodies && markers && !pose.out;
-    const parentOf = (b) => b.parent ?? null;
     // (the worlds' order: the furthest first, so a moon passes in front of its planet and its rings, or behind)
     const away = SKY_IDS.map((id) => [id, bodyCentre(BODIES[id]).distanceToSquared(_viewer)]).sort((a, b) => b[1] - a[1]);
     away.forEach(([id], i) => (things.meshes[id].renderOrder = ORDER.worlds + i * 0.01));
@@ -912,11 +912,11 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       dots.fade.setX(k, shown ? 1 - THREE.MathUtils.smoothstep(px, DISC_OVER_PX, DOT_UNDER_PX) : 0);
       // its name (Map → Location Markers), once small, not behind the body you're at or another's disc; a moon's not while it's huddled by its planet, seen from outside that family
       if (names.visible) {
-        const planet = parentOf(body);
-        const family = planet && (home.id === planet || parentOf(home) === planet);
+        const planet = planetOf(body);
+        const family = planet && (home === planet || planetOf(home) === planet);
         let huddled = false;
         if (planet && !family) {
-          _rel2.copy(bodyCentre(BODIES[planet])).sub(_viewer).normalize();
+          _rel2.copy(bodyCentre(planet)).sub(_viewer).normalize();
           huddled = _rel2.angleTo(_dir) < MOON_NAME_APART;
         }
         placeName(names, nameIndex(k), _world, radius, shown && radius < BODY_NAMED_UNDER && !huddled && !blocked(_viewer, _dir, homeCentre, home.radius, distance) && !SKY_IDS.some((other) => other !== id && things.meshes[other].visible && blocked(_viewer, _dir, bodyCentre(BODIES[other]), BODIES[other].radius, distance)), dt);
@@ -924,7 +924,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     });
     dots.position.needsUpdate = true;
     dots.fade.needsUpdate = true;
-    if (names.visible) placeName(names, 2, _sun, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)), home.id !== 'sun' && !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance), dt);
+    if (names.visible) placeName(names, 2, _sun, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)), sunInSky && (home.id === 'sun' || !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance)), dt);
   });
 
   return (

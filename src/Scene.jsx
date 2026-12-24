@@ -8,6 +8,8 @@ import { ControllerGuide } from './ControllerGuide.jsx';
 import { XRPanel } from './XRMenuPanel.jsx';
 import { Probes, useControllers } from './Grab.jsx';
 import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND, VIEW_ICONS } from './menu.js';
+import { apeMode } from './apeMode.js';
+import { EARTH } from './bodies.js';
 import { drawHeaderLabel, headerIcons } from './headerLabel.js';
 import { FramePacing } from './FramePacing.jsx';
 import { PhoneStereoCameraFeed, PhoneStereoXR } from './PhoneStereo.jsx';
@@ -289,7 +291,7 @@ function XRHeaderLabel({ world, text, view }) {
   );
   useFrame((_, delta) => {
     if (!gl.xr.isPresenting) return;
-    const icons = headerIcons({ view }); // (Gyro Turning is windowed only)
+    const icons = [...headerIcons({ view }), ...(apeMode.on && world === EARTH.name ? ['ape'] : [])]; // (Gyro Turning is windowed only)
     const key = `${icons.join()}|${world}|${text}`;
     if (key !== plaque.text) {
       plaque.text = key;

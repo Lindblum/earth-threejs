@@ -70,6 +70,7 @@ import {
   VIEW_ICONS,
   starScaleLabel,
 } from './menu.js';
+import { apeMode } from './apeMode.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
@@ -816,7 +817,7 @@ function useMirroredLight(ref, active) {
  * Gyro Turning while it's on), then `world`, the one you're at, and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
  * Shift's held with the mouse and keyboard (Shift + right-drag: the other orbit mode). One in each eye in 3D: SBS (`sbs`).
  */
-function HeaderLabel({ world, text, view, orbit, gyro, sbs }) {
+function HeaderLabel({ world, text, view, orbit, gyro, ape, sbs }) {
   // (drawn again as Shift goes down or up: shownOrbit reads it)
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -833,7 +834,7 @@ function HeaderLabel({ world, text, view, orbit, gyro, sbs }) {
   const label = (
     <div className="header-label">
       <span className="header-icons">
-        {headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), gyro }).map((name) => (
+        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), gyro }), ...(ape ? ['ape'] : [])].map((name) => (
           <Icon key={name} name={name} />
         ))}
       </span>
@@ -980,6 +981,7 @@ const fromTheSun = (ly) => `${lightYears(ly)} from the Sun`;
 function heightLabel(clearance, scale) {
   const m = clearance / scale;
   if (!Number.isFinite(m)) return '';
+  if (m >= 1.5e10) return `${(m / 1.495978707e11).toFixed(m >= 1.5e12 ? 0 : 1)} AU`;
   if (m >= 1e6) return `${Math.round(m / 1000).toLocaleString('en-US')} km`;
   if (m >= 1000) return `${(m / 1000).toFixed(m >= 1e4 ? 0 : 1)} km`;
   return `${m >= 10 ? Math.round(m) : m.toFixed(1)} m`;
@@ -1652,7 +1654,7 @@ export default function App() {
           {/* a menu has the controls' focus (Options open to the gamepad): the rest of the window dims (threejs-ui) */}
           <div className={`menu-dim${state.menuOpen && input === 'pad' ? ' on' : ''}`} aria-hidden="true" />
           <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
-          <HeaderLabel world={worldHere.name} text={coordinate} view={state.view} orbit={state.orbit === 'object'} gyro={gyroUse.on} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          <HeaderLabel world={worldHere.name} text={coordinate} view={state.view} orbit={state.orbit === 'object'} gyro={gyroUse.on} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
         </>
       )}
     </>

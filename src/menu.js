@@ -31,6 +31,7 @@ export function starScaleLabel(ly) {
 export function scaleLabel(scale) {
   if (scale >= 1) return `${scale >= 9.95 ? Math.round(scale) : +scale.toFixed(1)}:1`;
   const n = 1 / scale;
+  for (const [big, name] of [[1e12, 'tn'], [1e9, 'bn']]) if (n >= big) return `1:${n / big < 9.95 ? (n / big).toFixed(1) : Math.round(n / big).toLocaleString('en-US')} ${name}`; // (among the planets)
   const digits = Math.max(0, Math.floor(Math.log10(n)) - 1);
   const rounded = Math.round(n / 10 ** digits) * 10 ** digits;
   return `1:${rounded.toLocaleString('en-US')}`;

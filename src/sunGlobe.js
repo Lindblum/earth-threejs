@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SUN } from './bodies.js';
+import { SUN, SUN_SMALL } from './bodies.js';
 import { worldMap } from './sources.js';
 import { SOLAR_MOTIONS, loadBitmap, LEVELS, SEEN, loadFeatures, measure, movieOf, paintPicture, pictures, refreshReports, solarNow, viewFromEarth } from './solar.js';
 import { MoonPlaces } from './moonPlaces.js';
@@ -411,6 +411,7 @@ export class SunGlobe {
     const geo = SUN.toGeodetic(ecef.x, ecef.y, ecef.z);
     this.viewer = { ecef, lat: geo.lat, lon: geo.lon, h: geo.h, scale: pose.scale, pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1) };
     this.nearest = Math.max(1, geo.h);
+    if (this.places) this.places.group.visible = SUN.radius / this.viewer.ecef.length() > SUN_SMALL;
     this.places?.update(this.viewer, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, () => 0);
     this.stats.drawn = showing ? 1 : 0;
     this.stats.ready = (this.now ? 1 : 0) + this.movie.length;

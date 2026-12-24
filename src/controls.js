@@ -61,10 +61,10 @@ export const CONTROLS = {
   },
   touch: {
     tap: "Tap a world in the sky: fly there\nTile Status on, a tile: its finer tiles asked for again",
-    drag: 'Drag: move over the Earth\n(on the minimap: spin the world)',
+    drag: 'Drag: move over the world, or spin it from space\n(on the minimap: spin the world)',
     pinch: 'Pinch: scale, about the fingers',
     twist: 'Twist: turn',
-    twoDrag: 'Two-finger drag: move over the Earth',
+    twoDrag: 'Two-finger drag: the same',
     tilt: 'Two fingers side by side, up / down: tilt',
   },
   pad: {

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ringSpan } from './rings.js';
-import { BODIES, EARTH, SKY, SUN, WORLDS, emptySpace, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
+import { EARTH, SKY, SUN, WORLDS, emptySpace, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, planetOf, turnFromEcef } from './bodies.js';
 import { sky } from './sky.js';
 import { SKY_LY, skyCamera } from './EarthPose.js';
 
@@ -532,7 +532,7 @@ export class BodyFlight {
 }
 
 /** `pose` put at body `near`, the eye at `E` (ECEF), `h` m over it, at `head` in the world; `Q` the Earth's frame's turn into the world, `s` the scale. */
-function placeEye(pose, near, E, h, Q, s, head) {
+export function placeEye(pose, near, E, h, Q, s, head) {
   pose.body = near;
   pose.scale = s;
   const eyeHome = ecefToBody(near, E.clone());
@@ -592,7 +592,7 @@ export class SkyFlight {
       this.E0 = bodyToEcef(this.home, from);
       this.up = this.E0.clone().sub(bodyCentre(this.home)).normalize();
       this.span = Math.max(0, Math.log(Math.max(FAR_OFF, 3000 * this.home.radius) / this.h0));
-      this.climb = CLIMB_SECONDS[0] + CLIMB_SECONDS[1] * this.span;
+      this.climb = this.span ? CLIMB_SECONDS[0] + CLIMB_SECONDS[1] * this.span : 0;
       this.scale = pose.realScale ? pose.scale : null;
       this.d0 = 1;
       this.across = 0;
@@ -800,8 +800,8 @@ export function bodyUnderRay(pose, ray) {
     const radius = Math.asin(Math.min(1, target.radius / distance));
     const onRings = overRings(target, o, d);
     if (angle > Math.max(radius, DEG * near) && !onRings) continue;
-    const planet = target.parent && BODIES[target.parent];
-    if (planet && home !== planet && home.parent !== target.parent && bodyCentre(planet).clone().sub(o).angleTo(rel) < MOON_APART) continue;
+    const planet = planetOf(target);
+    if (planet && home !== planet && planetOf(home) !== planet && bodyCentre(planet).clone().sub(o).angleTo(rel) < MOON_APART) continue;
     if (homeBlocks && th < distance) continue; // (the body you're at, in front of it)
     const score = onRings ? Math.min(angle - radius, -1e-9) : angle - radius; // (below 0: on its disc)
     if (best && !(score < 0 && best.score < 0 ? distance < best.distance : score < best.score)) continue;
