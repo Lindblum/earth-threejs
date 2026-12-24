@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EARTH_ORDER } from './earthDepth.js';
+import { bendSprite, overlay } from './wideView.js';
 
 // Location → Search: a red teardrop pin stood on the place chosen (pose.pin: { body, lat, lon }, rad),
 // its tip on the ground. A sprite of a fixed size on screen, whatever the Earth's scale, drawn over
@@ -47,7 +48,9 @@ function pinTexture() {
 /** The pin's sprite, hidden till placed (add it to the scene; `placePin` each frame). */
 export function makePin() {
   const material = new THREE.SpriteMaterial({ map: pinTexture(), transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false });
+  material.onBeforeCompile = bendSprite;
   const sprite = new THREE.Sprite(material);
+  overlay(sprite, 3);
   sprite.name = 'pin';
   sprite.center.set(0.5, 0); // (its tip on the place)
   sprite.renderOrder = EARTH_ORDER.clear - 1; // (after the ground and clouds, before the depth's cleared for hands and panels)

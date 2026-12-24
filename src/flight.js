@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { ringSpan } from './rings.js';
 import { BODIES, EARTH, SKY, WORLDS, emptySpace, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
 import { sky } from './sky.js';
-import { skyCamera } from './EarthPose.js';
+import { SKY_LY, skyCamera } from './EarthPose.js';
 
 // Flying somewhere (Location → Search): along the great circle from where you
 // are, rising and coming down again, smoothly and quickly. The path in
@@ -631,6 +631,85 @@ export class SkyFlight {
   }
 }
 
+const STAR_SECONDS = [1.6, 0.22]; // among the 3D stars: this long, and this much for each time the distance changes by e
+const STAR_LY = 0.1; // (as near as the Sun is come back to, or gone from)
+const SUN_VIEW = 0.5; // light years: ...and the Sun
+const STAR_VIEW = 1.5; // light years: how near a star clicked is flown to, or, if it's nearer than twice that, half way
+
+/**
+ * Among the 3D stars (Map → 3D Stars): from where `pose` is to `to`: { star } (light years: up to it, then going round it), or
+ * { away, focus (light years), lat, lon, roll } (a view kept), or null: back to the Sun, looking the same way.
+ */
+export class StarFlight {
+  constructor(pose, to, xr) {
+    this.free = true;
+    if (!xr) pose.foldPitch();
+    this.from = pose.eye.clone().multiplyScalar(pose.out ? SKY_LY : 0);
+    this.C0 = pose.q.clone().invert(); // (the camera's turn in the stars' frame, level in the world)
+    this.C1 = this.C0.clone();
+    this.back = !to;
+    this.focus = to?.star?.clone() ?? (to?.focus ? new THREE.Vector3().fromArray(to.focus) : new THREE.Vector3());
+    if (to?.star) {
+      const line = this.from.clone().sub(to.star);
+      const d = line.length();
+      const ahead = forwardOf(this.C0, new THREE.Vector3());
+      const view = to.star.lengthSq() ? STAR_VIEW : SUN_VIEW;
+      if (d < STAR_LY) line.copy(ahead).negate(); // (at it, as in the Sky's middle at the Sun: backed off from it, so it's straight ahead)
+      this.to = to.star.clone().addScaledVector(line.normalize(), d < STAR_LY ? view : Math.min(view, d / 2));
+      this.C1.premultiply(new THREE.Quaternion().setFromUnitVectors(ahead, line.clone().negate())); // (turned to it the short way)
+    } else if (to) {
+      this.to = new THREE.Vector3().fromArray(to.away);
+      this.C1.copy(skyCamera(to.lat, to.lon, to.roll ?? 0));
+    } else this.to = new THREE.Vector3();
+    // the way goes by powers of the distance: closing on what you're bound for (its star, or the place), or, bound further out, drawing off from where you were
+    const near = to?.star ?? this.to;
+    this.closing = Boolean(to?.star) || this.from.length() >= this.to.length();
+    this.hub = this.closing ? near.clone() : this.from.clone();
+    const [a, b] = [this.from.distanceTo(this.hub), this.to.distanceTo(this.hub)].map((d) => Math.max(d, STAR_LY));
+    this.span = [Math.log(a), Math.log(b)];
+    this.way = (this.closing && this.from.distanceTo(this.hub) > STAR_LY ? this.from : this.to).clone().sub(this.hub).normalize();
+    this.duration = STAR_SECONDS[0] + STAR_SECONDS[1] * Math.abs(this.span[1] - this.span[0]);
+    this.t = 0;
+    this.done = false;
+  }
+
+  step(pose, dt) {
+    this.t = Math.min(this.duration, this.t + dt);
+    const k = ease(this.t / this.duration);
+    pose.q.copy(this.C0).slerp(this.C1, ease(Math.min(1, (1.5 * this.t) / this.duration))).invert();
+    this.done = this.t >= this.duration;
+    if (this.done && this.back) return void pose.comeBack();
+    pose.goOut(this.done ? this.to : _va.copy(this.hub).addScaledVector(this.way, Math.exp(THREE.MathUtils.lerp(this.span[0], this.span[1], k))), this.focus);
+  }
+}
+
+/** Flight `first`, then the one `next(pose)` makes. */
+class Then {
+  constructor(first, next) {
+    this.first = first;
+    this.next = next;
+    this.free = true;
+    this.done = false;
+  }
+
+  step(pose, dt, heightAt) {
+    this.first.step(pose, dt, heightAt);
+    if (this.first.done) pose.flight = this.next(pose);
+  }
+}
+
+/** The flight from where `pose` is into the Sky, or about it: `to` as SkyFlight's, or StarFlight's. */
+export function skyFlight(pose, to, xr) {
+  const among = to?.star || to?.away; // (among the 3D stars)
+  if (among) return pose.body === SKY && (pose.out || pose.skyDistance > 0.999) ? new StarFlight(pose, to, xr) : new Then(new SkyFlight(pose, pose.body === SKY ? { ...pose.beneath, distance: 1, roll: pose.heading } : null, xr), (p) => new StarFlight(p, to, xr));
+  if (!pose.out) return new SkyFlight(pose, to, xr);
+  const back = new StarFlight(pose, null, xr);
+  return to ? new Then(back, (p) => new SkyFlight(p, to, xr)) : back;
+}
+
+/** Flies to the Sun, in the Sky's middle: near enough to see it as a star among the others (the 3D ones). */
+export const flightToSun = (pose, xr) => skyFlight(pose, { star: new THREE.Vector3() }, xr);
+
 /** From the Sky to world `target`, over (`lat`, `lon`) (rad; null: facing you): first back to the Sky's middle, then a BodyFlight from far off. */
 class SkyLeave {
   constructor(pose, target, lat, lon, xr, startPitch) {
@@ -665,9 +744,10 @@ class SkyLeave {
   }
 }
 
-/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in the Sky, `distance` from the stars there (1: its middle). */
-export function flightTo(pose, target, lat, lon, xr, startPitch, distance) {
-  if (target === SKY) return new SkyFlight(pose, lat == null ? null : { lat, lon, distance }, xr);
+/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in the Sky, `distance` from the stars there (1: its middle), or to `star` (its place among the 3D ones, light years). */
+export function flightTo(pose, target, lat, lon, xr, startPitch, distance, star) {
+  if (target === SKY) return skyFlight(pose, star ? { star } : lat == null ? null : { lat, lon, distance }, xr);
+  if (pose.out) return new Then(new StarFlight(pose, null, xr), (p) => flightTo(p, target, lat, lon, xr, startPitch));
   if (pose.body === SKY) return new SkyLeave(pose, target, lat, lon, xr, startPitch);
   if (lat == null) ({ lat, lon } = facingPoint(pose, target));
   return new BodyFlight(pose, target, lat, lon, xr, startPitch);
@@ -678,6 +758,7 @@ const cameraIn = (Q, pitch) => Q.invert().multiply(_qb.setFromAxisAngle(X, pitch
 /** The way a camera turned by `C` looks, into `out`. */
 const forwardOf = (C, out) => out.set(0, 0, -1).applyQuaternion(C);
 
+const SUN_TAKEN = Math.PI / 180;
 const MOON_APART = Math.PI / 180; // (as SkyLayer.jsx MOON_NAME_APART)
 
 /**
@@ -689,6 +770,7 @@ const MOON_APART = Math.PI / 180; // (as SkyLayer.jsx MOON_NAME_APART)
  * the moon's name hidden) gives way to it, unless you're in that planet's family.
  */
 export function bodyUnderRay(pose, ray) {
+  if (pose.out) return null; // (among the 3D stars, the worlds are lost by the Sun)
   const home = pose.body;
   // the ray in ECEF (the Earth's frame)
   const o = bodyToEcef(home, pose.toEcef(ray.origin, new THREE.Vector3()));
@@ -705,6 +787,7 @@ export function bodyUnderRay(pose, ray) {
   const h = _vb.copy(bodyCentre(home)).sub(o);
   const th = h.dot(d);
   const homeBlocks = th > 0 && h.lengthSq() - th * th < home.radius * home.radius; // (the ray meets the body you're at, this far: th)
+  if (home === SKY && _va.copy(sky.sunAt).sub(o).angleTo(d) < SUN_TAKEN * near) return { target: SKY, star: new THREE.Vector3() }; // (the Sun)
   let best = null;
   for (const target of WORLDS) {
     if (target === home || (home === SKY && target === EARTH)) continue;

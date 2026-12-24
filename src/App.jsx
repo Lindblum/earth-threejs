@@ -34,6 +34,7 @@ import {
   VOLUME,
   XR_VIEWS,
   STEREO_CONVERGENCE,
+  FOV,
   STEREO_DEPTH,
   SCREEN_STEREO_VIEWS,
   availableViews,
@@ -66,10 +67,12 @@ import {
   WIND_MODES,
   CLOUD_MODES,
   VIEW_ICONS,
+  starScaleLabel,
 } from './menu.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
-import { Flight, SkyFlight, flightTo, heightFor } from './flight.js';
+import { Flight, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
+import { SKY_LY } from './EarthPose.js';
 import { searchWorlds } from './moonPlaces.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
 import { perfRows } from './perf.js';
@@ -133,12 +136,13 @@ const ACCESSIBILITY_KEY = 'earth.accessibility';
 const XR_RESOLUTION_KEY = 'earth.xrResolution';
 const STEREO_KEY = 'earth.stereo';
 const VSYNC_KEY = 'earth.vsync';
+const FOV_KEY = 'earth.fov';
 const STATS_KEY = 'earth.stats';
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -155,6 +159,7 @@ function loadMap() {
     nightLights: saved.nightLights === true,
     skyMap: SKY_MAPS[saved.skyMap] ? saved.skyMap : 'milkyWay',
     constellations: saved.constellations === true,
+    stars3d: saved.stars3d === true,
     detail: snapToSlider(DETAIL, saved.detail),
     tileMemory: snapToSlider(TILE_MEMORY, saved.tileMemory ?? (isHeadsetBrowser() ? 350 : TILE_MEMORY.default)),
   };
@@ -205,6 +210,7 @@ function useViewerState() {
   const [controls, setControls] = useKept(CONTROLS_KEY, loadControls());
   useEffect(() => setVibration(accessibility.vibration), [accessibility.vibration]);
   useEffect(() => setVolume(accessibility.volume), [accessibility.volume]);
+  const [fov, setFov] = useKept(FOV_KEY, snapToSlider(FOV, loadSetting(FOV_KEY, FOV.default)));
   const [vsync, setVSync] = useKept(VSYNC_KEY, loadSetting(VSYNC_KEY, true) !== false);
   const [stats, setStats] = useKept(STATS_KEY, loadSetting(STATS_KEY, false) === true);
   const [tileStatus, setTileStatus] = useKept(TILE_STATUS_KEY, loadSetting(TILE_STATUS_KEY, false) === true);
@@ -281,6 +287,7 @@ function useViewerState() {
       commitTextSize,
       toggleControllerGuide: () => setAccessibility((a) => ({ ...a, controllerGuide: !a.controllerGuide })),
       setXRResolution: (v) => setXRResolution(snapToSlider(XR_RESOLUTION, v)),
+      setFov: (v) => setFov(snapToSlider(FOV, v)),
       toggleVSync: () => setVSync((v) => !v),
       setStereoDepth: (v) => setStereo((s) => ({ ...s, stereoDepth: snapToSlider(STEREO_DEPTH, v) })),
       setStereoConvergence: (v) => setStereo((s) => ({ ...s, stereoConvergence: snapToSlider(STEREO_CONVERGENCE, v) })),
@@ -311,6 +318,7 @@ function useViewerState() {
     ...stereo,
     textSizeDragged,
     vsync,
+    fov,
     xrResolution,
     xrResolutionActive,
     keepXRPose,
@@ -927,10 +935,14 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
   );
 }
 
-/** "3.2 km above the ground", "450 m...", "1.7 m...": the viewer's height over the ground, in real metres. */
 /** How many times nearer the stars you are than from the Sky's middle: "4.0×", "250×". */
 const magnification = (n) => `${n >= 9.95 ? Math.round(n) : n.toFixed(1)}×`;
 
+/** "4.2 light years from the Sun", "26,700 light years from the Sun". */
+const lightYears = (ly) => `${ly < 10 ? ly.toFixed(1) : (+ly.toPrecision(3)).toLocaleString('en-US')} light years`;
+const fromTheSun = (ly) => `${lightYears(ly)} from the Sun`;
+
+/** "3.2 km above the ground", "450 m...", "1.7 m...": the viewer's height over the ground, in real metres. */
 function heightLabel(clearance, scale) {
   const m = clearance / scale;
   if (!Number.isFinite(m)) return '';
@@ -1044,6 +1056,7 @@ export default function App() {
     pose.realScale = state.realScale;
     // (at 1:1, as high as you were: the scale that would have shown you from there)
     if (last?.body === 'sky') pose.lookAtSky(last.lat * DEG, last.lon * DEG, last.heading * DEG, last.height);
+    if (last?.body === 'sky' && last.away) pose.goOut(last.away, last.focus);
     else if (last) {
       goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG, BODIES[last.body] ?? EARTH);
       if (Number.isFinite(last.pitch)) pose.pitch = angleDiff(last.pitch * DEG, 0); // (the window's tilt)
@@ -1112,7 +1125,7 @@ export default function App() {
       if (abort.signal.aborted) return;
       const earthFound = earth.status === 'fulfilled' ? earth.value.slice(0, atEarth ? 6 : 3).map((r) => ({ ...r, body: 'earth' })) : [];
       const worldsFound = worlds.status === 'fulfilled' ? worlds.value : [];
-      const results = atEarth ? [...earthFound, ...worldsFound] : [...worldsFound, ...earthFound];
+      const results = atEarth ? [...worldsFound.filter((r) => r.first), ...earthFound, ...worldsFound.filter((r) => !r.first)] : [...worldsFound, ...earthFound];
       setSearch((s) => ({ ...s, status: results.length ? null : SEARCH_NONE, results }));
       if (!results.length && earth.status === 'rejected') setError(`Couldn't search for places: ${describe(earth.reason)}`);
     });
@@ -1158,6 +1171,7 @@ export default function App() {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
+    if (found.body === 'sun') return void (pose.flight = flightToSun(pose, inXR));
     if (found.whole) return void goToWorld(BODIES[found.body]); // (a world's own name: to it)
     if (found.body === 'sky') return void (pose.flight = flightTo(pose, SKY, found.lat * DEG, found.lon * DEG, inXR, START_PITCH, found.distance)); // (named there: no pin)
     pose.pin = { body: found.body ?? 'earth', lat: found.lat * DEG, lon: found.lon * DEG };
@@ -1181,7 +1195,7 @@ export default function App() {
   };
   const saveHere = () => {
     const view = pose.toJSON();
-    const at = pose.body === SKY ? formatRaDec(pose.beneath.lon, pose.beneath.lat) : formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
+    const at = pose.out ? fromTheSun(pose.sunDistance) : pose.body === SKY ? formatRaDec(pose.beneath.lon, pose.beneath.lat) : formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
     // (named by the address's first parts, the house number left out; off the Earth, or with none, by where it is)
     const parts = pose.body.id === 'earth' && typeof address === 'string' ? address.split(',').map((p) => p.trim()).filter((p) => p && !/^\d/.test(p)) : [];
     const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id !== 'earth' ? `${pose.body.name}, ${at}` : at;
@@ -1192,7 +1206,7 @@ export default function App() {
   const flyToSaved = (s) => {
     if (!s) return;
     const body = BODIES[s.body] ?? EARTH;
-    if (body === SKY) return void (pose.flight = new SkyFlight(pose, { lat: s.lat * DEG, lon: s.lon * DEG, distance: s.height, roll: (s.heading ?? 0) * DEG }, inXR));
+    if (body === SKY) return void (pose.flight = skyFlight(pose, { lat: s.lat * DEG, lon: s.lon * DEG, distance: s.height, roll: (s.heading ?? 0) * DEG, away: s.away, focus: s.focus }, inXR));
     if (body !== pose.body) {
       pose.flight = flightTo(pose, body, s.lat * DEG, s.lon * DEG, inXR, START_PITCH);
       return;
@@ -1246,7 +1260,7 @@ export default function App() {
   }, [pose]);
 
   /** 1:1 scale, standing on the ground beneath you (not the anchor: that may be elsewhere), facing as you were. */
-  const realSize = () => pose.body === SKY ? void (pose.flight = new SkyFlight(pose, { ...pose.beneath, distance: 1, roll: pose.heading }, inXR)) : goTo(pose.beneath.lat / DEG, pose.beneath.lon / DEG, 1, pose.heading);
+  const realSize = () => pose.body === SKY ? void (pose.flight = skyFlight(pose, pose.out ? null : { ...pose.beneath, distance: 1, roll: pose.heading }, inXR)) : goTo(pose.beneath.lat / DEG, pose.beneath.lon / DEG, 1, pose.heading);
 
   // into an XR view, straight from the tap, at XR Resolution; whether it started
   const enterXR = async (stereo) => {
@@ -1347,8 +1361,10 @@ export default function App() {
   const atMoon = Boolean(where?.body) && where.body !== 'earth'; // (at the Moon, or another world)
   const worldHere = BODIES[where?.body] ?? EARTH;
   const inSky = worldHere === SKY;
+  pose.galaxy = state.stars3d;
   pose.skyNearest = nearestFor(SKY_MAPS[state.skyMap]);
-  const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  if (inSky && state.stars3d) groundCredits.push(creditRow('Stars in 3D: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
   const creditsWell = state.background === 'solid' && !inSky ? groundCredits : [...groundCredits, creditRow(SKY_MAPS[state.skyMap].credit)]; // (the stars' too)
   // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
@@ -1387,8 +1403,13 @@ export default function App() {
       : [];
   // Location's well: where you are, how high, the address there, the imagery's date
   const nearer = where ? 1 / (where.clearance / where.scale) : 1; // (at the Sky: how many times nearer the stars than from its middle)
-  const coordinate = where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
-  const locationInfo = inSky ? [
+  const among = inSky ? where?.away : null; // (out among the 3D stars)
+  const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
+  const locationInfo = among ? [
+    ['Distance', fromTheSun(among.sun)],
+    ['Looking', formatRaDec(where.lon, where.lat)],
+    ['Imagery', SKY_MAPS[state.skyMap].label],
+  ] : inSky ? [
     ['Coordinate', coordinate],
     ['Magnification', magnification(nearer)],
     ['Imagery', SKY_MAPS[state.skyMap].label],
@@ -1400,7 +1421,7 @@ export default function App() {
     ['Imagery', atMoon ? WORLD_TILES[worldHere.id].plain ? 'None: its plain colour' : worldMap(worldHere.id, state.worldImagery).label : dataDate ?? IMAGERY[state.imagery].label],
   ];
 
-  const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale }, worldHere.radius);
+  const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale, away: where.away?.at.map((v) => v * SKY_LY) }, worldHere.radius);
   const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
   const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, voice: Boolean(SpeechRecognizer) });
   const onSelect = (id) => {
@@ -1438,6 +1459,10 @@ export default function App() {
     else if (id === 'rain') actions.setMap({ rain: !state.rain });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
+    else if (id === 'stars3d') {
+      if (state.stars3d && pose.out) pose.flight = skyFlight(pose, null, inXR); // (back to the Sun first)
+      actions.setMap({ stars3d: !state.stars3d });
+    }
     else if (id === 'clearCache')
       clearTileCache().then(
         () => actions.setCacheCleared(true),
@@ -1475,11 +1500,12 @@ export default function App() {
     else if (id === 'tileMemory') actions.setMap({ tileMemory: snapToSlider(TILE_MEMORY, value) });
     else if (id === 'xrResolution') actions.setXRResolution(value);
     else if (id === 'stereoDepth') actions.setStereoDepth(value);
+    else if (id === 'fov') actions.setFov(value);
     else if (id === 'stereoConvergence') actions.setStereoConvergence(value);
   };
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
-    else if (id === 'world') goToWorld(BODIES[value]);
+    else if (id === 'world') value === 'sun' ? (pose.flight = flightToSun(pose, inXR)) : goToWorld(BODIES[value]);
     else if (id === 'savedLocations') flyToSaved(saved[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
     else if (id === 'worldImagery') actions.setMap({ worldImagery: { ...state.worldImagery, [worldHere.id]: value } });
@@ -1505,7 +1531,7 @@ export default function App() {
   const sliderNames = useMemo(() => possibleSliderNames({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const halves = useMemo(() => possibleHalves({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const panels = {
-    options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves, scale: state.scale, realScale: state.realScale, magnified: inSky ? magnification(nearer) : null }),
+    options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves, scale: state.scale, realScale: state.realScale, magnified: inSky ? magnification(nearer) : null, among: among ? starScaleLabel(among.round) : null }),
     view: views.includes('hmd') ? viewPanel(inXR) : null,
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
@@ -1515,6 +1541,7 @@ export default function App() {
   );
   const onStatus = (s) => {
     setWhere(s);
+    if (pose.out && !pose.flight && !state.stars3d) actions.setMap({ stars3d: true }); // (flown out among them)
     if (Math.abs(s.scale - state.scale) > state.scale * 0.01) actions.setScale(s.scale);
   };
 
@@ -1524,7 +1551,7 @@ export default function App() {
       <Canvas
         flat
         dpr={[1, 2]}
-        camera={{ position: [0, 1.6, 0], fov: 60, near: 0.05, far: 1e4 }}
+        camera={{ position: [0, 1.6, 0], fov: FOV.default, near: 0.05, far: 1e4 }}
         onCreated={({ gl }) =>
           gl.domElement.addEventListener('webglcontextlost', () => {
             console.error('[earth] WebGL context lost');

@@ -7,6 +7,7 @@ import { RINGS, RING_SHADOW_GLSL, loadRings, ringUniforms } from './rings.js';
 import { TileStatus, moonShape } from './tileStatus.js';
 import { MoonPlaces } from './moonPlaces.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
+import { viewFrustum } from './wideView.js';
 
 // The Moon's ground when you're there (pose.body: MOON), or another world's
 // (bodies.js; one WorldGlobe each, made the first time you go): a quadtree of
@@ -526,7 +527,7 @@ export class WorldGlobe {
     const geo = this.body.toGeodetic(ecef.x, ecef.y, ecef.z);
     _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreen);
-    const v = { ecef: ecef.clone(), lat: geo.lat, lon: geo.lon, h: geo.h, scale: pose.scale, frustum: _frustum, pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1) };
+    const v = { ecef: ecef.clone(), lat: geo.lat, lon: geo.lon, h: geo.h, scale: pose.scale, frustum: viewFrustum(_frustum), pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1) };
     this.viewer = v;
     for (const node of this.drawn) if (node.mesh) node.mesh.visible = false;
     this.drawn = [];

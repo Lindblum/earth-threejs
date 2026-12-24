@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { fetchTile } from './tileCache.js';
 import { skyStats } from './skyWorld.js';
 import { TileStatus } from './tileStatus.js';
+import { isWide } from './wideView.js';
 
 // Map → Sky Map: a survey of the whole sky (sources.js SKY_MAPS) as the stars behind everything, in
 // place of the skybox: HiPS tiles, live from the observatories. A HiPS cuts the sky as HEALPix does:
@@ -87,6 +88,7 @@ const vertexShader = /* glsl */ `
 const fragmentShader = /* glsl */ `
   uniform sampler2D map;
   uniform float fade;
+  uniform float left; // (of its brightness: see starCloud.js skyLeft)
   uniform vec2 level; // (its darkest, taken as black; then its brightness times this)
   varying vec2 vUv;
   #ifdef HEAT
@@ -105,7 +107,7 @@ const fragmentShader = /* glsl */ `
     #ifdef HEAT
     t.rgb = heat(pow(t.r, 1.0 / 2.2)); // (its grey as stored)
     #endif
-    gl_FragColor = vec4(max(t.rgb - level.x, 0.0) * level.y, fade * t.a);
+    gl_FragColor = vec4(max(t.rgb - level.x, 0.0) * level.y * left, fade * t.a);
     #include <colorspace_fragment>
   }`;
 
@@ -129,6 +131,7 @@ export class SkyMap {
     this.group.name = 'skyMap';
     this.nodes = new Map(); // "order/pix" -> { order, pix, centre, angle, state, mesh, wantedAt, … }
     this.inflight = 0;
+    this.left = { value: 1 }; // how much of its brightness is left (the tiles' uniform)
     this.last = performance.now() / 1000;
     this.frame = 0;
     this.status = null;
@@ -231,6 +234,7 @@ export class SkyMap {
   }
 
   inView(node) {
+    if (isWide()) return true; // (it may see all round)
     _c.copy(node.centre).applyQuaternion(_q).multiplyScalar(this.radius);
     _c.add(this.group.getWorldPosition(new THREE.Vector3()));
     const reach = 2 * Math.sin(node.angle / 2) * this.radius * 1.05;
@@ -283,7 +287,7 @@ export class SkyMap {
     const material = new THREE.ShaderMaterial({
       name: 'SkyMap',
       defines: this.map.heat ? { HEAT: 1 } : {},
-      uniforms: { map: { value: map }, fade: { value: 0 }, level: { value: new THREE.Vector2(...(this.map.level ?? [0, 1])) } },
+      uniforms: { map: { value: map }, fade: { value: 0 }, left: this.left, level: { value: new THREE.Vector2(...(this.map.level ?? [0, 1])) } },
       vertexShader,
       fragmentShader,
       side: THREE.DoubleSide,

@@ -3,6 +3,7 @@ import { MERCATOR_MAX_LAT, angleDiff, geodeticToEcef, mercatorX, mercatorY, surf
 import { BUILDINGS } from './sources.js';
 import { EARTH_ORDER } from './earthDepth.js';
 import { Storms } from './storms.js';
+import { bendSprite, inWindow, overlay } from './wideView.js';
 
 // Map → Location Markers: the names of places (countries, cities, towns,
 // villages…), peaks (with their heights) and waters on the ground, from
@@ -169,6 +170,8 @@ export function makeMarker(l) {
   sprite.center.set(style.mark ? mx / w : 0.5, 0.5);
   sprite.renderOrder = EARTH_ORDER.clear - 1; // (after the ground and clouds, before the depth's cleared for hands and panels)
   sprite.raycast = () => {};
+  sprite.frustumCulled = false; // (laid out in view; a bent view sees past the camera's own: wideView.js)
+  material.onBeforeCompile = bendSprite;
   return { sprite, w, h, anchorX: style.mark ? mx : w / 2 };
 }
 
@@ -188,6 +191,7 @@ export class MarkerFader {
     this.group = group;
     this.fading = new Set(); // (fading out)
     this.last = performance.now();
+    this.dim = 1; // (all of them fainter by this)
   }
 
   shift(before, shown) {
@@ -209,7 +213,7 @@ export class MarkerFader {
     this.last = t;
     for (const m of shown) {
       m.fade = Math.min(1, (m.fade ?? 1) + d);
-      m.sprite.material.opacity = m.fade;
+      m.sprite.material.opacity = m.fade * this.dim;
       size(m);
     }
     for (const m of this.fading) {
@@ -219,7 +223,7 @@ export class MarkerFader {
         this.fading.delete(m);
         continue;
       }
-      m.sprite.material.opacity = m.fade;
+      m.sprite.material.opacity = m.fade * this.dim;
       size(m);
     }
   }
@@ -235,6 +239,7 @@ export class Places {
     this.ask = ask;
     this.cancel = cancel;
     this.group = new THREE.Group();
+    overlay(this.group, 2);
     this.group.name = 'places';
     this.tiles = new Map(); // "z/x/y" -> { z, x, y, state: 'idle' | 'loading' | 'ready' | 'failed', labels, lastUsed, jobId, retryAt }
     this.markers = new Map(); // a marker's key -> { sprite, w, h, anchorX, label, ecef (THREE.Vector3), heightKnown, lastShown }
@@ -384,10 +389,7 @@ export class Places {
         if (facing < 0) continue;
         // where on screen (px from the top left)
         _world.copy(m.ecef).applyMatrix4(this.group.matrixWorld);
-        _ndc.copy(_world).applyMatrix4(camera.matrixWorldInverse);
-        if (_ndc.z > 0) continue; // (behind)
-        _ndc.copy(_world).project(camera);
-        if (Math.abs(_ndc.x) > 1.05 || Math.abs(_ndc.y) > 1.05) continue;
+        if (!inWindow(_world, camera, _ndc)) continue;
         m.sx = ((_ndc.x + 1) / 2) * viewport.width;
         m.sy = ((1 - _ndc.y) / 2) * viewport.height;
         m.priority = importance(label);

@@ -14,6 +14,7 @@ import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
 import { skyStats } from './skyWorld.js';
+import { viewFrustum } from './wideView.js';
 
 // Tile Status's colours for the building and marker tiles (the ground's go by zoom, red to green)
 const BUILDING_STATUS = new THREE.Color().setHSL(200 / 360, 1, 0.6); // sky blue
@@ -1081,7 +1082,7 @@ export class Globe {
       lon: geo.lon,
       h: geo.h,
       scale: pose.scale,
-      frustum: _frustum,
+      frustum: viewFrustum(_frustum),
       // px per radian: half the viewport's height times the projection's focal length
       pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1),
     };

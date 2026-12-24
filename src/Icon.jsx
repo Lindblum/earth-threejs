@@ -159,6 +159,13 @@ const constellation = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" f
 <circle cx="4.75" cy="18" r="1.75" fill="currentColor"/><circle cx="9.75" cy="8.5" r="1.75" fill="currentColor"/><circle cx="16.75" cy="12.75" r="1.5" fill="currentColor"/><circle cx="19.75" cy="5.25" r="1.25" fill="currentColor"/>
 </svg>`;
 
+// 3D Stars: stars in a box seen in perspective
+const stars3d = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<path d="M12 2.75 20 7.25v9.5l-8 4.5-8-4.5v-9.5z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
+<path d="M4 7.25l8 4.5 8-4.5M12 11.75v9.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+<circle cx="12" cy="7" r="1.25" fill="currentColor"/><circle cx="7.5" cy="13.5" r="1.5" fill="currentColor"/><circle cx="9.5" cy="16.75" r="0.9" fill="currentColor"/><circle cx="16.5" cy="12.25" r="0.9" fill="currentColor"/><circle cx="15" cy="16" r="1.5" fill="currentColor"/>
+</svg>`;
+
 // a bookmark with a plus or a minus inside it (Save This Location, Forget This Location)
 const marked = (svg, d) => svg.replace('</svg>', `<path d="${d}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`);
 const struck = (svg) => svg.replace('</svg>', '<path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>');
@@ -222,6 +229,8 @@ const ICONS = {
   bordersOff: struck(borders),
   constellationsOn: constellation,
   constellationsOff: struck(constellation),
+  stars3dOn: stars3d,
+  stars3dOff: struck(stars3d),
   realSize: recolour(ruler),
   detail: recolour(searchPlus),
   memory: recolour(database),

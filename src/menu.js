@@ -9,6 +9,7 @@ import { IMAGERY, IMAGERY_IDS, SKY_MAPS, WORLD_MAPS, worldMap } from './sources.
 import { BODIES, SKY, WORLDS } from './bodies.js';
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
+import { FLAT_MAX } from './wideView.js';
 
 export const MENU_TITLE = 'Earth';
 
@@ -17,6 +18,13 @@ export const MENU_TOGGLE = 'menu:toggle';
 export const VIEW_TOGGLE = 'view:toggle';
 /** Options' corner, the world's scale: pressed, back to real size. */
 export const SCALE_RESET = 'scale:reset';
+
+/** The scale among the 3D stars, `ly` light years being drawn 3 m long: "1:4.7 × 10²⁰". */
+export function starScaleLabel(ly) {
+  const n = (ly * 9.4607e15) / 3;
+  const power = Math.floor(Math.log10(n));
+  return `1:${(Math.floor((n / 10 ** power) * 10) / 10).toFixed(1)} × 10${String(power).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d])}`;
+}
 
 /** The world's scale as shown: "1:1" is real size, "1:1,000" a thousandth of it, "10:1" ten times. */
 export function scaleLabel(scale) {
@@ -38,15 +46,17 @@ export function scaleLabel(scale) {
  * Options: the gear, the title, the world's scale, the status lines (where
  * you are; in XR, which XR), the menu. `menu`: { open, status, items, labels, scale }.
  */
-export function optionsPanel({ scale, realScale, magnified, ...menu }) {
+export function optionsPanel({ scale, realScale, magnified, among, ...menu }) {
   return {
     id: 'options',
     toggle: { id: MENU_TOGGLE, icon: 'gear', label: menu.open ? 'Hide options' : 'Show options' },
     title: MENU_TITLE,
     corner: {
       id: SCALE_RESET,
-      label: magnified ?? scaleLabel(scale),
-      title: magnified
+      label: among ?? magnified ?? scaleLabel(scale),
+      title: among
+        ? "The Galaxy's scale, what you're going round being 3 m off. Press to go back to the Sun, in the sky's middle"
+        : magnified
         ? "How many times nearer the stars you are than from the sky's middle. Press to go back there"
         : realScale
         ? "The world's scale: kept at real size (Display → Scale: 1:1). Press to stand on the ground, where you are"
@@ -181,6 +191,8 @@ export const STEREO_DEPTH = Object.freeze({ min: 0, max: 2, step: 0.1, default: 
 export const STEREO_CONVERGENCE = Object.freeze({ min: 0.5, max: 20, step: 0.5, default: 10 });
 
 const percent = (v) => `${Math.round(v * 100)}%`;
+/** Display → Field of View (degrees, top to bottom): the window's camera's. Past FLAT_MAX the view's bent (wideView.js), which the 3D views don't do. */
+export const FOV = Object.freeze({ min: 20, max: 360, step: 5, default: 60 });
 const metres = (v) => `${v.toFixed(1)} m`;
 
 /**
@@ -303,7 +315,7 @@ export function menuItems(state, env) {
     ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['skyMap', 'locationMarkers', 'constellations', 'detail', 'clearCache']),
+          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'locationMarkers', 'constellations', 'detail', 'clearCache']),
         ]
       : state.body && state.body !== 'earth'
       ? [
@@ -315,7 +327,7 @@ export function menuItems(state, env) {
           group('map', 'Map', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
-    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
     // at the foot: the stats (Display → Stats), read-only, in a well
     ...(state.infoWell?.length ? [{ id: 'infoWell', well: state.infoWell }] : []),
@@ -415,6 +427,14 @@ function settingsById(state, env) {
         ? "The distance that sits at the screen's depth: nearer comes out of the screen, farther goes behind it"
         : 'Needs a 3D View Mode',
     },
+    {
+      id: 'fov',
+      label: `Field of View: ${screenStereo ? Math.min(state.fov, FLAT_MAX) : state.fov}°`,
+      icon: 'display',
+      slider: screenStereo ? { ...FOV, max: FLAT_MAX, value: Math.min(state.fov, FLAT_MAX) } : { ...FOV, value: state.fov },
+      disabled: inXRView,
+      title: inXRView ? "XR views use the headset's or the viewer's own" : 'How much you see, measured top to bottom (side to side follows from the window’s shape): less magnifies; past 100° the view bends, till at 360° everything round you is in one disc',
+    },
     // where you are: read-only, in a well (as grid-game-threejs's Debug → Performance)
     { id: 'locationInfo', well: state.locationInfo ?? [] },
     {
@@ -483,8 +503,8 @@ function settingsById(state, env) {
       id: 'world',
       label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
       icon: 'world',
-      dropdown: dropdown(state, 'world', [...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : 'world' })), state.body ?? 'earth'),
-      title: 'Fly to another world, over the side of it facing you: the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or the Sky, to go in among the stars. A click on a world in the sky flies there too, or on a constellation’s name, to it',
+      dropdown: dropdown(state, 'world', [...[...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : 'world' })), { value: 'sun', label: 'Sun', icon: 'stars3dOn', title: "The Sun, in the sky's middle, as a star among the 3D Stars" }], state.body ?? 'earth'),
+      title: 'Fly to another world, over the side of it facing you: the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or the Sky, to go in among the stars, and the Sun in its middle. A click on a world in the sky flies there too, or on a constellation’s name, to it',
     },
     {
       id: 'terrain',
@@ -554,6 +574,12 @@ function settingsById(state, env) {
       icon: 'skybox',
       ...(state.background === 'solid' && state.body !== 'sky' ? { disabled: true } : { dropdown: dropdown(state, 'skyMap', Object.entries(SKY_MAPS).map(([value, m]) => ({ value, label: m.label, icon: 'skybox', title: m.about })), state.skyMap ?? 'milkyWay') }),
       title: state.background === 'solid' && state.body !== 'sky' ? 'Needs the Skybox background (Display → Background)' : `The stars behind everything: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).about}`,
+    },
+    {
+      id: 'stars3d',
+      label: `3D Stars: ${state.stars3d ? 'On' : 'Off'}`,
+      icon: state.stars3d ? 'stars3dOn' : 'stars3dOff',
+      title: "The Milky Way's stars where they really are: from the middle, zoom out to leave the Sun behind and go among them, the sky fading as you do. Drag to go round the Sun, or click a star's name to fly to it",
     },
     {
       id: 'constellations',
@@ -696,7 +722,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -722,6 +748,7 @@ function labelSets(env) {
   labels.add(`XR Resolution: ${percent(XR_RESOLUTION.max)} (on release)`);
   labels.add(`3D Depth: ${percent(STEREO_DEPTH.max)}`);
   labels.add(`3D Convergence: ${metres(STEREO_CONVERGENCE.max)}`);
+  labels.add(`Field of View: ${FOV.max}°`);
   labels.add('Gyro Turning: Off');
   labels.add(`Gyro Sensitivity: ${percent(GYRO_SENSITIVITY.max)}`);
   labels.add('Gyro Controller: No Gyro in It');

@@ -488,7 +488,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       triggerAt.current[hand] = null;
       const hit = quick && flightAt(c.ray);
       if (hit) {
-        pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, true, START_PITCH, hit.distance);
+        pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, true, START_PITCH, hit.distance, hit.star);
         buzz(hand, PULSE.grab);
       }
     }

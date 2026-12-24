@@ -46,6 +46,8 @@ export function savedHere(list, where, radius) {
     if ((s.body ?? 'earth') !== where.body) return false;
     const a = Math.sin(where.lat) * Math.sin(s.lat * D) + Math.cos(where.lat) * Math.cos(s.lat * D) * Math.cos(where.lon - s.lon * D);
     const apart = Math.acos(Math.min(1, Math.max(-1, a))) * radius;
+    if (Boolean(where.away) !== Boolean(s.away)) return false;
+    if (where.away) return apart <= 0.05 && Math.hypot(...where.away.map((v, i) => v - s.away[i])) <= 0.05 * Math.hypot(...s.away); // (among the 3D stars, light years from the Sun)
     if (where.body === 'sky') return apart <= 0.05 * s.height && Math.abs(where.height - s.height) <= 0.1 * s.height; // (its radius is 1)
     return apart <= Math.max(30, 0.05 * s.height) && Math.abs(where.height - s.height) <= Math.max(5, 0.1 * s.height);
   });

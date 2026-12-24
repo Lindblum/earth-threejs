@@ -34,6 +34,15 @@ import { EARTH, SKY, turnFromEcef } from './bodies.js';
 // to its middle, turning turns it round you, and nothing's levelled or followed (stay).
 
 const SKY_SIZE = 1e5; // world m: the ball's radius
+// With Map → 3D Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
+// they really are (`out`; starCloud.js): the ball's then so many light years across that the whole Milky Way's inside it.
+// Zooming's about what you're going round (`focus`: the Sun, or a star flown to), and so is turning at Orbit: Object.
+/** The ball's radius, in light years. */
+export const SKY_LY = 200000;
+const NEAREST_LY = 0.1; // no nearer what you're going round; at the Sun, back in the middle
+const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near the Sun is toward the Sun
+const FURTHEST = 0.95; // (of the ball's radius)
+const OUT_CLEARANCE = 100; // world m: what moving takes your height to be there: so its speed goes with how far you are from what you're going round
 export const SCALE = Object.freeze({ min: 2e-8, max: 10, flight: 1e-9 }); // the smallest (1:50,000,000, an Earth about 25 cm across) and biggest the world gets; flying between the Earth and the Moon, this small
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
@@ -99,6 +108,9 @@ export class EarthPose {
     this.beneath = { lat: 0, lon: 0 }; // the point on the ground beneath the viewer's head (rad; see follow)
     this.head = new THREE.Vector3(0, 1.6, 0); // the viewer's head (world), as last followed
     this.eye = new THREE.Vector3(); // at the Sky: where you are in it (its frame, within 1 of its middle)
+    this.galaxy = false; // Map → 3D Stars
+    this.away = false; // ...and you're out among them (see `out`)
+    this.focus = new THREE.Vector3(); // ...going round this (the Sky's frame; the Sun: its middle)
     this.skyNearest = 0.001; // ...and how near its wall you can go (by how fine the Sky Map is)
     this.skyRoll = 0; // ...the way up the view is there, clockwise of north (rad)
     this.setLocation(0, 0);
@@ -298,7 +310,7 @@ export class EarthPose {
 
   /** A copy of the pose, for a gesture to work from (see gesture). */
   snapshot() {
-    return { eye: this.eye.clone(), anchor: this.anchor.clone(), q: this.q.clone(), scale: this.scale, p: this.p.clone(), lat: this.lat, lon: this.lon, height: this.height };
+    return { eye: this.eye.clone(), away: this.away, focus: this.focus.clone(), anchor: this.anchor.clone(), q: this.q.clone(), scale: this.scale, p: this.p.clone(), lat: this.lat, lon: this.lon, height: this.height };
   }
 
   /**
@@ -310,11 +322,20 @@ export class EarthPose {
     if (this.body === SKY) {
       // (the stars beyond the hands' midpoint held: nearer or further as the hands part or close, and kept beyond it)
       this.eye.copy(start.eye);
+      this.away = start.away;
+      this.focus.copy(start.focus);
       this.q.copy(start.q);
       this.update();
       const held = this.skyAlong(_v.copy(mid0).sub(this.head));
       this.zoomSky(this.toWorld(held, new THREE.Vector3()), factor);
       this.turnAbout(this.head, angle);
+      if (this.out) {
+        // (turned round what you're going round, as the hands go round you)
+        const turn = _q2.setFromUnitVectors(_v.copy(mid0).sub(this.head).normalize(), _n.copy(mid).sub(this.head).normalize());
+        const by = 2 * Math.acos(THREE.MathUtils.clamp(turn.w, -1, 1));
+        if (by > 1e-5) this.turnAboutAxis(this.toWorld(this.focus), new THREE.Vector3(turn.x, turn.y, turn.z).normalize(), 2 * by);
+        return this.scale;
+      }
       const now = this.skyAlong(_v.copy(mid).sub(this.head));
       this.rotateEarth(_q2.setFromUnitVectors(now.normalize(), held.normalize()));
       return this.scale;
@@ -409,7 +430,39 @@ export class EarthPose {
 
   /** How far its wall is, at its nearest (1: you're in its middle). */
   get skyDistance() {
-    return Math.max(this.skyNearest, 1 - this.eye.length());
+    return this.out ? 1 : Math.max(this.skyNearest, 1 - this.eye.length());
+  }
+
+  /** Out among the 3D stars, away from the Sun. */
+  get out() {
+    return this.away && this.body === SKY;
+  }
+
+  /** Light years from the Sun (0, but out among the 3D stars). */
+  get sunDistance() {
+    return this.out ? this.eye.length() * SKY_LY : 0;
+  }
+
+  /** Light years from what you're going round there. */
+  get orbitDistance() {
+    return this.out ? this.eye.distanceTo(this.focus) * SKY_LY : 0;
+  }
+
+  /** Back in the Sky's middle, at the Sun. */
+  comeBack() {
+    this.away = false;
+    this.eye.set(0, 0, 0);
+    this.focus.set(0, 0, 0);
+    this.update();
+  }
+
+  /** Out among the 3D stars at `eye` (light years from the Sun), going round `focus` (light years; the Sun). */
+  goOut(eye, focus = null) {
+    this.away = true;
+    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, FURTHEST);
+    if (focus) this.focus.set(...focus).divideScalar(SKY_LY);
+    else this.focus.set(0, 0, 0);
+    this.update();
   }
 
   /** Into the Sky, in its middle, its frame turned into the world's by `q`. */
@@ -417,7 +470,9 @@ export class EarthPose {
     this.body = SKY;
     this.scale = SKY_SIZE;
     this.q.copy(q);
+    this.away = false;
     this.eye.set(0, 0, 0);
+    this.focus.set(0, 0, 0);
     this.pitch = 0;
     this.update();
   }
@@ -427,6 +482,8 @@ export class EarthPose {
     this.body = SKY;
     this.scale = SKY_SIZE;
     this.pitch = 0;
+    this.away = false;
+    this.focus.set(0, 0, 0);
     this.eye.fromArray(SKY.toCartesian(lat, lon, 0, _arr)).multiplyScalar(1 - THREE.MathUtils.clamp(distance, this.skyNearest, 1));
     this.q.copy(skyCamera(lat, lon, roll)).invert();
     this.update();
@@ -442,6 +499,12 @@ export class EarthPose {
 
   /** The viewer flies `delta` (world m) through it, stopping short of its wall. */
   fly(delta) {
+    if (this.galaxy && !this.out && this.eye.lengthSq() < 1e-12) this.away = true; // (from the Sun: off among the 3D stars)
+    if (this.out) {
+      const far = Math.max(this.eye.distanceTo(this.focus), NEAREST_LY / SKY_LY);
+      this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), far / OUT_CLEARANCE).clampLength(0, FURTHEST);
+      return void this.update();
+    }
     this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), 1 / SKY_SIZE).clampLength(0, 1 - this.skyNearest);
     this.update();
   }
@@ -453,6 +516,7 @@ export class EarthPose {
   zoomSky(pivot, factor) {
     const at = this.toEcef(pivot, new THREE.Vector3());
     const line = at.clone().sub(this.eye);
+    if (this.out || (this.galaxy && factor < 1 && this.eye.lengthSq() < 1e-12)) return this.zoomOut(line, factor);
     if (line.lengthSq() < 1e-12) line.copy(at.copy(this.skyAlong(_v.set(0, Math.sin(this.pitch), -Math.cos(this.pitch))))).sub(this.eye);
     if (factor > 1) {
       // (no nearer the wall than allowed: as much of the factor as there's room for)
@@ -478,6 +542,35 @@ export class EarthPose {
     return factor;
   }
 
+  /**
+   * Out among the 3D stars, toward (a factor over 1) or away from the point along `line` (the Sky's frame) about as far as what
+   * you're going round: so what's there under the pointer stays under it. Gone toward, that's what you go round from then on: the Sun,
+   * if the line's near enough it (and, close to, back in the middle). Returns the factor.
+   */
+  zoomOut(line, factor) {
+    const nearest = NEAREST_LY / SKY_LY;
+    this.away = true;
+    const from = Math.max(this.eye.distanceTo(this.focus), nearest);
+    line.normalize();
+    const ahead = _v.copy(this.focus).sub(this.eye).dot(line);
+    const at = _n.copy(this.eye).addScaledVector(line, ahead > 0.2 * from ? ahead : from);
+    const sun = this.eye.length();
+    if (factor > 1 && sun > 0 && -this.eye.dot(line) / sun > SUN_TAKEN) at.set(0, 0, 0);
+    else if (factor > 1 && at.distanceTo(this.focus) < 0.03 * from) at.copy(this.focus); // (what you were going round)
+    const to = this.eye.clone().sub(at).divideScalar(factor).add(at);
+    if (to.length() > FURTHEST) return 1;
+    if (factor > 1) {
+      this.focus.copy(at);
+      if (to.distanceTo(at) < nearest) {
+        if (at.lengthSq() === 0) this.comeBack();
+        return 1;
+      }
+    } else if (this.focus.length() < 0.02 * to.length()) this.focus.set(0, 0, 0); // (so far out, round the Sun again)
+    this.eye.copy(to);
+    this.update();
+    return factor;
+  }
+
   /** The window's tilt taken into the turn of the stars (there's no level there for it to be from): the view's the same. */
   foldPitch() {
     if (!this.pitch) return;
@@ -491,7 +584,8 @@ export class EarthPose {
     this.head.copy(head);
     this.anchor.copy(head);
     this.update();
-    const at = this.skyAlong(_v.set(0, 0, -1).applyQuaternion(camera)).normalize();
+    // (out among the 3D stars, only the way: not where on the wall)
+    const at = this.out ? _v.set(0, 0, -1).applyQuaternion(camera).applyQuaternion(_q.copy(this.q).invert()) : this.skyAlong(_v.set(0, 0, -1).applyQuaternion(camera)).normalize();
     const { lat, lon } = SKY.toGeodetic(at.x, at.y, at.z);
     this.beneath.lat = lat;
     this.beneath.lon = lon;
@@ -499,7 +593,7 @@ export class EarthPose {
     const east = -Math.sin(lon) * up.x + Math.cos(lon) * up.y;
     const north = -Math.sin(lat) * Math.cos(lon) * up.x - Math.sin(lat) * Math.sin(lon) * up.y + Math.cos(lat) * up.z;
     this.skyRoll = Math.atan2(east, north);
-    this.clearance = this.skyDistance * SKY_SIZE;
+    this.clearance = this.out ? OUT_CLEARANCE : this.skyDistance * SKY_SIZE;
   }
 
   /** The highest ground (m, by `surfaceAt`) at `geo` and AROUND (world m) round it; -Infinity where none's loaded. */
@@ -518,7 +612,7 @@ export class EarthPose {
 
   /** What's kept between visits: { body, lat, lon (beneath the viewer), heading (degrees), scale, height (the head's above the ground, m) }. */
   toJSON() {
-    if (this.body === SKY) return { body: 'sky', lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.skyRoll), pitch: 0, scale: 1, height: this.skyDistance };
+    if (this.body === SKY) return { body: 'sky', lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.skyRoll), pitch: 0, scale: 1, height: this.skyDistance, ...(this.out ? { away: this.eye.toArray().map((v) => v * SKY_LY), focus: this.focus.toArray().map((v) => v * SKY_LY) } : {}) };
     return { body: this.body.id, lat: THREE.MathUtils.radToDeg(this.beneath.lat), lon: THREE.MathUtils.radToDeg(this.beneath.lon), heading: THREE.MathUtils.radToDeg(this.heading), pitch: THREE.MathUtils.radToDeg(this.pitch), scale: this.scale, height: this.clearance / this.scale };
   }
 }

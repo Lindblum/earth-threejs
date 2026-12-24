@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
 import { XROrigin, useXR } from '@react-three/xr';
 import * as THREE from 'three';
@@ -15,6 +15,7 @@ import { SideBySide } from './SideBySide.jsx';
 import { DesktopControls, Earth } from './Earth.jsx';
 import { playTick } from './sound.js';
 import { SkyLayer, sunInWorld } from './SkyLayer.jsx';
+import { FLAT_MAX, WideRenderer, setFieldOfView, setFlat } from './wideView.js';
 
 const BASE = import.meta.env.BASE_URL;
 const SKY_URL = `${BASE}img/skybox.jpg`;
@@ -33,8 +34,6 @@ class AssetBoundary extends Component {
   }
 }
 
-// the window's camera, as App.jsx's Canvas starts it (DesktopControls keeps it there, tilted)
-const WINDOW_FOV = 60;
 // Without controllers (gaze, phones) the XR panel stands at waist height, tilted up toward the viewer
 const MENU_HOME = { position: [0, 0.95, -0.75], rotation: [-0.55, 0, 0] };
 const PHONE_STEREO_MENU_SCALE = 1.5;
@@ -113,8 +112,26 @@ function Lights({ pose }) {
   );
 }
 
+/** Display → Field of View (degrees, top to bottom) on the window's camera; the XR views set their own. */
+function FieldOfView({ fov }) {
+  const camera = useThree((s) => s.camera);
+  useLayoutEffect(() => {
+    setFieldOfView(camera, fov);
+    return setFlat;
+  }, [camera, fov]);
+  return fov > FLAT_MAX ? <WideView /> : null;
+}
+
+/** Past FLAT_MAX: the scene drawn bent (wideView.js). Takes over rendering while mounted. */
+function WideView() {
+  const drawer = useMemo(() => new WideRenderer(), []);
+  useEffect(() => () => drawer.dispose(), [drawer]);
+  useFrame(({ gl, scene, camera }) => drawer.render(gl, scene, camera), 1); // priority > 0: R3F skips its own render while this runs
+  return null;
+}
+
 /** Out of XR: the window's projection back (three.js leaves the headset's on the camera). */
-function RestoreViewAfterXR() {
+function RestoreViewAfterXR({ fov }) {
   const session = useXR((s) => s.session);
   const camera = useThree((s) => s.camera);
   const gl = useThree((s) => s.gl);
@@ -129,7 +146,7 @@ function RestoreViewAfterXR() {
     camera.scale.set(1, 1, 1);
     camera.up.set(0, 1, 0);
     if (camera.isPerspectiveCamera) {
-      camera.fov = WINDOW_FOV;
+      camera.fov = Math.min(fov, FLAT_MAX); // (FieldOfView then sets it, if it's more)
       camera.aspect = size.width / size.height;
       camera.zoom = 1;
     }
@@ -138,7 +155,7 @@ function RestoreViewAfterXR() {
     gl.setSize(size.width, size.height, false);
     invalidate();
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
-  }, [session, camera, gl, size, invalidate]);
+  }, [session, camera, gl, size, invalidate, fov]);
   return null;
 }
 
@@ -254,7 +271,8 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
         <Backdrop background={inSky ? 'skybox' : state.background} />
       )}
       <FramePacing seeThrough={false} vsync={state.vsync} />
-      <RestoreViewAfterXR />
+      {!immersive && <FieldOfView fov={SCREEN_STEREO_VIEWS.includes(state.view) ? Math.min(state.fov, FLAT_MAX) : state.fov} />}
+      <RestoreViewAfterXR fov={state.fov} />
       {SCREEN_STEREO_VIEWS.includes(state.view) && !immersive && (
         <SideBySide full={state.view === 'sbsFull'} depth={state.stereoDepth} convergence={state.stereoConvergence} />
       )}
@@ -284,7 +302,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       </Player>
       <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} stats={state.stats} />
       {/* (after the Earth's placed for the frame) */}
-      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} bodies={!seeThrough} markers={state.locationMarkers} />
+      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} bodies={!seeThrough} markers={state.locationMarkers} />
       {inSession && hasControllers && state.controllerGuide && <ControllerGuide textSize={state.textSize} />}
       {immersive && !hasControllers && <GazeReticle />}
       {inSession && <XRHeaderLabel world={world} text={header} view={VIEW_ICONS[state.view] && state.view.startsWith('phone') ? VIEW_ICONS[state.view] : 'vr'} />}

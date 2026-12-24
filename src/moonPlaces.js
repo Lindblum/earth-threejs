@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BODIES, SKY, WORLDS } from './bodies.js';
 import { distanceFor, skyNamesToSearch } from './skyMarkers.js';
 import { MarkerFader, makeMarker } from './places.js';
+import { inWindow, overlay } from './wideView.js';
 
 // Map → Location Markers, at the Moon or another world (bodies.js): the IAU's
 // names of its features (the Gazetteer of Planetary Nomenclature, kept by
@@ -41,7 +42,7 @@ export function worldNames(id) {
 
 // (the Gazetteer's descriptor terms, as a search result names them)
 const KINDS = {
-  constellation: 'constellation', star: 'star', nebula: 'nebula', remnant: 'supernova remnant', dark: 'dark nebula', planetary: 'planetary nebula', cluster: 'star cluster', globular: 'globular cluster', galaxy: 'galaxy', object: 'group of stars',
+  interstellar: 'interstellar object', constellation: 'constellation', star: 'star', nebula: 'nebula', remnant: 'supernova remnant', dark: 'dark nebula', planetary: 'planetary nebula', cluster: 'star cluster', globular: 'globular cluster', galaxy: 'galaxy', galaxies: 'group of galaxies', other: 'catalogue entry', object: 'group of stars',
   AA: 'crater', SF: 'crater', ME: 'mare', OC: 'ocean', LC: 'lake', SI: 'bay', PA: 'marsh', MO: 'mountain', RI: 'rille', DO: 'ridge', CA: 'crater chain', VA: 'valley', RU: 'scarp', PR: 'cape', PL: 'plain', AL: 'albedo feature', ST: 'landing site', LF: 'Apollo-named feature',
   CR: 'corona', PE: 'patera', TH: 'tholus', CM: 'chasma', FL: 'lava flow', SU: 'grooves', LI: 'linea', TE: 'tessera', MN: 'mesa', PM: 'plateau', RE: 'region', FA: 'bright spot', CH: 'chaos', CO: 'hill', CB: 'hollow', TA: 'highland', ER: 'eruptive centre', SC: 'scarp', LA: 'landslide', FR: 'pancake dome', UN: 'dunes', LB: 'labyrinth', MA: 'dark spot', LN: 'tongue', SE: 'sinuous ridge', FE: 'cycloid ridge', LG: 'ringed feature', VS: 'lowland', FO: 'trough',
 };
@@ -55,9 +56,10 @@ const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCa
  * lon (degrees), km, body (its id), whole (a world's own name) }]. A world whose names won't load is left out.
  */
 export async function searchWorlds(query, limit = 6, home = 'moon') {
-  const q = fold(query.trim());
+  const q = fold(query.trim()).replace(/^(?:messier|m)\s*(\d+)$/, 'm$1').replace(/^ngc\s*0*(?=\d)/, 'ngc '); // ("M 6", "Messier 6": "M6"; "NGC6405": "NGC 6405")
   if (!q) return [];
   const found = [];
+  if (['sun', 'the sun', 'sol'].includes(q)) found.push({ rank: -1, name: 'The Sun', lat: 0, lon: 0, km: 1e9, code: '', body: 'sun' });
   const others = [...WORLDS.filter((w) => w.id !== 'earth'), SKY]; // (the Sky's: the stars, constellations, nebulae…)
   for (const w of others) if (fold(w.name) === q || fold(`the ${w.name}`) === q) found.push({ rank: -1, name: `The ${w.name}`.replace(/^The (?!Moon)/, ''), lat: 0, lon: 0, km: (2 * w.radius) / 1000, code: '', body: w.id });
   const named = others.filter((w) => !w.giant); // (the giants' clouds have no names)
@@ -65,14 +67,21 @@ export async function searchWorlds(query, limit = 6, home = 'moon') {
   lists.forEach((list, i) => {
     if (list.status !== 'fulfilled') return;
     const body = named[i].id;
-    for (const [name, lat, lon, km, code, size] of list.value) {
+    for (const [name, lat, lon, km, code, size, also, note] of list.value) {
       const n = fold(name);
-      const rank = n === q ? 0 : n.startsWith(q) ? 1 : n.includes(` ${q}`) ? 2 : n.includes(q) ? 3 : -1;
-      if (rank >= 0) found.push({ rank, name, lat, lon, km, code, body, distance: body === 'sky' ? (code === 'constellation' ? 0.45 : distanceFor(size)) : undefined });
+      const [first, second] = n.split(/ \(|\)$/); // ("Butterfly Cluster (M6)": either name is a whole one)
+      let rank = n === q || first === q || second === q ? 0 : n.startsWith(q) || second?.startsWith(q) ? 1 : n.includes(` ${q}`) ? 2 : n.includes(q) ? 3 : 4;
+      let as = ''; // (the other name it's found by: "NGC 6405")
+      for (const o of also ?? []) {
+        const f = fold(o);
+        const r = f === q ? 0 : f.startsWith(q) ? 1 : f.includes(` ${q}`) ? 2 : 4;
+        if (r < rank) [rank, as] = [r, `, ${o}`];
+      }
+      if (rank < 4) found.push({ rank, note, name: code === 'interstellar' ? name : name + as, lat, lon, km, code, body, distance: body === 'sky' ? (code === 'constellation' ? 0.45 : distanceFor(size, km)) : undefined });
     }
   });
   found.sort((a, b) => a.rank - b.rank || (b.body === home) - (a.body === home) || b.km - a.km);
-  return found.slice(0, limit).map((f) => ({ name: f.code ? `${f.name}, ${KINDS[f.code] ?? 'feature'}, ${BODIES[f.body].name}` : f.name, lat: f.lat, lon: f.lon, km: f.km, body: f.body, distance: f.distance, whole: f.rank < 0 }));
+  return found.slice(0, limit).map((f) => ({ name: f.code ? `${f.name}, ${KINDS[f.code] ?? 'feature'}, ${f.note ?? BODIES[f.body].name}` : f.name, lat: f.lat, lon: f.lon, km: f.km, body: f.body, distance: f.distance, whole: f.rank < 0, first: f.body === 'sun' || (f.code === 'interstellar' && f.rank === 0) }));
 }
 const MIN_ANGLE = 0.035; // rad: a feature named once its diameter over its distance is this much
 const LANDING_KM = 400; // landing sites (Statio …) count as this wide
@@ -107,6 +116,7 @@ export class MoonPlaces {
   constructor(body) {
     this.body = body;
     this.group = new THREE.Group();
+    overlay(this.group, 2);
     this.group.name = `${body.id}Places`;
     this.features = null; // { name, lat, lon (rad), km, code, size (m: counted, for choosing), ecef (THREE.Vector3), heightKnown, sprite, … }
     this.shown = [];
@@ -165,10 +175,7 @@ export class MoonPlaces {
         f.ecef.fromArray(MOON.toCartesian(f.lat, f.lon, h ?? 0, _p));
       }
       _world.copy(f.ecef).applyMatrix4(this.group.matrixWorld);
-      _ndc.copy(_world).applyMatrix4(camera.matrixWorldInverse);
-      if (_ndc.z > 0) continue; // (behind)
-      _ndc.copy(_world).project(camera);
-      if (Math.abs(_ndc.x) > 1.05 || Math.abs(_ndc.y) > 1.05) continue;
+      if (!inWindow(_world, camera, _ndc)) continue;
       const sx = ((_ndc.x + 1) / 2) * viewport.width;
       const sy = ((1 - _ndc.y) / 2) * viewport.height;
       if (!f.sprite) Object.assign(f, makeMarker({ name: f.name, style: styleOf(f.code, f.km) }));

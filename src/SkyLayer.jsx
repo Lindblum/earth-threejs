@@ -8,10 +8,12 @@ import { WGS84_A, WGS84_B } from './geo.js';
 import { SKY_MAPS } from './sources.js';
 import { SkyMap } from './skyMap.js';
 import { skyMarkers } from './skyMarkers.js';
+import { StarCloud, skyLeft } from './starCloud.js';
 import { BODIES, EARTH, MOON, SKY, bodyCentre, bodyToEcef, bodyTurn } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
 import { RINGED, RINGS, RING_SHADOW_GLSL, loadRings, placeRings, ringUniforms, ringsMesh } from './rings.js';
 import { EARTH_ORDER } from './earthDepth.js';
+import { WIDE_LABEL, WIDE_PARS, bendSprite, overlay, wideUniforms } from './wideView.js';
 
 // The sky in its place now (see sky.js): the stars (the skybox, turned to
 // them), Map → Constellations (their figures and names), the Sun, the Moon,
@@ -42,7 +44,7 @@ const GLOW_DEG = 9; // the Sun's glow reaches this far out
 const EARTHSHINE = 0.025; // the Moon's dark side, lit faintly by the Earth
 
 // drawn first (the ground goes over them), in this order
-const ORDER = { skybox: -1060, skyMap: -1050, lines: -1040, names: -1039, dots: -1030, moonDisc: -1020, air: -1010, sun: -1005, moon: -1000, earth: -1000, worlds: -1000, bodyNames: -999 }; // (the worlds: the furthest first, a hundredth apart, each one's rings just after it)
+const ORDER = { skybox: -1060, skyMap: -1050, starCloud: -1042, lines: -1040, names: -1039, dots: -1030, moonDisc: -1020, air: -1010, sun: -1005, moon: -1000, earth: -1000, worlds: -1000, bodyNames: -999 }; // (the worlds: the furthest first, a hundredth apart, each one's rings just after it)
 const RINGS_AT_HOME = EARTH_ORDER.tiles + 5; // (at their planet: over its globe, before the depth's cleared for what's near)
 const FIRST = { transparent: false, depthTest: false, depthWrite: false }; // (opaque, so before the ground; blending as set)
 const OVER = { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
@@ -98,11 +100,13 @@ const BILLBOARD_VERTEX = /* glsl */ `
   attribute vec2 corner;
   varying vec2 vUv;
   varying vec2 vCorner;
+  ${WIDE_PARS}
   void main() {
     vUv = uv;
     vCorner = corner;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position * ${RADIUS.toFixed(1)}, 1.0);
     gl_Position.xy += vec2(projectionMatrix[0][0], projectionMatrix[1][1]) * corner * gl_Position.w;
+    ${WIDE_LABEL(`(modelViewMatrix * vec4(position * ${RADIUS.toFixed(1)}, 1.0)).xyz`, 'corner * wideLabels.z')}
     ${AT_INFINITY}
   }`;
 
@@ -111,6 +115,7 @@ function inTheSky(sprite) {
   const m = sprite.material;
   Object.assign(m, FIRST, OVER);
   m.onBeforeCompile = (shader) => {
+    bendSprite(shader);
     shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', AT_INFINITY);
   };
   m.customProgramCacheKey = () => 'inTheSky';
@@ -141,6 +146,7 @@ function constellationsGroup() {
         figures.frustumCulled = false;
         figures.renderOrder = ORDER.lines;
         group.userData.names = new SkyNames(names.sort((a, b) => a[3] - b[3]).map(([name, ra, dec, rank]) => ({ name, style: CONSTELLATION_STYLES[rank - 1], at: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(RADIUS) })), inTheSky);
+        group.userData.figures = figures;
         group.add(figures, group.userData.names.group);
       })
       .catch((e) => {
@@ -177,7 +183,7 @@ function markersGroup() {
 function skyboxMesh() {
   const material = new THREE.ShaderMaterial({
     name: 'Skybox',
-    uniforms: { map: { value: null } },
+    uniforms: { map: { value: null }, left: { value: 1 } },
     vertexShader: /* glsl */ `
       varying vec3 vAt;
       void main() {
@@ -187,10 +193,11 @@ function skyboxMesh() {
       }`,
     fragmentShader: /* glsl */ `
       uniform sampler2D map;
+      uniform float left;
       varying vec3 vAt;
       void main() {
         vec3 d = normalize(vAt);
-        gl_FragColor = vec4(textureLod(map, vec2(atan(d.z, d.x) / 6.28318531 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb, 1.0);
+        gl_FragColor = vec4(textureLod(map, vec2(atan(d.z, d.x) / 6.28318531 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5), 0.0).rgb * left, 1.0);
         #include <colorspace_fragment>
       }`,
     side: THREE.DoubleSide,
@@ -508,7 +515,7 @@ function bodyNamesMesh() {
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.ShaderMaterial({
     name: 'BodyNames',
-    uniforms: { map: { value: texture } },
+    uniforms: { map: { value: texture }, ...wideUniforms },
     vertexShader: BILLBOARD_VERTEX.replace('void main() {', 'attribute float fade;\n  varying float vFade;\n  void main() {\n    vFade = fade;'),
     fragmentShader: /* glsl */ `
       uniform sampler2D map;
@@ -554,6 +561,8 @@ function placeName(mesh, i, dir, radius, shown, dt) {
   f.needsUpdate = true;
 }
 
+const _coveredDir = new THREE.Vector3();
+const _coveredTurn = new THREE.Quaternion();
 /** Whether the ray from `from` along unit `dir` passes through the sphere of `radius` round `centre` (in front) before `reach`. */
 function blocked(from, dir, centre, radius, reach) {
   _rel.copy(centre).sub(from);
@@ -634,14 +643,14 @@ const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Ma
  * (skyMap.js; `detail`: Map → Detail; `tileStatus`: Display → Tile Status, round its tiles); `constellations`: Map →
  * Constellations; `bodies`: the Sun and the Moon show (not over passthrough).
  */
-export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, bodies, markers = true }) {
+export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, stars3d = false, bodies, markers = true }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
   const things = useMemo(() => {
     const sphere = new THREE.SphereGeometry(1, 48, 24);
-    const t = { constellations: constellationsGroup(), markers: markersGroup(), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
+    const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
     t.worlds = Object.fromEntries(SKY_IDS.slice(2).map((id) => [id, worldMesh(id, sphere)]));
     t.rings = Object.fromEntries(RINGED.map((id) => [id, ringsMesh(id)]));
     t.meshes = { earth: t.earth, moon: t.moon, ...t.worlds }; // (each world's, SKY_IDS' ids)
@@ -668,6 +677,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       skyNames.shown = [];
       things.markers.userData.gone = true;
       things.markers.userData.names?.dispose();
+      things.stars.dispose();
       things.skybox.geometry.dispose();
       things.skybox.material.dispose(); // (its picture the background's)
       things.constellations.userData.names?.dispose();
@@ -693,6 +703,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     [things],
   );
 
+  useEffect(() => overlay(things.names, 1), [things]); // (over a bent view: wideView.js)
   useFrame((state, dt) => {
     updateSky();
     // the stars' frame (J2000) in the world: the Earth's turn (from wherever you are: see EarthPose ecefTurn), after the sky's turn into the Earth's frame now
@@ -706,6 +717,10 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     // at the Sky, you may be nearer its wall: the stars' ball stands off you so much the other way
     const inSky = pose.body === SKY;
     const off = inSky ? _off.copy(pose.eye).applyQuaternion(pose.q) : _off.set(0, 0, 0); // (world, in its radii)
+    // out among the 3D stars, the sky seen from the Sun fades (its place names at once: they're not on the wall, but among them)
+    const left = pose.out ? skyLeft(pose.sunDistance) : 1;
+    scene.backgroundIntensity = left;
+    things.skybox.material.uniforms.left.value = left;
     const skybox = things.skybox;
     skybox.visible = inSky && stars && Boolean(scene.background?.isTexture);
     if (skybox.visible) {
@@ -720,12 +735,16 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       group.position.copy(off).multiplyScalar(-RADIUS);
       if (map.galactic) group.quaternion.multiply(J2000_FROM_GALACTIC);
       const eyePx = (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr;
-      survey.current.setStatus(tileStatus);
-      survey.current.update(camera, (eyePx / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1), detail);
+      survey.current.left.value = left;
+      group.visible = left > 0;
+      survey.current.setStatus(tileStatus && left > 0.3);
+      if (left > 0) survey.current.update(camera, (eyePx / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1), detail);
     }
 
     const c = things.constellations;
-    c.visible = stars && constellations;
+    c.visible = stars && constellations && left > 0.01;
+    if (c.userData.figures) c.userData.figures.material.uniforms.opacity.value = LINE_OPACITY * left;
+    if (c.userData.names) c.userData.names.fader.dim = left;
     c.quaternion.copy(starsToWorld);
     c.position.copy(off).multiplyScalar(-RADIUS);
     if (c.visible) {
@@ -735,12 +754,21 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
 
     // at the Sky, its Location Markers, clear of the constellations' names
     const k = things.markers;
-    k.visible = inSky && markers;
+    k.visible = inSky && markers && !pose.out;
     k.quaternion.copy(starsToWorld);
     k.position.copy(c.position);
     if (k.visible) {
       k.userData.load();
+      k.userData.names?.loadNearer(pose.skyDistance);
       k.userData.names?.update(camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, pose.skyDistance, c.visible ? c.userData.names : null);
+    }
+
+    // at the Sky, the 3D stars (Map → 3D Stars)
+    const cloud = things.stars;
+    cloud.group.visible = inSky && (stars3d || pose.out);
+    if (cloud.group.visible) {
+      cloud.group.quaternion.copy(starsToWorld);
+      cloud.update(pose, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, c.visible && left > 0.3 ? c.userData.names : null);
     }
 
     // the air, on the Earth
@@ -759,7 +787,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     // (at the Sky, on its wall: `sunNear`, how far that is)
     const sunNear = inSky ? _sun.sub(off).length() || 1 : 1;
     if (inSky) _sun.divideScalar(sunNear);
-    things.sun.visible = bodies;
+    things.sun.visible = bodies && !pose.out; // (from out there, one of the stars)
     // its colour: through the air from where you are; its glow less under the sky (the sky has its own)
     const sunMaterial = things.sun.material.uniforms;
     if (inSky) sunMaterial.tint.value.setRGB(1, 1, 1);
@@ -768,7 +796,15 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     sunMaterial.discDeg.value = Math.max(0.02, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)) / DEG);
     // (a name in the sky can be clicked while it's dark enough to see)
     const dark = home !== EARTH || altitudeKm(_viewer) > 100 || _viewer.dot(sky.sun) < -0.1 * _viewer.length();
-    skyNames.shown = dark ? [c, k].flatMap((g) => (g.visible && g.userData.names) || []) : [];
+    // (in a bent view, drawn over it: none under the ground, or in daylight)
+    for (const g of [c, k]) {
+      const names = g.userData.names;
+      if (!names) continue;
+      names.group.userData.wideHidden = !dark;
+      names.covered = home === SKY ? null : (at) => blocked(_viewer, _coveredDir.copy(at).sub(_cam).normalize().applyQuaternion(_coveredTurn.copy(ecefToWorld).invert()), bodyCentre(home), home.radius, Infinity);
+    }
+    things.names.userData.wideHidden = !dark;
+    skyNames.shown = dark ? [...[c, k].flatMap((g) => (g.visible && left > 0.3 && g.userData.names) || []), ...(cloud.group.visible && cloud.names?.group.visible ? [cloud.names] : [])] : [];
     // (the quad's four corners all at the Sun's direction; `corner` spreads them)
     const p = things.sun.geometry.attributes.position;
     for (let i = 0; i < 4; i++) p.setXYZ(i, _sun.x, _sun.y, _sun.z);
@@ -780,7 +816,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     const homeCentre = bodyCentre(home);
     const dots = things.dots.geometry.attributes;
     const names = things.names;
-    names.visible = bodies && markers;
+    names.visible = bodies && markers && !pose.out;
     const parentOf = (b) => b.parent ?? null;
     // (the worlds' order: the furthest first, so a moon passes in front of its planet and its rings, or behind)
     const away = SKY_IDS.map((id) => [id, bodyCentre(BODIES[id]).distanceToSquared(_viewer)]).sort((a, b) => b[1] - a[1]);
@@ -800,7 +836,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
         distance *= near;
       }
       const radius = Math.asin(Math.min(1, body.radius / distance)); // (rad, as seen)
-      const shown = bodies && body !== home && !(inSky && body === EARTH); // (the Sky's seen from the Earth)
+      const shown = bodies && !pose.out && body !== home && !(inSky && body === EARTH); // (the Sky's seen from the Earth)
       const px = 2 * radius * pxPerRad; // (its disc across, px)
       mesh.visible = shown && px > DISC_OVER_PX;
       if (mesh.userData.disc) mesh.userData.disc.visible = mesh.visible;
@@ -860,6 +896,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
         <primitive object={things.skybox} />
         <primitive object={things.constellations} />
         <primitive object={things.markers} />
+        <primitive object={things.stars.group} />
         <primitive object={things.sun} />
         <primitive object={things.moon} />
         <primitive object={things.moon.userData.disc} />
