@@ -7,7 +7,8 @@ import { GazeReticle } from './Gaze.jsx';
 import { ControllerGuide } from './ControllerGuide.jsx';
 import { XRPanel } from './XRMenuPanel.jsx';
 import { Probes, useControllers } from './Grab.jsx';
-import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND } from './menu.js';
+import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND, VIEW_ICONS } from './menu.js';
+import { drawHeaderLabel, headerIcons } from './headerLabel.js';
 import { FramePacing } from './FramePacing.jsx';
 import { PhoneStereoCameraFeed, PhoneStereoXR } from './PhoneStereo.jsx';
 import { SideBySide } from './SideBySide.jsx';
@@ -145,6 +146,59 @@ function RestoreViewAfterXR() {
  * The player: the XR origin (never moved: the Earth moves round it, see
  * EarthPose), the controllers' probes and the panels that travel with them.
  */
+const LABEL_AHEAD = 0.3; // the Header Label in XR, by the chest: m before the head...
+const LABEL_DOWN = 0.5; // ...m below the eyes...
+const LABEL_FOLLOW = 4; // ...swinging round after the way the head faces, this much per second (archery-threejs's plaque)
+const LABEL_SIZE = [0.2, 0.075]; // m
+const _lblHead = new THREE.Vector3();
+const _lblDir = new THREE.Vector3();
+
+/**
+ * The Header Label in XR (headerLabel.js): the View Mode's icon (`view`), then the `world` you're at over `text` (the Coordinate), on a small
+ * plaque low in front of the chest, turned to the eyes, as physics-sandbox-threejs's and archery-threejs's.
+ */
+function XRHeaderLabel({ world, text, view }) {
+  const gl = useThree((s) => s.gl);
+  const plaque = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = Math.round((512 * LABEL_SIZE[1]) / LABEL_SIZE[0]);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...LABEL_SIZE), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false, toneMapped: false }));
+    mesh.renderOrder = 10;
+    mesh.raycast = () => null;
+    return { canvas, texture, mesh, text: null, yaw: null };
+  }, []);
+  useEffect(
+    () => () => {
+      plaque.texture.dispose();
+      plaque.mesh.geometry.dispose();
+      plaque.mesh.material.dispose();
+    },
+    [plaque],
+  );
+  useFrame((_, delta) => {
+    if (!gl.xr.isPresenting) return;
+    const icons = headerIcons({ view }); // (Gyro Turning is windowed only)
+    const key = `${icons.join()}|${world}|${text}`;
+    if (key !== plaque.text) {
+      plaque.text = key;
+      drawHeaderLabel(plaque.canvas, { icons, lines: [world, text], mainPx: 52 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
+      plaque.texture.needsUpdate = true;
+    }
+    const cam = gl.xr.getCamera();
+    cam.getWorldPosition(_lblHead);
+    cam.getWorldDirection(_lblDir);
+    const yaw = Math.atan2(-_lblDir.x, -_lblDir.z);
+    if (plaque.yaw == null) plaque.yaw = yaw;
+    else plaque.yaw += Math.atan2(Math.sin(yaw - plaque.yaw), Math.cos(yaw - plaque.yaw)) * Math.min(1, delta * LABEL_FOLLOW);
+    plaque.mesh.position.set(_lblHead.x - Math.sin(plaque.yaw) * LABEL_AHEAD, _lblHead.y - LABEL_DOWN, _lblHead.z - Math.cos(plaque.yaw) * LABEL_AHEAD);
+    plaque.mesh.lookAt(_lblHead);
+  });
+  return <primitive object={plaque.mesh} />;
+}
+
 function Player({ origin, pose, panels, menus, onSelect, onFocus, textSize, homeScale, children }) {
   const left = useRef(null);
   const right = useRef(null);
@@ -165,7 +219,7 @@ function Player({ origin, pose, panels, menus, onSelect, onFocus, textSize, home
  * `globeOptions`: its settings; `onStatus`: where you are, now and then.
  * `menuOverlay`: the page shows Options over the scene (Phone AR), so no panel in it.
  */
-export default function Scene({ state, panels, onSelect, menuOverlay, phone, pose, globeRef, globeOptions, onStatus }) {
+export default function Scene({ state, panels, onSelect, menuOverlay, phone, pose, globeRef, globeOptions, onStatus, header, world }) {
   const inSession = useXR((s) => s.mode === 'immersive-vr' || s.mode === 'immersive-ar');
   const inAR = useXR((s) => s.mode === 'immersive-ar');
   const phoneStereo = phone && inAR && state.stereo;
@@ -231,6 +285,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       <SkyLayer pose={pose} stars={showStars} constellations={state.constellations} bodies={!seeThrough} markers={state.locationMarkers} />
       {inSession && hasControllers && state.controllerGuide && <ControllerGuide textSize={state.textSize} />}
       {immersive && !hasControllers && <GazeReticle />}
+      {inSession && <XRHeaderLabel world={world} text={header} view={VIEW_ICONS[state.view] && state.view.startsWith('phone') ? VIEW_ICONS[state.view] : 'vr'} />}
       {state.handheld && <CardboardRig split={state.stereo} />}
     </>
   );

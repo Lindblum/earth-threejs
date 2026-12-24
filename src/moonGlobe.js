@@ -1,23 +1,24 @@
 import * as THREE from 'three';
-import { MOON } from './bodies.js';
-import { MOON_TILES } from './sources.js';
-import { fetchTile } from './tileCache.js';
+import { WORLD_TILES, worldMap } from './sources.js';
+import { mapTile, worldPicture } from './worldPictures.js';
 import { SEGMENTS, sharedGeometry } from './Globe.js';
-import { angleDiff } from './geo.js';
+import { angleDiff, shapeOf } from './geo.js';
+import { RINGS, RING_SHADOW_GLSL, loadRings, ringUniforms } from './rings.js';
 import { TileStatus, moonShape } from './tileStatus.js';
 import { MoonPlaces } from './moonPlaces.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
 
-// The Moon's ground, when you're there (pose.body: MOON): a quadtree of
+// The Moon's ground when you're there (pose.body: MOON), or another world's
+// (bodies.js; one WorldGlobe each, made the first time you go): a quadtree of
 // equirectangular tiles (NASA Trek's: 2 × 1 at zoom 0), each a mesh of its
-// patch of the Moon (built in the tile worker from LOLA's heights: see
-// tileWorker.js moonBuild) wearing its LRO camera image, lit by the Sun (no
-// air). Tiles are picked as the Earth's are (Globe.js): split while a texel
+// patch of the world (built in the tile worker from its heights, if it has
+// any: see tileWorker.js moonBuild) wearing its image (sources.js
+// WORLD_TILES), lit by the Sun (no air). Tiles are picked as the Earth's are (Globe.js): split while a texel
 // would show bigger than DETAIL_PX pixels, those over the horizon skipped, a
 // tile drawn until its four children are all loaded; loads nearest first, a
 // few at a time; the least recently used dropped past `maxTiles`. A plain
 // Moon (the sky's picture of it) lies under the tiles, so there are no holes
-// while they load.
+// while they load. (Named for the Moon, the first; "the Moon" below is whichever world.)
 //
 // Precision as Globe's: each tile's vertices relative to its own centre,
 // placed in the world in JavaScript's 64-bit numbers.
@@ -37,11 +38,8 @@ const RETRY_S = 6;
 const EVICT_EVERY = 30;
 const ELEVATION_LAG = 3; // (256 px over 8 × 8 tiles: a sample a vertex)
 const MAX_ZOOM = 11; // tiles split this far for the ground's shape (the images stretched past their finest)
-const MAX_TERRAIN_M = 10800;
-const MIN_TERRAIN_M = -9200;
-const BASE_DEPTH = 10000; // m: the plain Moon under the tiles lies this far down
-const EARTHSHINE = 0.03; // the night side's light (the Earth's, reflected)
-const BASE_URL = `${import.meta.env.BASE_URL}img/moon.jpg`; // (the sky's picture of the Moon: NASA SVS CGI Moon Kit)
+const BASE_DEPTH = 10000; // m: the plain Moon under the tiles lies this far down (or further, below its lowest ground; nearer for a small world)
+const EARTHSHINE = 0.03; // the night side's light (the Earth's, reflected; elsewhere, so the night's not quite black)
 
 const _v = new THREE.Vector3();
 const _w = new THREE.Vector3();
@@ -55,7 +53,15 @@ ${EARTH_DEPTH_PARS}
 uniform vec4 uvBox; // (a coarser tile's image: the part of it this tile covers, offset xy, scale zw)
 varying vec2 vUv;
 varying vec3 vNormal;
+#ifdef RINGED
+uniform vec3 middle; // (the tile's, in the world's frame, m)
+uniform float ringRadiusKm;
+varying vec3 vAt; // (in the world's frame, in its radii)
+#endif
 void main() {
+#ifdef RINGED
+  vAt = (middle + position) / (ringRadiusKm * 1000.0);
+#endif
   vUv = uvBox.xy + uv * uvBox.zw;
   vNormal = normalize(mat3(modelMatrix) * normal);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -67,24 +73,37 @@ uniform sampler2D map;
 uniform vec3 sunWorld; // (a unit vector)
 varying vec2 vUv;
 varying vec3 vNormal;
+#ifdef RINGED
+uniform vec3 sunHere; // (in the world's frame)
+varying vec3 vAt;
+${RING_SHADOW_GLSL}
+#endif
 void main() {
   vec3 albedo = texture2D(map, vUv).rgb;
   // the regolith's light: Lambert's, a little flattened toward the edge of the lit side (as the Moon looks: its disc lit nearly evenly)
   float mu = dot(normalize(vNormal), sunWorld);
   float light = mu > 0.0 ? pow(mu, 0.7) : 0.0;
+#ifdef RINGED
+  light *= ringShade(vAt, sunHere);
+#endif
   gl_FragColor = vec4(albedo * (1.3 * light + ${EARTHSHINE}), 1.0);
   #include <colorspace_fragment>
 }`;
 
 /** The light shared by every Moon tile: the Sun's direction in the world. */
 const sunWorld = { value: new THREE.Vector3(1, 0, 0) };
+const sunHere = { value: new THREE.Vector3(1, 0, 0) }; // (in the frame of the world you're at)
 
-function material(map, uvBox = new THREE.Vector4(0, 0, 1, 1)) {
-  return new THREE.ShaderMaterial({ name: 'MoonTile', vertexShader, fragmentShader, uniforms: { map: { value: map }, uvBox: { value: uvBox }, sunWorld, ...earthDepthUniforms } });
+/** `body`: the world's; `middle`: the tile's (its frame, m), for the shadow of its rings (Saturn's). */
+function material(body, map, uvBox = new THREE.Vector4(0, 0, 1, 1), middle = new THREE.Vector3()) {
+  const ringed = RINGS[body.id]?.shadow;
+  const uniforms = { map: { value: map }, uvBox: { value: uvBox }, sunWorld, ...earthDepthUniforms, ...(ringed ? { ...ringUniforms(body.id), sunHere, middle: { value: middle } } : {}) };
+  return new THREE.ShaderMaterial({ name: 'MoonTile', vertexShader, fragmentShader, defines: ringed ? { RINGED: 1 } : {}, uniforms });
 }
 
 class MoonNode {
-  constructor(z, x, y, parent) {
+  constructor(z, x, y, parent, world) {
+    const MOON = world.body;
     this.z = z;
     this.x = x;
     this.y = y;
@@ -96,8 +115,8 @@ class MoonNode {
     const b = this.bounds;
     const widest = Math.cos(Math.min(Math.abs(b.north), Math.abs(b.south), b.north * b.south < 0 ? 0 : Infinity));
     this.texelM = (span * MOON.radius * Math.max(widest, 1 / 2 ** z)) / IMAGE_PX;
-    this.minH = parent?.minH ?? MIN_TERRAIN_M;
-    this.maxH = parent?.maxH ?? MAX_TERRAIN_M;
+    this.minH = parent?.minH ?? world.minTerrain;
+    this.maxH = parent?.maxH ?? world.maxTerrain;
     this.lastUsed = 0;
     this.lastWanted = 0;
     this.retryAt = 0;
@@ -115,7 +134,7 @@ class MoonNode {
       [(b.north + b.south) / 2, b.west],
     ])
       r = Math.max(r, _v.fromArray(MOON.toCartesian(la, lo, 0)).distanceTo(this.approxCenter));
-    this.approxRadius = r + MAX_TERRAIN_M;
+    this.approxRadius = r + world.maxTerrain;
   }
 
   get key() {
@@ -123,10 +142,9 @@ class MoonNode {
   }
 }
 
-/** The plain Moon under the tiles: the sky's picture of it on a sphere BASE_DEPTH down. */
-function baseMoon() {
-  const texture = new THREE.TextureLoader().load(BASE_URL);
-  texture.colorSpace = THREE.SRGBColorSpace;
+/** The plain Moon under the tiles: its whole picture (worldPictures.js) on a sphere `depth` m down. */
+function baseMoon(MOON, depth) {
+  const texture = worldPicture(MOON.id);
   // (a grid in latitude and longitude, as the picture's laid out: longitude -180° at its left, north at its top)
   const geometry = new THREE.SphereGeometry(1, 128, 64);
   const pos = geometry.getAttribute('position');
@@ -137,30 +155,44 @@ function baseMoon() {
     const v = uv.getY(i);
     const lon = u * 2 * Math.PI - Math.PI;
     const lat = (v - 0.5) * Math.PI;
-    MOON.toCartesian(lat, lon, -BASE_DEPTH, _p);
+    const squash = 1 - (MOON.flattening ?? 0);
+    MOON.toCartesian(lat, lon, shapeOf(MOON.radius, MOON.flattening, lat) - depth, _p);
     pos.setXYZ(i, _p[0], _p[1], _p[2]);
     const [nx, ny, nz] = MOON.normal(lat, lon);
-    nor.setXYZ(i, nx, ny, nz);
+    _v.set(nx, ny, nz / (squash * squash)).normalize(); // (a flattened world's up)
+    nor.setXYZ(i, _v.x, _v.y, _v.z);
   }
   geometry.computeBoundingSphere();
-  const mesh = new THREE.Mesh(geometry, material(texture));
+  const mesh = new THREE.Mesh(geometry, material(MOON, texture));
   mesh.material.side = THREE.DoubleSide;
   mesh.material.polygonOffset = true;
   mesh.material.polygonOffsetFactor = 2;
   mesh.material.polygonOffsetUnits = 8;
-  mesh.name = 'base-moon';
+  mesh.name = `base-${MOON.id}`;
   mesh.renderOrder = EARTH_ORDER.base;
   return mesh;
 }
 
-export class MoonGlobe {
-  constructor(renderer) {
+export class WorldGlobe {
+  /** `body`: the world's (bodies.js), with its tiles in sources.js WORLD_TILES. */
+  constructor(renderer, body) {
     this.renderer = renderer;
+    this.body = body;
+    this.tiles = WORLD_TILES[body.id];
+    this.map = worldMap(body.id); // (Map → Imagery's choice there: see setOptions)
+    this.swaps = 0; // tiles changing to another map's image now
+    const range = this.tiles.elevation?.range;
+    const offset = this.tiles.elevation?.offset ?? 0;
+    this.minTerrain = range ? range[0] - offset - 100 : -100; // m: the lowest and highest ground there can be
+    this.maxTerrain = range ? range[1] - offset + 100 : 100;
     this.root = new THREE.Group(); // (the Moon's frame; its matrix the pose's)
-    this.root.name = 'moon';
+    this.root.name = body.id;
     this.root.matrixAutoUpdate = false;
     this.root.visible = false;
-    this.base = baseMoon();
+    // (a giant's flattened: its poles that far under its equator's sphere)
+    const lowest = this.minTerrain;
+    this.minTerrain += shapeOf(body.radius, body.flattening, Math.PI / 2);
+    this.base = baseMoon(body, Math.min(Math.max(BASE_DEPTH, -lowest * 1.05), body.radius * 0.2 - lowest));
     this.root.add(this.base);
     this.shared = sharedGeometry(SEGMENTS);
     this.options = { terrain: true, detail: 1, maxTiles: 450, tileStatus: false, locationMarkers: true };
@@ -182,17 +214,19 @@ export class MoonGlobe {
     this.stats = { drawn: 0, ready: 0, loading: 0, deepest: 0 };
     this.nearest = Infinity;
     this.viewer = null;
-    this.roots = [new MoonNode(0, 0, 0, null), new MoonNode(0, 1, 0, null)];
+    this.roots = [new MoonNode(0, 0, 0, null, this), new MoonNode(0, 1, 0, null, this)];
   }
 
-  /** { terrain, detail, maxTiles, tileStatus, locationMarkers } (Display → Detail, Tile Status, Map → Terrain, Tile Memory, Location Markers: the Earth's). Terrain changing loads every tile again. */
+  /** { terrain, detail, maxTiles, tileStatus, locationMarkers, worldImagery } (Display → Detail, Tile Status, Map → Terrain, Tile Memory, Location Markers: the Earth's; Imagery there, by world). Terrain changing loads every tile again. */
   setOptions(options) {
     const terrain = options.terrain ?? true;
     const reload = terrain !== this.options.terrain;
     this.options = { terrain, detail: options.detail ?? 1, maxTiles: options.maxTiles ?? 450, tileStatus: Boolean(options.tileStatus), locationMarkers: options.locationMarkers !== false };
+    // (another map: the tiles there keep their ground, and their image till its own of the new one's come: see swapImage)
+    this.map = worldMap(this.body.id, options.worldImagery);
     if (reload) (this.reset(), this.places?.reground());
-    if (this.options.locationMarkers && !this.places) {
-      this.places = new MoonPlaces();
+    if (this.options.locationMarkers && !this.places && !this.body.giant) {
+      this.places = new MoonPlaces(this.body);
       this.root.add(this.places.group);
     } else if (!this.options.locationMarkers && this.places) {
       this.root.remove(this.places.group);
@@ -230,7 +264,7 @@ export class MoonGlobe {
     for (const node of all) this.unload(node);
     this.pending.length = 0;
     this.drawn = [];
-    this.roots = [new MoonNode(0, 0, 0, null), new MoonNode(0, 1, 0, null)];
+    this.roots = [new MoonNode(0, 0, 0, null, this), new MoonNode(0, 1, 0, null, this)];
   }
 
   dispose() {
@@ -239,8 +273,7 @@ export class MoonGlobe {
     this.tileStatus?.dispose();
     this.places?.dispose();
     this.base.geometry.dispose();
-    this.base.material.uniforms.map.value.dispose();
-    this.base.material.dispose();
+    this.base.material.dispose(); // (its picture kept: the sky's too)
   }
 
   unload(node) {
@@ -271,27 +304,69 @@ export class MoonGlobe {
     node.state = 'idle';
   }
 
-  async loadImagery(node, signal) {
-    const source = MOON_TILES.imagery;
+  async loadImagery(node, signal, source = this.map) {
     for (let iz = Math.min(node.z, source.maxZoom); iz >= 0; iz--) {
       const shift = node.z - iz;
-      const blob = await fetchTile(source.url(iz, node.x >> shift, node.y >> shift), signal);
-      if (blob) return { bitmap: await createImageBitmap(blob), iz };
+      const bitmap = await mapTile(source, iz, node.x >> shift, node.y >> shift, signal);
+      if (bitmap) return { bitmap, iz, source };
     }
     return null;
+  }
+
+  /** `bitmap` as a texture, on the GPU. */
+  texture(bitmap) {
+    const map = new THREE.Texture(bitmap);
+    map.flipY = false;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAnisotropy;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+    map.needsUpdate = true;
+    this.renderer.initTexture(map);
+    return map;
+  }
+
+  /** Ready tile `node`, wearing another map's image than the one chosen: that one's fetched and put on. */
+  swapImage(node) {
+    const mesh = node.mesh;
+    const source = this.map;
+    node.swapping = true;
+    this.swaps++;
+    this.loadImagery(node, undefined, source)
+      .then((image) => {
+        if (node.mesh !== mesh || this.map !== source || !image) {
+          image?.bitmap.close?.();
+          if (!image) node.source = source; // (none there: left as it is)
+          return;
+        }
+        const { uniforms } = mesh.material;
+        if (node.ownMap) uniforms.map.value.dispose();
+        uniforms.map.value = this.texture(image.bitmap);
+        uniforms.uvBox.value.copy(partOf(node, image.iz));
+        node.ownMap = true;
+        node.source = source;
+      })
+      .catch((e) => {
+        console.warn(`[earth] ${this.body.id} tile ${node.key}'s other image failed:`, e?.message ?? e);
+        node.swapRetryAt = performance.now() / 1000 + RETRY_S;
+      })
+      .finally(() => {
+        node.swapping = false;
+        this.swaps--;
+      });
   }
 
   buildMesh(node) {
     const id = this.nextId++;
     node.jobId = id;
-    const source = MOON_TILES.elevation;
-    const ez = Math.max(0, Math.min(source.maxZoom, node.z - ELEVATION_LAG));
+    const source = this.tiles.elevation;
+    const ez = Math.max(0, Math.min(source?.maxZoom ?? 0, node.z - ELEVATION_LAG));
     const shift = node.z - ez;
     const ex = node.x >> shift;
     const ey = node.y >> shift;
     return new Promise((resolve, reject) => {
       this.jobs.set(id, { resolve, reject });
-      this.worker.postMessage({ type: 'moonBuild', id, z: node.z, x: node.x, y: node.y, ez, ex, ey, terrain: this.options.terrain, segments: SEGMENTS, url: source.url(ez, ex, ey) });
+      this.worker.postMessage({ type: 'moonBuild', id, z: node.z, x: node.x, y: node.y, ez, ex, ey, terrain: this.options.terrain, segments: SEGMENTS, url: source ? source.url(ez, ex, ey) : null, radius: this.body.radius, range: source?.range ?? [0, 0], dn0: source?.dn0 ?? 0, offset: source?.offset ?? 0, low: source?.low, step: source?.step, edges: source?.edges, flattening: this.body.flattening ?? 0 });
     });
   }
 
@@ -306,7 +381,7 @@ export class MoonGlobe {
         if (node.loadToken === token) this.loading.delete(node);
         if (node.loadToken !== token || node.state !== 'loading') return void image?.bitmap.close?.();
         node.jobId = null;
-        node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? 0, ground };
+        node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? 0, source: image?.source ?? null, ground };
         node.state = 'pending';
         this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
         this.pending.push(node);
@@ -316,7 +391,7 @@ export class MoonGlobe {
         if (node.loadToken !== token || node.state !== 'loading') return;
         node.jobId = null;
         if (e?.name === 'AbortError') return void (node.state = 'idle');
-        console.warn(`[earth] moon tile ${node.key} failed:`, e?.message ?? e);
+        console.warn(`[earth] ${this.body.id} tile ${node.key} failed:`, e?.message ?? e);
         node.state = 'failed';
         node.retryAt = performance.now() / 1000 + RETRY_S;
       },
@@ -324,7 +399,7 @@ export class MoonGlobe {
   }
 
   activate(node) {
-    const { bitmap, iz, ground } = node.loaded;
+    const { bitmap, iz, source, ground } = node.loaded;
     node.loaded = null;
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(ground.positions, 3));
@@ -332,20 +407,9 @@ export class MoonGlobe {
     geometry.setAttribute('uv', this.shared.uv);
     geometry.setIndex(this.shared.index);
     geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), ground.radius);
-    let map = null;
-    if (bitmap) {
-      map = new THREE.Texture(bitmap);
-      map.flipY = false;
-      map.colorSpace = THREE.SRGBColorSpace;
-      map.anisotropy = this.maxAnisotropy;
-      map.minFilter = THREE.LinearMipmapLinearFilter;
-      map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
-      map.needsUpdate = true;
-      this.renderer.initTexture(map);
-    }
-    const sub = 2 ** (node.z - iz);
-    const box = map ? new THREE.Vector4((node.x % sub) / sub, (node.y % sub) / sub, 1 / sub, 1 / sub) : plainBox(node);
-    const mesh = new THREE.Mesh(geometry, material(map ?? this.base.material.uniforms.map.value, box)); // (no image: the plain Moon's, not disposed with it: see unload)
+    const map = bitmap ? this.texture(bitmap) : null;
+    const box = map ? partOf(node, iz) : plainBox(node);
+    const mesh = new THREE.Mesh(geometry, material(this.body, map ?? this.base.material.uniforms.map.value, box, new THREE.Vector3().fromArray(ground.center))); // (no image: the plain Moon's, not disposed with it: see unload)
     mesh.position.fromArray(ground.center);
     mesh.updateMatrix();
     mesh.matrixAutoUpdate = false;
@@ -353,6 +417,8 @@ export class MoonGlobe {
     mesh.renderOrder = EARTH_ORDER.tiles;
     mesh.userData.tile = node;
     node.ownMap = Boolean(map);
+    node.source = source ?? this.map;
+    node.swapRetryAt = 0;
     node.mesh = mesh;
     node.heights = ground.heights;
     node.minH = ground.minH;
@@ -372,12 +438,12 @@ export class MoonGlobe {
     const width = b.east - b.west;
     const lon = dw >= 0 && dw <= width ? v.lon : Math.abs(angleDiff(v.lon, b.west)) < Math.abs(angleDiff(v.lon, b.east)) ? b.west : b.east;
     const h = THREE.MathUtils.clamp(v.h, node.minH, node.maxH);
-    MOON.toCartesian(lat, lon, h, _p);
+    this.body.toCartesian(lat, lon, h, _p);
     const dx = v.ecef.x - _p[0];
     const dy = v.ecef.y - _p[1];
     const dz = v.ecef.z - _p[2];
     const distance = Math.max(1, Math.hypot(dx, dy, dz));
-    const n = MOON.normal(lat, lon);
+    const n = this.body.normal(lat, lon);
     const facing = dx * n[0] + dy * n[1] + dz * n[2];
     const culled = node.z > 0 && facing < -(node.texelM * IMAGE_PX * 0.05 + 1000);
     _sphere.center.copy(node.center ?? node.approxCenter).applyMatrix4(this.root.matrixWorld);
@@ -435,7 +501,7 @@ export class MoonGlobe {
   }
 
   childrenOf(node) {
-    if (!node.children) node.children = [0, 1, 2, 3].map((i) => new MoonNode(node.z + 1, node.x * 2 + (i & 1), node.y * 2 + (i >> 1), node));
+    if (!node.children) node.children = [0, 1, 2, 3].map((i) => new MoonNode(node.z + 1, node.x * 2 + (i & 1), node.y * 2 + (i >> 1), node, this));
     return node.children;
   }
 
@@ -453,9 +519,11 @@ export class MoonGlobe {
     this.root.matrixWorldNeedsUpdate = true;
     this.root.updateMatrixWorld(true);
     sunWorld.value.copy(sun);
+    sunHere.value.copy(sun).transformDirection(pose.inverse);
+    if (RINGS[this.body.id]) loadRings(this.body.id);
     camera.getWorldPosition(_v);
     const ecef = _w.copy(_v).applyMatrix4(pose.inverse);
-    const geo = MOON.toGeodetic(ecef.x, ecef.y, ecef.z);
+    const geo = this.body.toGeodetic(ecef.x, ecef.y, ecef.z);
     _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreen);
     const v = { ecef: ecef.clone(), lat: geo.lat, lon: geo.lon, h: geo.h, scale: pose.scale, frustum: _frustum, pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1) };
@@ -464,13 +532,13 @@ export class MoonGlobe {
     this.drawn = [];
     this.wanted = [];
     for (const root of this.roots) this.visit(root, v);
-    let nearest = Math.max(1, v.h - (this.heightAt(v.lat, v.lon) ?? MIN_TERRAIN_M));
+    let nearest = Math.max(1, v.h - (this.heightAt(v.lat, v.lon) ?? this.minTerrain));
     for (const node of this.drawn) nearest = Math.min(nearest, node.view?.distance ?? nearest);
     this.nearest = nearest;
     this.places?.update(v, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, (lat, lon) => this.heightAt(lat, lon));
     if (this.tileStatus) {
       this.tileStatus.begin(v.ecef);
-      this.tileStatus.addGround(this.drawn, this.frame, 0, MOON_TILES.imagery.maxZoom, (this.statusShape ??= moonShape((n, u, w, lat, lon) => (n.heights ? heightIn(n, u, w) : this.heightAt(lat, lon)))), this.loading, Math.max(50, v.h - (this.heightAt(v.lat, v.lon) ?? 0))); // (no outline thicker than a tile your height over the ground across would have)
+      this.tileStatus.addGround(this.drawn, this.frame, 0, this.map.maxZoom, (this.statusShape ??= moonShape(this.body, (n, u, w, lat, lon) => (n.heights ? heightIn(n, u, w) : this.heightAt(lat, lon)))), this.loading, Math.max(50, v.h - (this.heightAt(v.lat, v.lon) ?? 0))); // (no outline thicker than a tile your height over the ground across would have)
       this.tileStatus.end();
     }
 
@@ -478,6 +546,12 @@ export class MoonGlobe {
     for (const node of this.wanted) {
       if (this.loading.size >= MAX_INFLIGHT) break;
       this.load(node);
+    }
+    // (another map chosen: the tiles drawn change to it, the coarsest first)
+    if (this.drawn.some((n) => n.source !== this.map)) {
+      const now = performance.now() / 1000;
+      const old = this.drawn.filter((n) => n.mesh && n.source !== this.map && !n.swapping && now >= n.swapRetryAt).sort((a, b) => a.z - b.z);
+      for (const node of old.slice(0, Math.max(0, MAX_INFLIGHT - this.swaps))) this.swapImage(node);
     }
     if (this.pending.length) {
       this.pending.sort((a, b) => a.z - b.z);
@@ -518,7 +592,7 @@ export class MoonGlobe {
       node = node.children[(cy - node.y * 2) * 2 + (cx - node.x * 2)];
       if (node?.state === 'ready') best = node;
     }
-    if (!best?.heights) return null;
+    if (!best?.heights) return this.body.flattening ? shapeOf(this.body.radius, this.body.flattening, lat) : null;
     const k = 2 ** best.z;
     return heightIn(best, u * k - best.x, w * k - best.y);
   }
@@ -534,14 +608,20 @@ export class MoonGlobe {
     let h = 0;
     let hit = null;
     for (let pass = 0; pass < 3; pass++) {
-      const t = intersectSphere(o, d, MOON.radius + h);
-      if (t == null) return pass ? hitAt(hit, pose) : null;
+      const t = intersectSphere(o, d, this.body.radius + h);
+      if (t == null) return pass ? hitAt(this.body, hit, pose) : null;
       hit = o.clone().addScaledVector(d, t);
-      const geo = MOON.toGeodetic(hit.x, hit.y, hit.z);
+      const geo = this.body.toGeodetic(hit.x, hit.y, hit.z);
       h = this.heightAt(geo.lat, geo.lon) ?? 0;
     }
-    return hitAt(hit, pose);
+    return hitAt(this.body, hit, pose);
   }
+}
+
+/** The part of its image at zoom `iz` (its own, or a coarser tile's) that tile `node` covers: offset xy, scale zw. */
+function partOf(node, iz) {
+  const sub = 2 ** (node.z - iz);
+  return new THREE.Vector4((node.x % sub) / sub, (node.y % sub) / sub, 1 / sub, 1 / sub);
 }
 
 /** A tile's part of the plain Moon's picture (its whole: longitude -180° at the left, north at the top; three's textures flipped: v up). */
@@ -564,8 +644,8 @@ function heightIn(node, u, v) {
   return a * (1 - ty) + b * ty;
 }
 
-function hitAt(p, pose) {
-  const geo = MOON.toGeodetic(p.x, p.y, p.z);
+function hitAt(body, p, pose) {
+  const geo = body.toGeodetic(p.x, p.y, p.z);
   return { ecef: p, world: p.clone().applyMatrix4(pose.matrix), lat: geo.lat, lon: geo.lon };
 }
 

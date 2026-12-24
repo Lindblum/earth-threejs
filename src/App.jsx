@@ -13,11 +13,11 @@ import { setVibration } from './grip.js';
 import { initSound, playTick, setVolume, wakeSoundInXR } from './sound.js';
 import { readSetting, writeSetting } from './settings.js';
 import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './gyro.js';
-import { gyroUse } from './gamepad.js';
+import { gyroUse, orbitMode, padHoldsArrow } from './gamepad.js';
 import { EarthPose, START_PITCH } from './EarthPose.js';
-import { BODIES, EARTH } from './bodies.js';
-import { DEG, formatLatLon } from './geo.js';
-import { IMAGERY, credits, imageryDate, moonCredits } from './sources.js';
+import { BODIES, EARTH, WORLDS } from './bodies.js';
+import { DEG, angleDiff, formatLatLon } from './geo.js';
+import { IMAGERY, WORLD_MAPS, WORLD_TILES, credits, imageryDate, worldCredits, worldMap } from './sources.js';
 import { clearTileCache } from './tileCache.js';
 import { approximateLocation, keepView, lastView, preciseLocation } from './location.js';
 import {
@@ -63,10 +63,12 @@ import {
   searchTextId,
   WIND_MODES,
   CLOUD_MODES,
+  VIEW_ICONS,
 } from './menu.js';
+import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
-import { BodyFlight, Flight, heightFor } from './flight.js';
-import { searchMoon } from './moonPlaces.js';
+import { BodyFlight, Flight, facingPoint, heightFor } from './flight.js';
+import { searchWorlds } from './moonPlaces.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
 import { perfRows } from './perf.js';
 
@@ -134,11 +136,12 @@ const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, constellations, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, constellations, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
     imagery: IMAGERY[saved.imagery] ? saved.imagery : 'esri',
+    worldImagery: Object.fromEntries(Object.entries(saved.worldImagery ?? {}).filter(([world, map]) => WORLD_MAPS[world]?.[map])),
     terrain: saved.terrain !== false,
     buildings: saved.buildings !== false,
     locationMarkers: saved.locationMarkers !== false,
@@ -173,10 +176,10 @@ function loadAccessibility() {
   };
 }
 
-/** Controls: { gyroTurning, gyroSensitivity }. */
+/** Controls: { orbit ('user' | 'object'), gyroTurning, gyroSensitivity }. */
 function loadControls() {
   const saved = loadSetting(CONTROLS_KEY, {}) ?? {};
-  return { gyroTurning: saved.gyroTurning === true, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, saved.gyroSensitivity) };
+  return { orbit: saved.orbit === 'object' ? 'object' : 'user', gyroTurning: saved.gyroTurning === true, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, saved.gyroSensitivity) };
 }
 
 /** Where you start, and at what scale: 1:1,000 (a city in a room, standing a giant over it). */
@@ -236,6 +239,7 @@ function useViewerState() {
 
   const actions = useMemo(
     () => ({
+      toggleOrbit: () => setControls((c) => ({ ...c, orbit: c.orbit === 'object' ? 'user' : 'object' })),
       toggleGyroTurning: () => setControls((c) => ({ ...c, gyroTurning: !c.gyroTurning })),
       setGyroSensitivity: (v) => setControls((c) => ({ ...c, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, v) })),
       setVibration: (v) => setAccessibility((a) => ({ ...a, vibration: snapToSlider(VIBRATION, v) })),
@@ -374,7 +378,7 @@ function useMenuKeys(selectRef) {
     };
     const onKey = (e) => {
       const action = MENU_KEYS[e.code];
-      if (!action || !menuPointer.over) return;
+      if (!action || !menuPointer.over || padHoldsArrow(e.code)) return; // (an arrow a key mapper sent for the D-pad: the pad steps already)
       // typing in the search field: the keys are its (W and S letters too), but the arrows up and down still move through the panel
       if (e.target.matches?.('input[type="search"]') && e.code !== 'ArrowUp' && e.code !== 'ArrowDown') return;
       if (e.type === 'keyup') return void act(action, { release: true });
@@ -744,6 +748,49 @@ function useMirroredScroll(ref, active) {
   }, [ref, active]);
 }
 
+/**
+ * The Header Label (headerLabel.js), at the top in the middle: the mode icons (the View Mode, Orbit: User / Object,
+ * Gyro Turning while it's on), then `world`, the one you're at, and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
+ * Shift's held with the mouse and keyboard (Shift + right-drag: the other orbit mode). One in each eye in 3D: SBS (`sbs`).
+ */
+function HeaderLabel({ world, text, view, orbit, gyro, sbs }) {
+  // (drawn again as Shift goes down or up: shownOrbit reads it)
+  const [, redraw] = useState(0);
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Shift' && redraw((n) => n + 1);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
+    window.addEventListener('blur', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+      window.removeEventListener('blur', onKey);
+    };
+  }, []);
+  const label = (
+    <div className="header-label">
+      <span className="header-icons">
+        {headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), gyro }).map((name) => (
+          <Icon key={name} name={name} />
+        ))}
+      </span>
+      <span className="header-world">{world}</span>
+      <span className="header-text">{text}</span>
+    </div>
+  );
+  if (!sbs) return label;
+  // 3D: SBS: one in each eye, at the top of its half
+  return (
+    <div className={`sbs-eyes labels ${sbs}`}>
+      {[0, 1].map((eye) => (
+        <div key={eye} className="sbs-eye" aria-hidden={eye === 1 || undefined}>
+          {label}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Hud({ panels, onSelect, error, sbs, resizable }) {
   const panel = useRef(null);
   const [size, setSize] = useState(null);
@@ -751,15 +798,21 @@ function Hud({ panels, onSelect, error, sbs, resizable }) {
   useMirroredScroll(panel, sbs);
   // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
   // (threejs-ui; the button's drawn anew as the panel opens, so the focus it had is gone). In 3D: SBS, the left eye's copy.
+  // Lit by data-lit too, until it loses the focus: opened by a click, the browser doesn't count the focus as visible.
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (panels[0].open && !wasOpen.current) panel.current?.querySelector('button.collapse')?.focus({ focusVisible: true });
+    const button = panels[0].open && !wasOpen.current ? panel.current?.querySelector('button.collapse') : null;
+    if (button) {
+      button.focus({ focusVisible: true });
+      button.dataset.lit = '';
+      button.addEventListener('blur', () => delete button.dataset.lit, { once: true });
+    }
     wasOpen.current = panels[0].open;
   }, [panels[0].open]);
   const panelProps = { panels, onSelect, error, size: resizable ? size : null, onResize: resizable ? setSize : null };
   if (!sbs) return <HudPanel {...panelProps} panelRef={panel} />;
   return (
-    <div className={`sbs-eyes ${sbs}`} ref={panel}>
+    <div className={`sbs-eyes panels ${sbs}`} ref={panel}>
       {[0, 1].map((eye) => (
         <div key={eye} className="sbs-eye" aria-hidden={eye === 1 || undefined}>
           <HudPanel {...panelProps} stretch={sbs === 'half' ? 2 : 1} />
@@ -907,7 +960,7 @@ export default function App() {
   useEffect(() => {
     let asked = '';
     const look = () => {
-      if (pose.body.id !== 'earth') return; // (the Moon's imagery has no dates to ask)
+      if (pose.body.id !== 'earth') return; // (the other worlds' imagery has no dates to ask)
       const { lat: la, lon: lo } = pose.beneath;
       const zoom = globeRef.current?.zoomAt(la, lo);
       if (zoom == null) return;
@@ -933,7 +986,7 @@ export default function App() {
    */
   const goTo = (lat, lon, scale = pose.scale, heading = 0, body = EARTH) => {
     pose.flight = null;
-    pose.body = body; // (places are the Earth's; a reload at the Moon comes back there)
+    pose.body = body; // (places are the Earth's; a reload at another world comes back there)
     const h = Math.max(0, pose.head.y) / scale; // (m: how high your eyes would seem)
     pose.scale = pose.realScale ? 1 : scale;
     // (the place beneath the head: in XR you may have walked off the origin)
@@ -966,7 +1019,7 @@ export default function App() {
     // (at 1:1, as high as you were: the scale that would have shown you from there)
     if (last) {
       goTo(last.lat, last.lon, state.realScale && last.height > 0 ? pose.head.y / last.height : last.scale, last.heading * DEG, BODIES[last.body] ?? EARTH);
-      if (Number.isFinite(last.pitch)) pose.pitch = Math.min(0.35, Math.max(-1.55, last.pitch * DEG)); // (the window's tilt; DesktopControls' limits)
+      if (Number.isFinite(last.pitch)) pose.pitch = angleDiff(last.pitch * DEG, 0); // (the window's tilt)
     } else {
       goTo(20, 0, 2e-7); // (the whole globe while you're found)
       actions.setLocating('network');
@@ -1025,13 +1078,14 @@ export default function App() {
     searching.current?.abort();
     const abort = (searching.current = new AbortController());
     setSearch((s) => ({ ...s, status: SEARCH_FINDING, results: [] }));
-    // the Earth's places (Nominatim) and the Moon's (the IAU's names): the body you're at first, a few of the other's after
-    const atMoonNow = pose.body.id === 'moon';
-    Promise.allSettled([searchPlaces(query, abort.signal), searchMoon(query, atMoonNow ? 6 : 3)]).then(([earth, moon]) => {
+    // the Earth's places (Nominatim) and the other worlds' (the IAU's names): the body you're at first, a few of the others' after
+    const home = pose.body.id;
+    const atEarth = home === 'earth';
+    Promise.allSettled([searchPlaces(query, abort.signal), searchWorlds(query, atEarth ? 3 : 6, home)]).then(([earth, worlds]) => {
       if (abort.signal.aborted) return;
-      const earthFound = earth.status === 'fulfilled' ? earth.value.slice(0, atMoonNow ? 3 : 6).map((r) => ({ ...r, body: 'earth' })) : [];
-      const moonFound = moon.status === 'fulfilled' ? moon.value : [];
-      const results = atMoonNow ? [...moonFound, ...earthFound] : [...earthFound, ...moonFound];
+      const earthFound = earth.status === 'fulfilled' ? earth.value.slice(0, atEarth ? 6 : 3).map((r) => ({ ...r, body: 'earth' })) : [];
+      const worldsFound = worlds.status === 'fulfilled' ? worlds.value : [];
+      const results = atEarth ? [...earthFound, ...worldsFound] : [...worldsFound, ...earthFound];
       setSearch((s) => ({ ...s, status: results.length ? null : SEARCH_NONE, results }));
       if (!results.length && earth.status === 'rejected') setError(`Couldn't search for places: ${describe(earth.reason)}`);
     });
@@ -1077,13 +1131,20 @@ export default function App() {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
+    if (found.whole) return void goToWorld(BODIES[found.body]); // (a world's own name: to it)
     pose.pin = { body: found.body ?? 'earth', lat: found.lat * DEG, lon: found.lon * DEG };
     if ((found.body ?? 'earth') !== pose.body.id) {
-      // (on the other body: flown there, as a double-click on it does)
+      // (on another body: flown there, as a click on it does)
       pose.flight = new BodyFlight(pose, BODIES[found.body ?? 'earth'], found.lat * DEG, found.lon * DEG, inXR, START_PITCH);
       return;
     }
     flyToHeight(found.lat, found.lon, heightFor(found.km));
+  };
+  /** Location → World: flies to world `body`, over the middle of the side facing you (bodies.js WORLDS). */
+  const goToWorld = (body) => {
+    if (!body || body === pose.body) return;
+    const { lat, lon } = facingPoint(pose, body);
+    pose.flight = new BodyFlight(pose, body, lat, lon, inXR, START_PITCH);
   };
   // Location → Saved Locations: views kept in this browser (savedLocations.js), and Save / Forget This Location
   const [saved, setSaved] = useState(readSavedLocations);
@@ -1094,13 +1155,13 @@ export default function App() {
   const saveHere = () => {
     const view = pose.toJSON();
     const at = formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
-    // (named by the address's first parts, the house number left out; on the Moon, or with none, by where it is)
+    // (named by the address's first parts, the house number left out; off the Earth, or with none, by where it is)
     const parts = pose.body.id === 'earth' && typeof address === 'string' ? address.split(',').map((p) => p.trim()).filter((p) => p && !/^\d/.test(p)) : [];
-    const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id === 'moon' ? `Moon, ${at}` : at;
+    const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id !== 'earth' ? `${pose.body.name}, ${at}` : at;
     keepSaved([{ ...view, name: uniqueName(name, saved) }, ...saved]);
   };
   const forgetSaved = (i) => keepSaved(saved.filter((_, k) => k !== i));
-  /** Flies back to saved view `s`: there, as high, facing and tilted as it was (on the other body, flown there as a double-click does). */
+  /** Flies back to saved view `s`: there, as high, facing and tilted as it was (on the other body, flown there as a click does). */
   const flyToSaved = (s) => {
     if (!s) return;
     const body = BODIES[s.body] ?? EARTH;
@@ -1108,7 +1169,7 @@ export default function App() {
       pose.flight = new BodyFlight(pose, body, s.lat * DEG, s.lon * DEG, inXR, START_PITCH);
       return;
     }
-    const pitch = Number.isFinite(s.pitch) ? Math.min(0.35, Math.max(-1.55, s.pitch * DEG)) : null; // (DesktopControls' limits)
+    const pitch = Number.isFinite(s.pitch) ? angleDiff(s.pitch * DEG, 0) : null;
     pose.flight = new Flight(pose.beneath, pose.clearance / pose.scale, { lat: s.lat * DEG, lon: s.lon * DEG }, s.height, pose.heading, Math.max(0.3, pose.head.y), {
       radius: body.radius,
       pitch: inXR ? null : pitch,
@@ -1132,7 +1193,7 @@ export default function App() {
     let asked = '';
     let abort = null;
     const look = () => {
-      if (pose.flight || pose.body.id !== 'earth') return; // (no addresses on the Moon)
+      if (pose.flight || pose.body.id !== 'earth') return; // (no addresses off the Earth)
       const h = pose.clearance / pose.scale;
       const zoom = addressZoom(h);
       const step = Math.max(0.0005, h / 111000 / 3); // (degrees: a third of the height, along the ground)
@@ -1255,8 +1316,9 @@ export default function App() {
   }, [state.handheld, actions]);
 
   // who to credit for what's showing: in a well at the very foot of Options
-  const atMoon = where?.body === 'moon';
-  const creditsWell = atMoon ? moonCredits(state.terrain, state.locationMarkers) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  const atMoon = Boolean(where?.body) && where.body !== 'earth'; // (at the Moon, or another world)
+  const worldHere = BODIES[where?.body] ?? EARTH;
+  const creditsWell = atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
@@ -1293,12 +1355,13 @@ export default function App() {
         ]
       : [];
   // Location's well: where you are, how high, the address there, the imagery's date
+  const coordinate = where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
   const locationInfo = [
-    ['Coordinate', where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'],
+    ['Coordinate', coordinate],
     ['Altitude', where ? heightLabel(where.clearance, where.scale) : '–'],
     // (two lines in XR: addresses are long)
-    ['Address', atMoon ? 'On the Moon' : address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2],
-    ['Imagery', atMoon ? 'LRO Camera mosaic (NASA)' : dataDate ?? IMAGERY[state.imagery].label],
+    ['Address', atMoon ? `On ${worldHere === BODIES.moon ? 'the Moon' : worldHere.name}` : address === undefined ? 'Looking up…' : address ?? (place && where && start.current && Math.hypot(where.lat / DEG - start.current.lat, where.lon / DEG - start.current.lon) < 0.1 ? place : 'None here'), 2],
+    ['Imagery', atMoon ? WORLD_TILES[worldHere.id].plain ? 'None: its plain colour' : worldMap(worldHere.id, state.worldImagery).label : dataDate ?? IMAGERY[state.imagery].label],
   ];
 
   const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale }, (BODIES[where?.body] ?? EARTH).radius);
@@ -1348,6 +1411,7 @@ export default function App() {
     else if (id === 'tileStatus') actions.toggleTileStatus();
     else if (id === 'controllerGuide') actions.toggleControllerGuide();
     else if (id === 'vsync') actions.toggleVSync();
+    else if (id === 'orbit') actions.toggleOrbit();
     else if (id === 'gyroTurning') actions.toggleGyroTurning();
     else if (id === 'findGyro') {
       // (the browser's device picker: needs a click or a key, not a gamepad's press)
@@ -1359,6 +1423,11 @@ export default function App() {
   };
   selectRef.current = onSelect;
   menuNav.open = state.menuOpen && !inXR; // (the gamepad steps through Options while it's open: see gamepad.js)
+  orbitMode.on = state.orbit === 'object'; // Controls → Orbit (DesktopControls reads it: the right stick and right-drag)
+  orbitMode.toggle = () => {
+    orbitMode.on = !orbitMode.on; // (at once, for the frames before the menu's redrawn)
+    actions.toggleOrbit();
+  };
   gyroUse.on = state.gyroTurning && Boolean(gyro) && !inXR; // (DesktopControls reads it each frame)
   gyroUse.sensitivity = state.gyroSensitivity;
   const slideTo = (id, value) => {
@@ -1374,8 +1443,10 @@ export default function App() {
   };
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
+    else if (id === 'world') goToWorld(BODIES[value]);
     else if (id === 'savedLocations') flyToSaved(saved[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
+    else if (id === 'worldImagery') actions.setMap({ worldImagery: { ...state.worldImagery, [worldHere.id]: value } });
     else if (id === 'wind') actions.setMap({ wind: value });
     else if (id === 'clouds') actions.setMap({ clouds: value });
     else if (id === 'background') actions.setBackground(value);
@@ -1402,8 +1473,8 @@ export default function App() {
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.worldImagery, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);
@@ -1438,6 +1509,8 @@ export default function App() {
               globeOptions={globeOptions}
               onStatus={onStatus}
               onScale={actions.setScale}
+              header={coordinate}
+              world={worldHere.name}
             />
           </Suspense>
         </XR>
@@ -1472,6 +1545,7 @@ export default function App() {
           {/* a menu has the controls' focus (Options open to the gamepad): the rest of the window dims (threejs-ui) */}
           <div className={`menu-dim${state.menuOpen && input === 'pad' ? ' on' : ''}`} aria-hidden="true" />
           <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
+          <HeaderLabel world={worldHere.name} text={coordinate} view={state.view} orbit={state.orbit === 'object'} gyro={gyroUse.on} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
         </>
       )}
     </>

@@ -2,14 +2,21 @@ import * as THREE from 'three';
 import { WGS84_A, ecefToGeodetic, geodeticToEcef, surfaceNormal } from './geo.js';
 import { MOON_RADIUS, sky } from './sky.js';
 
-// The bodies you can be at: the Earth and the Moon. The pose (EarthPose.js)
-// places one of them, "home", in the world: its own fixed frame (the Earth's
-// ECEF, or the Moon's: see sky.js moonTurn) turned and scaled round you. The
-// other's then seen from there, in the sky.
+// The bodies you can be at: the Earth, the Moon, and the other worlds NASA
+// Trek maps (Mercury, Venus, Mars and its Phobos, Jupiter's Io, Europa and
+// Ganymede, Saturn's Enceladus, and the asteroids Vesta and Ceres), Pluto
+// and its Charon (from New Horizons), and the giant planets, their cloud tops for ground. The pose
+// (EarthPose.js) places one of them, "home", in the world: its own fixed
+// frame (the Earth's ECEF, or the world's own: x toward its longitude 0, z
+// its north pole; see sky.js) turned and scaled round you. The others are
+// seen from there, in the sky.
 //
-// Each: { id, name, radius (m, at the equator), toCartesian(lat, lon, h, out,
-// o) (its frame, m, into array `out` at `o`), toGeodetic(x, y, z) ({ lat,
-// lon, h }), normal(lat, lon) (the ground's up, [x, y, z]) }.
+// Each: { id, name, radius (m, at the equator: the plain sphere its heights
+// are over), toCartesian(lat, lon, h, out, o) (its frame, m, into array `out`
+// at `o`), toGeodetic(x, y, z) ({ lat, lon, h }), normal(lat, lon) (the
+// ground's up, [x, y, z]), color (a dot's, in the sky), parent (a
+// moon's planet), giant (no ground: its cloud tops, no names on them),
+// flattening (a giant's, spun out at its equator: see geo.js shapeOf) }.
 
 export const EARTH = {
   id: 'earth',
@@ -18,45 +25,80 @@ export const EARTH = {
   toCartesian: geodeticToEcef,
   toGeodetic: ecefToGeodetic,
   normal: surfaceNormal,
+  color: '#9cc4ff',
 };
 
-export const MOON = {
-  id: 'moon',
-  name: 'Moon',
-  radius: MOON_RADIUS,
-  toCartesian(lat, lon, h, out = [0, 0, 0], o = 0) {
-    const r = MOON_RADIUS + h;
-    const c = Math.cos(lat);
-    out[o] = r * c * Math.cos(lon);
-    out[o + 1] = r * c * Math.sin(lon);
-    out[o + 2] = r * Math.sin(lat);
-    return out;
-  },
-  toGeodetic(x, y, z) {
-    const r = Math.hypot(x, y, z);
-    if (r < 1e-6) return { lat: 0, lon: 0, h: -MOON_RADIUS };
-    return { lat: Math.asin(z / r), lon: Math.atan2(y, x), h: r - MOON_RADIUS };
-  },
-  normal: surfaceNormal, // (a sphere's: the same as the ellipsoid's geodetic up)
-};
+/** A round world of `radius` (m): latitude and longitude on a sphere (planetocentric, as the maps are). */
+function sphere(id, name, radius, extra = {}) {
+  return {
+    id,
+    name,
+    radius,
+    toCartesian(lat, lon, h, out = [0, 0, 0], o = 0) {
+      const r = radius + h;
+      const c = Math.cos(lat);
+      out[o] = r * c * Math.cos(lon);
+      out[o + 1] = r * c * Math.sin(lon);
+      out[o + 2] = r * Math.sin(lat);
+      return out;
+    },
+    toGeodetic(x, y, z) {
+      const r = Math.hypot(x, y, z);
+      if (r < 1e-6) return { lat: 0, lon: 0, h: -radius };
+      return { lat: Math.asin(z / r), lon: Math.atan2(y, x), h: r - radius };
+    },
+    normal: surfaceNormal, // (a sphere's: the same as the ellipsoid's geodetic up)
+    ...extra,
+  };
+}
 
-export const BODIES = { earth: EARTH, moon: MOON };
+export const MOON = sphere('moon', 'Moon', MOON_RADIUS, { color: '#e8e4dc', parent: 'earth' });
+export const MERCURY = sphere('mercury', 'Mercury', 2439400, { color: '#c9bfb2' });
+export const VENUS = sphere('venus', 'Venus', 6051800, { color: '#f3e3b8' });
+export const MARS = sphere('mars', 'Mars', 3396190, { color: '#e3906a' });
+export const PHOBOS = sphere('phobos', 'Phobos', 11100, { color: '#b8aa9a', parent: 'mars' });
+export const VESTA = sphere('vesta', 'Vesta', 262700, { color: '#cfc8bd' });
+export const CERES = sphere('ceres', 'Ceres', 470000, { color: '#bdb8b0' });
+export const PLUTO = sphere('pluto', 'Pluto', 1188300, { color: '#dcc4a6' });
+export const CHARON = sphere('charon', 'Charon', 606000, { color: '#b9b4ae', parent: 'pluto' });
+export const IO = sphere('io', 'Io', 1821600, { color: '#f0e08a', parent: 'jupiter' });
+export const EUROPA = sphere('europa', 'Europa', 1560800, { color: '#efe6d6', parent: 'jupiter' });
+export const GANYMEDE = sphere('ganymede', 'Ganymede', 2634100, { color: '#c8bfb4', parent: 'jupiter' });
+export const ENCELADUS = sphere('enceladus', 'Enceladus', 252100, { color: '#f4f7fb', parent: 'saturn' });
+// (flattening: the IAU's, from their radii at the equator and the poles)
+export const JUPITER = sphere('jupiter', 'Jupiter', 71492e3, { color: '#e2c9a2', giant: true, flattening: 0.06487 });
+export const SATURN = sphere('saturn', 'Saturn', 60268e3, { color: '#ead9a8', giant: true, flattening: 0.09796 });
+export const URANUS = sphere('uranus', 'Uranus', 25559e3, { color: '#b9e3ea', giant: true, flattening: 0.02293 });
+export const NEPTUNE = sphere('neptune', 'Neptune', 24764e3, { color: '#7d9cf0', giant: true, flattening: 0.01708 });
+
+export const BODIES = { earth: EARTH, moon: MOON, mercury: MERCURY, venus: VENUS, mars: MARS, phobos: PHOBOS, vesta: VESTA, ceres: CERES, io: IO, europa: EUROPA, ganymede: GANYMEDE, enceladus: ENCELADUS, jupiter: JUPITER, saturn: SATURN, uranus: URANUS, neptune: NEPTUNE, pluto: PLUTO, charon: CHARON };
+/** The ones you can go to, in Location → World's order: out from the Sun, each planet's moons after it. */
+export const WORLDS = [MERCURY, VENUS, EARTH, MOON, MARS, PHOBOS, VESTA, CERES, JUPITER, IO, EUROPA, GANYMEDE, SATURN, ENCELADUS, URANUS, NEPTUNE, PLUTO, CHARON];
 
 const _q = new THREE.Quaternion();
+const ORIGIN = new THREE.Vector3();
+
+/** `body`'s centre (ECEF, m, now): the Earth's the origin. Not to be changed. */
+export const bodyCentre = (body) => (body === EARTH ? ORIGIN : sky.centres[body.id]);
+
+/** The turn from `body`'s frame into the Earth's (ECEF), now, into `out`. */
+export function bodyTurn(body, out = new THREE.Quaternion()) {
+  return body === EARTH ? out.identity() : out.copy(sky.turns[body.id]);
+}
 
 /** The turn from the Earth's frame (ECEF) into `body`'s, now, into `out`. */
 export function turnFromEcef(body, out = new THREE.Quaternion()) {
-  return body === MOON ? out.copy(sky.moonTurn).invert() : out.identity();
+  return bodyTurn(body, out).invert();
 }
 
 /** ECEF point `p` (m) into `body`'s frame, now (in place). */
 export function ecefToBody(body, p) {
-  if (body !== MOON) return p;
-  return p.sub(sky.moon).applyQuaternion(_q.copy(sky.moonTurn).invert());
+  if (body === EARTH) return p;
+  return p.sub(bodyCentre(body)).applyQuaternion(turnFromEcef(body, _q));
 }
 
 /** `body`'s frame point `p` (m) into ECEF, now (in place). */
 export function bodyToEcef(body, p) {
-  if (body !== MOON) return p;
-  return p.applyQuaternion(sky.moonTurn).add(sky.moon);
+  if (body === EARTH) return p;
+  return p.applyQuaternion(bodyTurn(body, _q)).add(bodyCentre(body));
 }

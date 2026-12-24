@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { WGS84_A, geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.js';
-import { MOON } from './bodies.js';
 
 // Display → Tile Status: a thin outline round each tile drawn, just
 // inside its edges (so neighbours' sit side by side), lying on the ground
@@ -74,7 +73,7 @@ export function mercatorShape(groundAt) {
 }
 
 /** The shape of a Moon tile (moonGlobe.js: { bounds }), `groundAt(node, u, v)` as above; points in the Moon's frame. */
-export function moonShape(groundAt) {
+export function moonShape(MOON, groundAt) {
   const latOf = (node, v) => node.bounds.north + (node.bounds.south - node.bounds.north) * v;
   const lonOf = (node, u) => node.bounds.west + (node.bounds.east - node.bounds.west) * u;
   return {

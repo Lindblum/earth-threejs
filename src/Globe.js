@@ -322,23 +322,27 @@ export class Globe {
     const g = this.stats;
     const atEarth = this.root.visible;
     rows.push({ name: 'Earth tiles', drawn: atEarth ? g.drawn : 0, ready: g.ready, loading: atEarth ? g.loading : 0, deepest: atEarth ? g.deepest : null });
-    const m = this.moon?.stats;
-    if (m) rows.push({ name: 'Moon tiles', drawn: this.moon.active ? m.drawn : 0, ready: m.ready, loading: m.loading, deepest: this.moon.active ? m.deepest : null, extra: this.moon.active && this.moon.places ? `${this.moon.places.shown.length} markers shown` : undefined });
+    for (const w of this.worlds?.values() ?? []) {
+      const m = w.stats;
+      rows.push({ name: `${w.body.name} tiles`, drawn: w.active ? m.drawn : 0, ready: m.ready, loading: m.loading, deepest: w.active ? m.deepest : null, extra: w.active && w.places ? `${w.places.shown.length} markers shown` : undefined });
+    }
     if (this.buildings) rows.push({ name: 'Building tiles', drawn: this.buildings.stats.tiles, ...states(this.buildings.tiles.values()), extra: `${this.buildings.stats.buildings.toLocaleString()} buildings` });
     if (this.places) rows.push({ name: 'Marker tiles', drawn: null, ...states(this.places.tiles.values()), extra: `${this.places.shown.length} markers shown` });
     // (those with any, and always the ground of the body you're at)
-    const here = atEarth ? 'Earth tiles' : 'Moon tiles';
+    const here = atEarth ? 'Earth tiles' : `${[...(this.worlds?.values() ?? [])].find((w) => w.active)?.body.name} tiles`;
     return rows.filter((r) => r.name === here || r.drawn || r.ready || r.loading);
   }
 
   /** Loads finished so far, every kind of tile (each kind's own count; one let go and made again starts at 0): Stats' progress bar. */
   loadsDoneAll() {
-    return (this.loadsDone ?? 0) + (this.moon?.loadsDone ?? 0) + (this.buildings?.loadsDone ?? 0) + (this.places?.loadsDone ?? 0);
+    let worlds = 0;
+    for (const w of this.worlds?.values() ?? []) worlds += w.loadsDone ?? 0;
+    return (this.loadsDone ?? 0) + worlds + (this.buildings?.loadsDone ?? 0) + (this.places?.loadsDone ?? 0);
   }
 
-  /** What's underfoot for the controls: the Earth, or at the Moon (pose.body), the Moon's tiles (moonGlobe.js; set by Earth.jsx). */
+  /** What's underfoot for the controls: the Earth, or at another world (pose.body), its tiles (moonGlobe.js WorldGlobe: made by `worldFor`, set by Earth.jsx). */
   ground(pose) {
-    return pose.body.id === 'moon' && this.moon ? this.moon : this;
+    return pose.body.id !== 'earth' && this.worldFor ? this.worldFor(pose.body) : this;
   }
 
   /** Display → Tile Status, this frame: outlines round the ground's tiles drawn, then the building and marker tiles wanted (see tileStatus.js). */
@@ -790,7 +794,7 @@ export class Globe {
         if (bitmap) return { bitmap, iz };
         continue;
       }
-      const blob = await fetchTile(source.url(iz, node.x >> shift, node.y >> shift), signal);
+      const blob = await fetchTile(source.url(iz, node.x >> shift, node.y >> shift), signal, { corsless404: source.corsless404 });
       if (blob) return { bitmap: await createImageBitmap(blob), iz };
     }
     return null;

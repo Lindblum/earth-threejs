@@ -4,7 +4,9 @@
 //     slider), A presses, B goes back a level (at the top, closes Options), as the keys do (see menuNav, useMenuKeys in App.jsx).
 //   Options closed: the left stick flies the way you look (up and down too), the right stick
 //     turns and tilts the view; L3 (pressed) goes faster until the stick's let go, as Shift does;
-//     LT / RT zoom out / in (the world's scale: pulled further, faster), as F / R do.
+//     LT / RT zoom out / in (the world's scale: pulled further, faster), as F / R do;
+//     D-pad up / down rises and comes down (faster the higher you are; L3's boost too);
+//     R3 or Back / Share / Select (View on an Xbox pad) switches Controls → Orbit: User / Object (orbitMode).
 //     Controls → Gyro Turning: turning the pad itself turns and tilts the view too (gyro.js, gyroUse).
 // Browsers send no events for a pad's buttons: it's read each frame (DesktopControls, Earth.jsx).
 
@@ -20,7 +22,9 @@ const A = 0;
 const B = 1;
 const LT = 6;
 const RT = 7;
+const SELECT = 8; // (Back, Share, View, −: the button left of the middle)
 const L3 = 10;
+const R3 = 11;
 const START = 9;
 const UP = 12;
 const DOWN = 13;
@@ -32,6 +36,9 @@ const live = (v) => (Math.abs(v) < DEAD ? 0 : (Math.sign(v) * (Math.abs(v) - DEA
 
 /** Controls → Gyro Turning, as App.jsx last drew it: { on (and a gyro found, windowed), sensitivity }. */
 export const gyroUse = { on: false, sensitivity: 1 };
+
+/** Controls → Orbit, as App.jsx last drew it, and `toggle` (App.jsx's: R3 or Select switches it): on, Object (the right stick and right-drag spin the world round its centre); off, User (they look round, on the spot). */
+export const orbitMode = { on: false, toggle: null };
 
 const held = {}; // action → seconds held (the steps')
 let was = []; // the buttons pressed last frame
@@ -64,16 +71,28 @@ function activePad() {
 /**
  * Reads the pad for this frame (`dt` s): works the menu, and returns what moves you, or null
  * (no pad, or Options open): { move: { x (right), y (forward) }, turn: { x (right), y (up) },
- * boost (L3: faster, 0 or 1), zoom (-1 to 1: RT in, LT out) }, sticks with their dead zones taken out.
+ * boost (L3: faster, 0 or 1), zoom (-1 to 1: RT in, LT out), rise (1 up, -1 down, 0: the D-pad) }, sticks with their dead zones taken out.
  */
+/**
+ * The arrow keys whose D-pad direction the pad holds right now. A key mapper (JoyToKey, Steam Input's desktop layout)
+ * can send the D-pad as the arrow keys too: those keys are ignored while the D-pad's held, so a press doesn't also
+ * walk you (↓: back) or step the menu twice.
+ */
+const DPAD_ARROWS = [['ArrowUp', UP], ['ArrowDown', DOWN], ['ArrowLeft', LEFT], ['ArrowRight', RIGHT]];
+const dpadHeld = new Set();
+export const padHoldsArrow = (code) => dpadHeld.has(code);
+
 export function readGamepad(dt) {
   const pad = activePad();
   if (!pad) {
     was = [];
     sprint = false;
+    dpadHeld.clear();
     return null;
   }
   const pressed = pad.buttons.map((b) => b.pressed);
+  dpadHeld.clear();
+  for (const [code, i] of DPAD_ARROWS) if (pressed[i]) dpadHeld.add(code);
   const before = was;
   const down = (i) => pressed[i] && !before[i]; // (pressed this frame)
   was = pressed;
@@ -110,6 +129,7 @@ export function readGamepad(dt) {
     menuNav.act?.(dir, { release: true });
     delete held[dir];
   }
+  if (down(R3) || down(SELECT)) orbitMode.toggle?.(); // Controls → Orbit: User / Object
   const move = { x: live(lx), y: -live(ly) };
   if (down(L3)) sprint = true;
   else if (!move.x && !move.y && !pressed[L3]) sprint = false; // (the stick let go: back to the usual speed)
@@ -118,5 +138,6 @@ export function readGamepad(dt) {
     turn: { x: live(rx), y: -live(ry) },
     boost: sprint ? 1 : 0,
     zoom: (pad.buttons[RT]?.value ?? 0) - (pad.buttons[LT]?.value ?? 0),
+    rise: (pressed[UP] ? 1 : 0) - (pressed[DOWN] ? 1 : 0),
   };
 }

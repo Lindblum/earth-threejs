@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { EARTH, MOON } from './bodies.js';
+import { ringSpan } from './rings.js';
+import { BODIES, EARTH, WORLDS, bodyCentre, bodyToEcef, bodyTurn, ecefToBody, turnFromEcef } from './bodies.js';
 import { sky } from './sky.js';
 
 // Flying somewhere (Location → Search): along the great circle from where you
@@ -12,7 +13,9 @@ import { sky } from './sky.js';
 //
 // Each frame the Earth's pose is set for the point reached: the ground there
 // under the viewer, the world's scale making the viewer's height above the
-// floor that height (so the menu's scale shows it too), the heading kept. At
+// floor that height (so the menu's scale shows it too). The view keeps its
+// angle to the way you're going, turned evenly on the way to the heading to
+// land with (not held to north, which whirls round near a pole). At
 // Scale 1:1 the world stays at real size and the viewer is raised instead.
 
 const RHO = 1.42; // the curve's rise for its length (van Wijk and Nuij's ρ: √2 or so)
@@ -22,6 +25,9 @@ const PACE = 0.8; // s for a path's seeming length (view widths, and changes of 
 const SECONDS = [1.5, 8]; // shortest and longest
 const MIN_HEIGHT = 2; // m
 const SAMPLES = 2048;
+const STEPS = 512; // the flight in time: so many steps, and...
+const ROUNDED_S = 0.5; // ...its corners (from climbing to crossing, and down again) rounded over this long either way (s; a quarter of a short flight at most)
+const GROUND_EASE = 4; // per second: the ground's height, as its tiles load and as you cross it, eased into the flight's own
 const CLIMB = 6; // a change of height counts this much more than going along: climbing and coming down get their time, even on a long flight
 
 /** Smoothly from 0 to 1, still at both ends, and no jolt as it starts or stops (smootherstep). */
@@ -91,6 +97,36 @@ export class Flight {
     this.t = 0;
     this.i = 0;
     this.done = false;
+    this.course = this.rounded();
+  }
+
+  /** The flight by time, its corners rounded: { u, w } at each of STEPS + 1 even times. */
+  rounded() {
+    const half = Math.min(ROUNDED_S, this.duration / 4) / this.duration; // (of the way, in time)
+    const n = Math.max(1, Math.round((half * STEPS) / 2));
+    // (the flight itself between, still for `half` at each end: rounded, it starts and stops there exactly)
+    let u = new Float64Array(STEPS + 1);
+    let w = new Float64Array(STEPS + 1);
+    for (let i = 0; i <= STEPS; i++) {
+      const p = this.at(ease(Math.min(1, Math.max(0, (i / STEPS - half) / (1 - 2 * half)))));
+      u[i] = p.u;
+      w[i] = Math.log(p.w);
+    }
+    const mean = (a) => a.map((_, i) => {
+      let sum = 0;
+      for (let j = -n; j <= n; j++) sum += a[Math.min(STEPS, Math.max(0, i + j))];
+      return sum / (2 * n + 1);
+    });
+    for (let pass = 0; pass < 2; pass++) [u, w] = [mean(u), mean(w)];
+    return { u, w };
+  }
+
+  /** The point at time `f` (0 to 1): { u (m along), w (height, m) }. */
+  when(f) {
+    const { u, w } = this.course;
+    const i = Math.min(STEPS - 1, Math.floor(f * STEPS));
+    const g = f * STEPS - i;
+    return { u: u[i] + g * (u[i + 1] - u[i]), w: Math.exp(w[i] + g * (w[i + 1] - w[i])) };
   }
 
   /** The point `k` (0 to 1) of the way along, by how far it seems: { u (m along), w (height, m) }. */
@@ -107,22 +143,26 @@ export class Flight {
 
   /** Moves on `dt` s and sets `pose` there; `groundAt(lat, lon)`: the ground's height (m) or null. */
   step(pose, dt, groundAt) {
+    const near = 1 - Math.exp(-GROUND_EASE * dt);
     if (this.aim) {
-      // (the ground's height where you're looking, known now (its tiles loaded): the landing put again)
-      // (you land h1 over the ground where you land: the two heights, as known, put it again; it settles in a few frames)
+      // (the ground's height where you're looking, and where you land, h1 over it, as its tiles load: the landing put again, eased to it)
       const g = groundAt(this.aim.lat, this.aim.lon);
       const gl = groundAt(this.landing.lat, this.landing.lon) ?? g;
-      if (g != null && (this.aimGround == null || Math.abs(g - this.aimGround) > AIM_STEP || Math.abs(gl - this.landGround) > AIM_STEP)) {
-        this.aimGround = g;
-        this.landGround = gl;
-        const to = (this.landing = landingFor(this.aim.lat, this.aim.lon, this.heading, this.radius + gl + this.h1, this.aim.down, this.radius + g));
-        this.to = toUnit(to.lat, to.lon);
-        this.angle = Math.acos(Math.min(1, Math.max(-1, dot(this.from, this.to))));
+      if (g != null) {
+        this.aimGround ??= this.aim.ground ?? 0;
+        this.landGround ??= this.aim.ground ?? 0;
+        if (Math.abs(g - this.aimGround) > AIM_STEP || Math.abs(gl - this.landGround) > AIM_STEP) {
+          this.aimGround += (g - this.aimGround) * near;
+          this.landGround += (gl - this.landGround) * near;
+          const to = (this.landing = landingFor(this.aim.lat, this.aim.lon, this.heading, this.radius + this.landGround + this.h1, this.aim.down, this.radius + this.aimGround));
+          this.to = toUnit(to.lat, to.lon);
+          this.angle = Math.acos(Math.min(1, Math.max(-1, dot(this.from, this.to))));
+        }
       }
     }
     this.t = Math.min(this.duration, this.t + dt);
     const k = ease(this.t / this.duration);
-    const { u, w } = k >= 1 ? { u: this.u1, w: this.w[SAMPLES] } : this.at(k);
+    const { u, w } = k >= 1 ? { u: this.u1, w: this.w[SAMPLES] } : this.when(this.t / this.duration);
     const f = this.u1 > 0 ? Math.min(1, Math.max(0, u / this.u1)) : 1;
     const { lat, lon } = slerp(this.from, this.to, this.angle, f);
     const height = Math.max(MIN_HEIGHT, w);
@@ -131,12 +171,34 @@ export class Flight {
       this.pitch0 ??= pose.pitch;
       pose.pitch = this.pitch0 + (this.pitch - this.pitch0) * k;
     }
-    const heading = this.heading1 == null ? this.heading : this.heading + angleBetween(this.heading, this.heading1) * k;
-    const ground = groundAt(lat, lon) ?? 0;
-    pose.setLocation(lat, lon, heading, pose.anchor.set(pose.head.x, 0, pose.head.z), ground);
+    const ground = groundAt(lat, lon);
+    this.ground = this.ground == null || ground == null ? (ground ?? this.ground) : this.ground + (ground - this.ground) * near;
+    pose.setLocation(lat, lon, this.headingAt(f, lat, lon, k), pose.anchor.set(pose.head.x, 0, pose.head.z), this.ground ?? 0);
     if (pose.realScale) pose.liftTo(height); // (Scale 1:1: the world kept at real size, you raised over it)
     if (k >= 1) this.done = true;
   }
+
+  /** The heading at (lat, lon), `f` of the way along: its angle to the path as it was at the start, turned evenly (`k`) to the landing's. */
+  headingAt(f, lat, lon, k) {
+    const end = this.heading1 ?? this.heading;
+    if (k >= 1) return end;
+    if (this.angle < 1e-6) return this.heading + angleBetween(this.heading, end) * k;
+    const start = slerp(this.from, this.to, this.angle, 0);
+    const stop = slerp(this.from, this.to, this.angle, 1);
+    const a0 = this.heading - bearingAt(this.from, this.to, start.lat, start.lon);
+    const a1 = end - bearingAt(this.from, this.to, stop.lat, stop.lon);
+    return bearingAt(this.from, this.to, lat, lon) + a0 + angleBetween(a0, a1) * k;
+  }
+}
+
+/** The way the great circle from a to b (unit vectors) goes at its point (lat, lon), clockwise from north (rad). */
+function bearingAt(a, b, lat, lon) {
+  const n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const p = toUnit(lat, lon);
+  const t = [n[1] * p[2] - n[2] * p[1], n[2] * p[0] - n[0] * p[2], n[0] * p[1] - n[1] * p[0]];
+  const east = -Math.sin(lon) * t[0] + Math.cos(lon) * t[1];
+  const north = -Math.sin(lat) * Math.cos(lon) * t[0] - Math.sin(lat) * Math.sin(lon) * t[1] + Math.cos(lat) * t[2];
+  return Math.atan2(east, north);
 }
 
 /** Van Wijk and Nuij's optimal path from (0, w0) to (u1, w1): a function of f (0 to 1 along its length) to { u, w }. */
@@ -183,24 +245,37 @@ function slerp(a, b, angle, f) {
   return { lat: Math.asin(Math.max(-1, Math.min(1, p[2]))), lon: Math.atan2(p[1], p[0]) };
 }
 
-// Flying between the Earth and the Moon (a double-click on the other, see
-// Earth.jsx): up from where you are, swinging round to the side facing the
-// other body as you climb; across, turned to look at it; and down to
-// LAND_HEIGHT over the point double-clicked, level, looking ahead and down
-// at it. The path's two halves are each about one body: up from home (its
-// height growing exponentially), and down to the target; they meet half way
-// between them. Your home body (pose.body) changes there.
+// Flying between worlds, the Earth, the Moon or another (a click on one in
+// the sky, see Earth.jsx; Location → World, Search): up from where you are,
+// swinging round toward the other body as you climb; across; and down to
+// LAND_HEIGHT over the point clicked, level, looking ahead and down at it.
+//
+// One path all the way, with no joins to feel. The heights above the two
+// bodies are a and b, a + b the way between them: ln(a / b) goes evenly from
+// the start's to the landing's, so the height grows by the same share each
+// moment as you leave, and shrinks so as you come. How far you've swung round
+// a body goes by how high over it you are (never racing over the ground low
+// down). The path about home passes into the one about the target around the
+// middle, where they're all but the same.
+//
+// The view turns once: to the place you're going, which then stays in the
+// middle of it all the way down. It isn't rolled on the way more than the
+// path itself asks: the heading you land with is the one it comes to.
 //
 // Each frame the pose is set outright (Earth.jsx then leaves it be: `free`),
-// from where the eye is (ECEF, the Earth's frame) and how the Earth's frame
-// is turned into the world (Q), so the eye stays where the viewer is. Q
-// eases from the start's to the landing's, turned on the way to look at the
-// target; the world's scale makes the height above the nearer body the
-// eye's height above the floor (at Scale 1:1, real size throughout).
+// from where the eye is (ECEF, the Earth's frame) and how the camera's turned
+// there. Your home body (pose.body) changes as the target becomes the nearer;
+// the world's scale makes the height above it the eye's height above the
+// floor (at Scale 1:1, real size throughout).
 
-const BODY_SECONDS = 7;
+const BODY_SECONDS = [5, 13]; // the shortest flight and the longest...
+const BODY_PACE = [3.5, 0.22]; // ...: this long, and this much for each time the height grows or shrinks by e
 const LAND_HEIGHT = 0.12; // the landing's height, of the body's radius (the Moon: 208 km; the Earth: 765 km)
-const SWING = 0.7; // the share of each half over which the path swings round the body (up from it, or down to it)
+const SWING_HEIGHT = 0.6; // of the body's radius: half swung round it at this height
+const FACE_BY = 0.6; // the view's on the place you're going by this share of the time
+const TURN_PACE = [2, 40]; // a flight takes at least so long (s), and this many degrees of turning a second besides
+const KNOTS = 160; // the view's turn worked out at so many points along the path, ahead
+const ROLL_TRIES = 4; // the landing's heading put so often, so the view comes to it unrolled
 
 const _qa = new THREE.Quaternion();
 const _qb = new THREE.Quaternion();
@@ -256,6 +331,10 @@ function slerpDir(a, b, f, out) {
   return out.copy(a).applyQuaternion(_qc.setFromAxisAngle(axis, angle * f));
 }
 
+const X = new THREE.Vector3(1, 0, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+const { smoothstep, smootherstep } = THREE.MathUtils;
+
 export class BodyFlight {
   /**
    * From where `pose` is to `target` (a body: bodies.js), over its point
@@ -270,34 +349,57 @@ export class BodyFlight {
     this.head = pose.head.clone();
     this.eyeY = Math.max(0.3, pose.head.y);
     this.realScale = pose.realScale;
-    this.pitch0 = pose.pitch;
-    this.pitch1 = xr ? pose.pitch : startPitch;
-    // the start: the eye (ECEF) and the Earth's frame's turn into the world
+    this.pitch0 = xr ? startPitch : pose.pitch; // (in XR, a camera looking down as the window's does stands in for the head: see pitchAt)
+    this.pitch1 = startPitch;
+    // the start: the eye (ECEF), the camera's turn there, and its height
     this.E0 = this.toEcef(this.home, pose.toEcef(this.head, new THREE.Vector3()));
-    this.Q0 = pose.ecefTurn(new THREE.Quaternion());
-    const homeGeo = this.home.toGeodetic(...pose.toEcef(this.head, _va).toArray());
-    this.h0 = Math.max(1, homeGeo.h);
-    // the landing: over the point, LAND_HEIGHT up, a little short of it (so looking ahead and down, it's in the middle), the heading kept
+    this.C0 = cameraIn(pose.ecefTurn(new THREE.Quaternion()), this.pitch0);
+    this.F0 = forwardOf(this.C0, new THREE.Vector3());
+    this.h0 = Math.max(1, this.home.toGeodetic(...pose.toEcef(this.head, _va).toArray()).h);
+    this.r0 = this.E0.distanceTo(bodyCentre(this.home)) - this.h0; // (home's radius there)
+    // the landing: over the point, LAND_HEIGHT up, a little short of it (so looking ahead and down, it's in the middle)
     this.heading = pose.heading;
     this.h1 = LAND_HEIGHT * target.radius;
     this.s1 = this.realScale ? pose.scale : this.eyeY / this.h1;
     this.aim = { lat, lon, down: -startPitch };
-    this.aimGround = null;
+    this.aimGround = 0;
     this.landAt(0, pose);
-    // the halves' lengths, as doublings of height (so the pace seems even)
-    const D = this.centre(target, _va).distanceTo(this.centre(this.home, _vb));
-    this.hMidHome = Math.max(this.h0 * 1.01, D / 2 - this.home.radius);
-    this.hMidTarget = Math.max(this.h1 * 1.01, D / 2 - target.radius);
-    this.LA = Math.log(this.hMidHome / this.h0);
-    this.LB = Math.log(this.hMidTarget / this.h1);
-    this.duration = BODY_SECONDS;
+    // the heights' course (see the top): q = a / b, from the start's to the landing's
+    const D = bodyCentre(target).distanceTo(bodyCentre(this.home));
+    const between = Math.max(1, D - this.home.radius - target.radius);
+    const q0 = this.h0 < between / 2 ? this.h0 / (between - this.h0) : 1;
+    const q1 = this.h1 < between / 2 ? (between - this.h1) / this.h1 : 1.001;
+    this.between = between;
+    // (beginning, or landing, further out than half way: so much more, dying away along the way)
+    this.over0 = (this.h0 - (between * q0) / (1 + q0)) * (1 + q0);
+    this.over1 = (this.h1 - between / (1 + q1)) * (1 + 1 / q1);
+    this.lnq0 = Math.log(q0);
+    this.lnq1 = Math.log(q1);
+    this.span = this.lnq1 - this.lnq0;
+    this.duration = THREE.MathUtils.clamp(BODY_PACE[0] + BODY_PACE[1] * this.span, BODY_SECONDS[0], BODY_SECONDS[1]);
+    // the heading to land with: the one the view comes to, unrolled
+    let best = { heading: this.heading, roll: this.plan() };
+    let heading = this.heading;
+    let roll = best.roll;
+    for (let i = 0; i < ROLL_TRIES && Math.abs(roll) > 0.02; i++) {
+      this.heading = heading = heading - roll;
+      this.landAt(0, pose);
+      roll = this.plan();
+      if (Math.abs(roll) < Math.abs(best.roll)) best = { heading, roll };
+    }
+    if (this.heading !== best.heading) {
+      this.heading = best.heading;
+      this.landAt(0, pose);
+      this.plan();
+    }
+    this.duration = Math.max(this.duration, TURN_PACE[0] + (this.turned * 180) / Math.PI / TURN_PACE[1]);
     this.t = 0;
     this.done = false;
   }
 
   /**
    * The landing put short of the place aimed at, the ground there `ground` m up (the line of sight
-   * meets it further off where it's low): `land`, and its eye and turn (E1, Q1), from a pose put there.
+   * meets it further off where it's low): `land`, its eye (E1) and its camera's turn (C1), from a pose put there.
    */
   landAt(ground, pose) {
     const target = this.target;
@@ -306,45 +408,83 @@ export class BodyFlight {
     const end = Object.create(Object.getPrototypeOf(pose));
     Object.assign(end, { body: target, p: new THREE.Vector3(), q: new THREE.Quaternion(), anchor: new THREE.Vector3(), matrix: new THREE.Matrix4(), inverse: new THREE.Matrix4(), scale: this.s1, realScale: this.realScale });
     end.setLocation(this.land.lat, this.land.lon, this.heading, new THREE.Vector3(this.head.x, this.head.y - this.h1 * this.s1, this.head.z), 0);
-    this.E1 = this.toEcef(target, end.toEcef(this.head, new THREE.Vector3()));
-    this.Q1 = end.ecefTurn(new THREE.Quaternion());
+    // (the eye kept in the target's frame, which turns and moves on meanwhile)
+    this.land1 = end.toEcef(this.head, new THREE.Vector3());
+    this.r1 = this.land1.length() - this.h1;
+    this.C1 = cameraIn(end.ecefTurn(new THREE.Quaternion()), this.pitch1);
+    this.F1 = forwardOf(this.C1, new THREE.Vector3());
+    const [x, y, z] = target.toCartesian(this.aim.lat, this.aim.lon, ground, [0, 0, 0]);
+    this.aimAt = new THREE.Vector3(x, y, z);
   }
 
-  /** A body's centre (ECEF, now), into `out`. */
-  centre(body, out) {
-    return body === MOON ? out.copy(sky.moon) : out.set(0, 0, 0);
-  }
-
-  /** The eye at `k` (0 to 1, eased) along: { E (ECEF), near (the body it's nearer), h (m above it) }. */
+  /** The eye at `k` (0 to 1, eased) along, into `E` (ECEF): { a, b } (its heights, m, over home's and the target's courses). */
   eyeAt(k, E) {
-    const x = k * (this.LA + this.LB);
-    const homeC = this.centre(this.home, _va);
-    const targetC = this.centre(this.target, _vb);
-    const toTarget = new THREE.Vector3().subVectors(targetC, homeC).normalize();
-    if (x < this.LA) {
-      const s = x / this.LA;
-      const h = this.h0 * Math.exp(x);
-      const u0 = new THREE.Vector3().subVectors(this.E0, homeC).normalize();
-      const f = THREE.MathUtils.smootherstep(s, 0, SWING);
-      slerpDir(u0, toTarget, f, E).multiplyScalar(this.home.radius + h).add(homeC);
-      return { near: this.home, h };
+    const homeC = bodyCentre(this.home);
+    const targetC = bodyCentre(this.target);
+    const across = new THREE.Vector3().subVectors(targetC, homeC).normalize();
+    const q = Math.exp(this.lnq0 + this.span * k);
+    const a = (this.between * q + this.over0) / (1 + q);
+    const b = (this.between + this.over1 * q) / (1 + q);
+    // up from home, and down to the target: each swung from (to) its own end as its height goes
+    const swung = (h, h0, radius) => {
+      const y = Math.max(0, h - h0) / (SWING_HEIGHT * radius);
+      return y / (1 + y);
+    };
+    const up = slerpDir(_va.subVectors(this.E0, homeC).normalize(), across, swung(a, this.h0, this.home.radius), new THREE.Vector3());
+    E.copy(up).multiplyScalar(this.r0 + a).add(homeC);
+    const landing = this.toEcef(this.target, _va.copy(this.land1)).sub(targetC).normalize();
+    const down = slerpDir(landing, across.negate(), swung(b, this.h1, this.target.radius), new THREE.Vector3());
+    down.multiplyScalar(this.r1 + b).add(targetC);
+    // (each by its square of the heights' share: what one course is off the other's never shows against the height)
+    const share = (r) => (r * r) / (1 + r * r);
+    const [w0, w1] = [share(Math.exp(this.lnq0)), share(Math.exp(this.lnq1))];
+    E.lerp(down, w1 - w0 > 1e-3 ? THREE.MathUtils.clamp((share(q) - w0) / (w1 - w0), 0, 1) : k);
+    return { a, b };
+  }
+
+  /** The way the camera looks from eye `E`, `t` (0 to 1) of the time gone, into `out` (ECEF, a unit vector): turned from the start's to the place you're going, and kept on it. */
+  forwardAt(t, E, out) {
+    const to = this.toEcef(this.target, new THREE.Vector3().copy(this.aimAt)).sub(E).normalize();
+    slerpDir(this.F0, to, smoothstep(t, 0, FACE_BY), out);
+    return slerpDir(_va.copy(out), this.F1, smootherstep(t, 0.7, 1), out); // (the landing's own, exactly, at the end)
+  }
+
+  /**
+   * The camera's turn worked out along the whole path (`turns`), carried along as it looks round, never rolled about its
+   * own line of sight. Returns the roll left between it and the landing's (rad), `roll`, spread over the way (see step).
+   */
+  plan() {
+    const E = new THREE.Vector3();
+    const was = this.F0.clone();
+    const now = new THREE.Vector3();
+    this.turns = [this.C0.clone()]; // (at even times)
+    this.turned = 0; // rad, in all
+    for (let i = 1; i <= KNOTS; i++) {
+      this.eyeAt(ease(i / KNOTS), E);
+      this.forwardAt(i / KNOTS, E, now);
+      this.turns.push(this.turns[i - 1].clone().premultiply(_qa.setFromUnitVectors(was, now)).normalize());
+      this.turned += was.angleTo(now);
+      was.copy(now);
     }
-    const s = (x - this.LA) / this.LB;
-    const h = this.hMidTarget * Math.exp(-(x - this.LA));
-    const u1 = new THREE.Vector3().subVectors(this.E1, targetC).normalize();
-    const f = THREE.MathUtils.smootherstep(s, 1 - SWING, 1);
-    slerpDir(toTarget.negate(), u1, f, E).multiplyScalar(this.target.radius + h).add(targetC);
-    return { near: this.target, h };
+    const left = this.turns[KNOTS].clone().invert().multiply(this.C1);
+    this.roll = angleBetween(0, 2 * Math.atan2(left.z, left.w));
+    return this.roll;
+  }
+
+  /** The window's pitch at `k` along. In XR, how far below straight ahead of you the place you're going is: as landing, but ahead on the way. */
+  pitchAt(k) {
+    if (this.xr) return this.pitch1 * (1 - smootherstep(k, 0, 0.35) * (1 - smootherstep(k, 0.6, 1)));
+    return THREE.MathUtils.lerp(this.pitch0, this.pitch1, k);
   }
 
   /** Moves on `dt` s and sets `pose` there; `groundAt(lat, lon)`: the ground's height (m) or null, on the body you're at. */
   step(pose, dt, groundAt) {
     if (pose.body === this.target) {
-      // (at the target now: the ground's height where you'll look, once known, puts the landing again)
+      // (at the target now: the ground's height where you'll look, once known, puts the landing again, eased to it)
       const g = groundAt(this.aim.lat, this.aim.lon);
-      if (g != null && (this.aimGround == null || Math.abs(g - this.aimGround) > AIM_STEP)) {
-        this.aimGround = g;
-        this.landAt(g, pose);
+      if (g != null && Math.abs(g - this.aimGround) > AIM_STEP) {
+        this.aimGround += (g - this.aimGround) * (1 - Math.exp(-GROUND_EASE * dt));
+        this.landAt(this.aimGround, pose);
       }
     }
     this.t = Math.min(this.duration, this.t + dt);
@@ -353,7 +493,7 @@ export class BodyFlight {
       // there: the landing pose, level, as any place's
       pose.body = this.target;
       pose.scale = this.s1;
-      pose.pitch = this.pitch1;
+      if (!this.xr) pose.pitch = this.pitch1;
       const g = groundAt(this.land.lat, this.land.lon) ?? 0;
       pose.setLocation(this.land.lat, this.land.lon, this.heading, pose.anchor.set(this.head.x, 0, this.head.z), g);
       pose.liftTo(this.h1 - g);
@@ -361,17 +501,20 @@ export class BodyFlight {
       return;
     }
     const E = new THREE.Vector3();
-    const { near, h } = this.eyeAt(k, E);
-    pose.pitch = THREE.MathUtils.lerp(this.pitch0, this.pitch1, k);
-    // the turn: eased from the start's to the landing's, turned on the way to look at the target (most of the way, easing in and out)
-    const Q = _qa.copy(this.Q0).slerp(this.Q1, THREE.MathUtils.smootherstep(k, 0.1, 0.95));
-    const look = THREE.MathUtils.smootherstep(k, 0, 0.2) * (1 - THREE.MathUtils.smootherstep(k, 0.75, 1));
-    if (look > 0) {
-      const d = this.centre(this.target, _va).sub(E).normalize().applyQuaternion(Q); // (world)
-      const forward = _vb.set(0, this.xr ? 0 : Math.sin(pose.pitch), this.xr ? -1 : -Math.cos(pose.pitch));
-      Q.premultiply(_qb.identity().slerp(_qc.setFromUnitVectors(d, forward), look));
-    }
+    const { a, b } = this.eyeAt(k, E);
+    // the camera's turn there: as planned, rolled its share, and put exactly on the way it looks (the bodies have moved a little since)
+    const time = this.t / this.duration;
+    const at = Math.min(KNOTS - 1, Math.floor(time * KNOTS));
+    const C = this.turns[at].clone().slerp(this.turns[at + 1], time * KNOTS - at);
+    C.multiply(_qa.setFromAxisAngle(Z, this.roll * smootherstep(time, 0, 1)));
+    const forward = this.forwardAt(time, E, new THREE.Vector3());
+    C.premultiply(_qa.setFromUnitVectors(forwardOf(C, _va), forward));
+    const pitch = this.pitchAt(k);
+    if (!this.xr) pose.pitch = pitch;
+    const Q = _qa.setFromAxisAngle(X, pitch).multiply(C.invert()); // (the Earth's frame into the world: the camera stands tilted there)
     // the pose: home the nearer body; its point beneath the eye at the anchor
+    const near = b < a ? this.target : this.home;
+    const h = Math.min(a, b);
     pose.body = near;
     const s = this.realScale ? pose.scale : this.eyeY / h;
     pose.scale = s;
@@ -383,7 +526,7 @@ export class BodyFlight {
     pose.height = 0;
     // q: the body's frame into the world (Q is the Earth's: ECEF)
     pose.q.copy(Q);
-    if (near === MOON) pose.q.multiply(sky.moonTurn);
+    if (near !== EARTH) pose.q.multiply(bodyTurn(near, _qb));
     // the anchor: the eye's place at the head
     pose.anchor.copy(pose.p).sub(eyeHome).applyQuaternion(pose.q).multiplyScalar(s).add(this.head);
     pose.update();
@@ -397,51 +540,94 @@ export class BodyFlight {
 
   /** ECEF point `p` into `body`'s frame (in place). */
   toBody(body, p) {
-    if (body !== MOON) return p;
-    return p.sub(sky.moon).applyQuaternion(_qc.copy(sky.moonTurn).invert());
+    return ecefToBody(body, p);
   }
 
   /** `body`'s frame point `p` into ECEF (in place). */
   toEcef(body, p) {
-    if (body !== MOON) return p;
-    return p.applyQuaternion(sky.moonTurn).add(sky.moon);
+    return bodyToEcef(body, p);
   }
 }
 
+/** The camera's turn in the Earth's frame, tilted by `pitch` in the world that turn `Q` (the Earth's frame into it) gives. */
+const cameraIn = (Q, pitch) => Q.invert().multiply(_qb.setFromAxisAngle(X, pitch));
+/** The way a camera turned by `C` looks, into `out`. */
+const forwardOf = (C, out) => out.set(0, 0, -1).applyQuaternion(C);
+
+const MOON_APART = Math.PI / 180; // (as SkyLayer.jsx MOON_NAME_APART)
+
 /**
- * The other body (the Moon from the Earth, the Earth from the Moon) under
- * world ray `ray`, for a double-click or double press: { target, lat, lon }
- * (rad, on it), or null. It counts within the body's disc, or a degree of it
- * when it's small; not where the body you're at is in front.
+ * Another world (bodies.js WORLDS: one you can go to) under world ray `ray`, for a click, tap or
+ * trigger press: { target, lat, lon } (rad, on it), or null. Each counts within its disc, or a degree
+ * of it when it's small (a dot in the sky); the one the ray's most within, the nearer if it's in two
+ * (a moon in front of its planet's disc); not where the body you're at is in front. A planet's rings
+ * count as it. A moon close by its planet in the sky (MOON_APART: from another planet they're one dot,
+ * the moon's name hidden) gives way to it, unless you're in that planet's family.
  */
 export function bodyUnderRay(pose, ray) {
   const home = pose.body;
-  const target = home === MOON ? EARTH : MOON;
-  // the ray in ECEF (the Earth's frame), then in the target's
-  const o = toEcefFrom(home, pose.toEcef(ray.origin, new THREE.Vector3()));
-  const tip = toEcefFrom(home, pose.toEcef(_va.copy(ray.origin).add(ray.direction), new THREE.Vector3()));
+  // the ray in ECEF (the Earth's frame)
+  const o = bodyToEcef(home, pose.toEcef(ray.origin, new THREE.Vector3()));
+  const tip = bodyToEcef(home, pose.toEcef(_va.copy(ray.origin).add(ray.direction), new THREE.Vector3()));
   const d = tip.sub(o).normalize();
-  const homeC = home === MOON ? sky.moon.clone() : new THREE.Vector3();
-  const targetC = target === MOON ? sky.moon.clone() : new THREE.Vector3();
-  const rel = targetC.clone().sub(o);
-  const distance = rel.length();
-  const angle = Math.acos(THREE.MathUtils.clamp(rel.dot(d) / distance, -1, 1));
-  const radius = Math.asin(Math.min(1, target.radius / distance));
-  if (angle > Math.max(radius, DEG)) return null;
-  // (the body you're at, in front of it)
-  const h = homeC.clone().sub(o);
+  const h = _vb.copy(bodyCentre(home)).sub(o);
   const th = h.dot(d);
-  if (th > 0 && th < distance && h.lengthSq() - th * th < home.radius * home.radius) return null;
+  const homeBlocks = th > 0 && h.lengthSq() - th * th < home.radius * home.radius; // (the ray meets the body you're at, this far: th)
+  let best = null;
+  for (const target of WORLDS) {
+    if (target === home) continue;
+    const rel = bodyCentre(target).clone().sub(o);
+    const distance = rel.length();
+    const angle = Math.acos(THREE.MathUtils.clamp(rel.dot(d) / distance, -1, 1));
+    const radius = Math.asin(Math.min(1, target.radius / distance));
+    const onRings = overRings(target, o, d);
+    if (angle > Math.max(radius, DEG) && !onRings) continue;
+    const planet = target.parent && BODIES[target.parent];
+    if (planet && home !== planet && home.parent !== target.parent && bodyCentre(planet).clone().sub(o).angleTo(rel) < MOON_APART) continue;
+    if (homeBlocks && th < distance) continue; // (the body you're at, in front of it)
+    const score = onRings ? Math.min(angle - radius, -1e-9) : angle - radius; // (below 0: on its disc)
+    if (best && !(score < 0 && best.score < 0 ? distance < best.distance : score < best.score)) continue;
+    best = { target, rel, distance, score };
+  }
+  if (!best) return null;
+  const { target, rel } = best;
   // the point: where the ray meets it, or its edge nearest the ray
   const t = rel.dot(d);
   const miss = rel.lengthSq() - t * t;
   const r2 = target.radius * target.radius;
   const point = miss < r2 ? o.clone().addScaledVector(d, t - Math.sqrt(r2 - miss)) : o.clone().addScaledVector(d, t);
-  point.sub(targetC);
-  if (target === MOON) point.applyQuaternion(_qc.copy(sky.moonTurn).invert());
+  ecefToBody(target, point);
   const geo = target.toGeodetic(point.x, point.y, point.z);
   return { target, lat: geo.lat, lon: geo.lon };
 }
 
+/** Whether the ray from `o` along unit `d` (ECEF) crosses `target`'s rings. */
+function overRings(target, o, d) {
+  const span = ringSpan(target.id);
+  if (!span) return false;
+  const turn = turnFromEcef(target, _qa);
+  const from = _vc.copy(o).sub(bodyCentre(target)).applyQuaternion(turn);
+  const way = new THREE.Vector3().copy(d).applyQuaternion(turn);
+  const t = -from.z / way.z;
+  if (!(t > 0)) return false;
+  const r = Math.hypot(from.x + t * way.x, from.y + t * way.y);
+  return r > span[0] && r < span[1];
+}
+
+/**
+ * Where to come down on world `target`, flying from where `pose` is (Location → World): halfway between the point
+ * facing you and the point under the Sun, so it's on the side you see and in daylight (a crescent's middle, not its
+ * dark edge): { lat, lon } (rad).
+ */
+export function facingPoint(pose, target) {
+  const centre = bodyCentre(target);
+  const toYou = bodyToEcef(pose.body, pose.toEcef(pose.head, new THREE.Vector3())).sub(centre).normalize();
+  const toSun = new THREE.Vector3().copy(sky.sunAt).sub(centre).normalize();
+  const aim = toYou.add(toSun);
+  if (aim.lengthSq() < 1e-6) aim.copy(toSun); // (the Sun straight behind it: its day side, then)
+  const point = ecefToBody(target, aim.normalize().multiplyScalar(target.radius).add(centre));
+  const geo = target.toGeodetic(point.x, point.y, point.z);
+  return { lat: geo.lat, lon: geo.lon };
+}
+
 const DEG = Math.PI / 180;
-const toEcefFrom = (body, p) => (body === MOON ? p.applyQuaternion(sky.moonTurn).add(sky.moon) : p);

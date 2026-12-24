@@ -11,7 +11,7 @@ Tap twice: dock / undock
 Tap 3 times: menus here`;
 const TRIGGER = `Point and press a menu
 Pull while moving: faster
-Twice at the Moon / Earth: fly there`;
+At a world in the sky, pressed and let go: fly there`;
 export const XR_CONTROLS = {
   left: {
     'xr-standard-trigger': TRIGGER,
@@ -42,9 +42,9 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\nDouble-click the Moon / Earth:\nfly there\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
-      middle: 'Drag: look round, on the spot',
-      right: 'Drag: swing round the point\n(across: turn; up / down: tilt)',
+      left: 'Drag: move over the Earth\n(on the sky: turn the view)\nClick a world in the sky:\nfly there\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
+      middle: 'Drag: move over the Earth\n(on the sky: turn the view)',
+      right: 'Drag: look round, on the spot\nShift + drag: spin the world\nround its centre',
       wheel: 'Scale, about the mouse',
     },
     keys: [
@@ -60,8 +60,7 @@ export const CONTROLS = {
     ],
   },
   touch: {
-    tap: "Tap, Tile Status on: a tile's finer tiles asked for again",
-    doubleTap: 'Double tap the Moon / Earth: fly there',
+    tap: "Tap a world in the sky: fly there\nTile Status on, a tile: its finer tiles asked for again",
     drag: 'Drag: move over the Earth',
     pinch: 'Pinch: scale, about the fingers',
     twist: 'Twist: turn',
@@ -73,10 +72,13 @@ export const CONTROLS = {
 (look down: come down)`,
     L3: 'Faster (till let go)',
     R: 'Turn; up / down: tilt',
+    R3: 'Orbit: User / Object',
+    view: 'Orbit: User / Object',
     LT: 'Zoom out',
     RT: 'Zoom in',
     start: 'Options',
-    dpad: `In Options: step;
+    dpad: `↑ / ↓: rise / sink
+In Options: step;
 ← / →: set a slider`,
     A: 'In Options: press',
     B: 'In Options: back a level / close',
@@ -84,17 +86,31 @@ export const CONTROLS = {
   xr: XR_CONTROLS,
 };
 
-/** The controls at Display → Scale: 1:1 (the world kept at real size: what scaled moves you instead), else CONTROLS. */
-export function controlsFor(realScale) {
-  if (!realScale) return CONTROLS;
-  const { mk, touch } = CONTROLS;
+/** Controls → Orbit: Object: the right button and the right stick spin the world round its centre; Shift + right-drag looks round. */
+const ORBIT_OBJECT = {
+  right: 'Drag: spin the world\nround its centre\nShift + drag: look round, on the spot',
+  R: 'Go round the world\n(it spins round its centre)',
+};
+
+/**
+ * The controls at Display → Scale: 1:1 (`realScale`: the world kept at real size, what scaled moves you instead) and
+ * Controls → Orbit: Object (`orbitObject`), else CONTROLS.
+ */
+export function controlsFor(realScale, orbitObject = false) {
+  if (!realScale && !orbitObject) return CONTROLS;
+  const { mk, touch, pad } = CONTROLS;
   return {
     ...CONTROLS,
-    touch: { ...touch, pinch: 'Pinch: toward / away from the fingers' },
+    touch: realScale ? { ...touch, pinch: 'Pinch: toward / away from the fingers' } : touch,
+    pad: orbitObject ? { ...pad, R: ORBIT_OBJECT.R } : pad,
     mk: {
-      mouse: { ...mk.mouse, wheel: `Toward / away from the ground
-in the middle of the view` },
-      keys: mk.keys.map((k) => (k.action === 'Scale up / down' ? { ...k, action: 'Toward / away from the middle' } : k)),
+      mouse: {
+        ...mk.mouse,
+        ...(orbitObject && { right: ORBIT_OBJECT.right }),
+        ...(realScale && { wheel: `Toward / away from the ground
+in the middle of the view` }),
+      },
+      keys: realScale ? mk.keys.map((k) => (k.action === 'Scale up / down' ? { ...k, action: 'Toward / away from the middle' } : k)) : mk.keys,
     },
   };
 }

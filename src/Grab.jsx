@@ -71,7 +71,7 @@ const DOCK_GAP = 0.008; // m between docked panels
 const DOCK_SCALE = 0.5; // docked, the panels are half their free size
 const DOCK_REACH = 0.12; // m: a held panel let go this near the other controller docks there
 const TOUCH_REACH = 0.03; // m: a grip this near a panel's face takes it
-const DOUBLE_PRESS_S = 0.4; // a trigger pressed twice within this, pointing at the Moon or the Earth: flown there (see flight.js BodyFlight)
+const PRESS_S = 0.4; // a trigger pressed and let go within this, pointing at a world in the sky (the Moon, the Earth, a planet…): flown there (see flight.js BodyFlight); held longer, it's for going faster
 const GRIP_TAP_S = 0.3; // a grip pressed no longer than this is a tap...
 const GRIP_DOUBLE_TAP_S = 0.35; // ...and pressed again within this, a double tap (once more: a triple tap)
 const FLY_S = 0.4; // a panel docked from afar flies there
@@ -145,7 +145,7 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
   const docks = useRef(Object.fromEntries(Object.entries(FIRST_DOCK).map(([key, hand]) => [key, { dock: hand }])));
   const taps = useRef({});
   const pressed = useRef({});
-  const triggerAt = useRef({}); // hand -> when its trigger was last pressed (s: a double press flies to the other body)
+  const triggerAt = useRef({}); // hand -> when its trigger went down on another world in the sky (s: let go soon, it flies there)
   const raycaster = useMemo(() => new THREE.Raycaster(), []);
   const homePose = useMemo(
     () => ({ position: new THREE.Vector3(...home.position), quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(...home.rotation)) }),
@@ -457,15 +457,18 @@ export function useControllers({ origin, pose, onScale, panels, probes, home, ho
       }
       focus.current[hand] = { key: lit.key, id: lit.id };
     }
-    // a trigger pressed twice (within DOUBLE_PRESS_S), its ray on the Moon (from the Earth) or the Earth (from the Moon), not on a panel: flown there
+    // a trigger pressed and let go (within PRESS_S), its ray on another world in the sky (flight.js bodyUnderRay), not on a panel: flown there
     for (const hand of HANDS) {
       const c = controllers[hand];
-      if (!c || !pressedNow(hand, 'trigger') || pointing[hand] || busy[hand]) continue;
-      const last = triggerAt.current[hand] ?? -Infinity;
-      triggerAt.current[hand] = now;
-      if (now - last > DOUBLE_PRESS_S) continue;
-      triggerAt.current[hand] = -Infinity;
-      const hit = bodyUnderRay(pose, c.ray);
+      if (!c || pointing[hand] || busy[hand] || pose.flight) {
+        triggerAt.current[hand] = null;
+        continue;
+      }
+      if (pressedNow(hand, 'trigger')) triggerAt.current[hand] = bodyUnderRay(pose, c.ray) ? now : null;
+      if (c.trigger || triggerAt.current[hand] == null) continue;
+      const quick = now - triggerAt.current[hand] < PRESS_S;
+      triggerAt.current[hand] = null;
+      const hit = quick && bodyUnderRay(pose, c.ray);
       if (hit) {
         pose.flight = new BodyFlight(pose, hit.target, hit.lat, hit.lon, true, START_PITCH);
         buzz(hand, PULSE.grab);

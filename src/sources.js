@@ -33,12 +33,13 @@ export function formatDate(date) {
 const ESRI_CREDIT = 'Esri, Vantor, Earthstar Geographics, and the GIS User Community';
 
 export const IMAGERY = {
-  esri: { label: 'Esri Satellite', group: 'photo', url: esri('World_Imagery'), maxZoom: 19, credit: `Imagery © ${ESRI_CREDIT}`, citations: 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/4' },
+  esri: { label: 'Esri Satellite', group: 'photo', url: esri('World_Imagery'), maxZoom: 19, corsless404: true, credit: `Imagery © ${ESRI_CREDIT}`, citations: 'https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/4' },
   clarity: {
     label: 'Esri Clarity',
     group: 'photo',
     url: (z, x, y) => `https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}?blankTile=false`,
     maxZoom: 19,
+    corsless404: true, // (its 404s have no CORS header: see tileCache.js)
     credit: `Imagery © ${ESRI_CREDIT} (Clarity: sharper, sometimes older)`,
     citations: 'https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/4',
   },
@@ -97,11 +98,213 @@ export const ELEVATION = {
  * Reconnaissance Orbiter's wide-angle camera mosaic (about 100 m a pixel);
  * its heights LOLA's laser altimetry (see tileWorker.js moonBuild).
  */
-const trek = (layer, ext) => (z, x, y) => `https://trek.nasa.gov/tiles/Moon/EQ/${layer}/1.0.0/default/default028mm/${z}/${y}/${x}.${ext}`;
+const trekBody = (body) => (layer, ext) => (z, x, y) => `https://trek.nasa.gov/tiles/${body}/EQ/${layer}/1.0.0/default/default028mm/${z}/${y}/${x}.${ext}`;
+const trek = trekBody('Moon');
+const trekMap = (body, layer, ext, maxZoom, label, about, credit, rest = {}) => ({ label, about, url: trekBody(body)(layer, ext), maxZoom, credit: `${body}: ${credit}, via NASA ${body} Trek`, ...rest });
+const LRO_WAC = { url: trek('LRO_WAC_Mosaic_Global_303ppd_v02', 'jpg'), maxZoom: 8 };
 export const MOON_TILES = {
-  imagery: { url: trek('LRO_WAC_Mosaic_Global_303ppd_v02', 'jpg'), maxZoom: 8, credit: 'Moon: NASA/GSFC/Arizona State University, LRO WAC mosaic, via NASA Moon Trek' },
-  elevation: { url: trek('LRO_LOLA_DEM_Global_128ppd_v04', 'png'), maxZoom: 5, credit: 'Moon terrain: NASA LRO LOLA, via NASA Moon Trek' },
+  label: 'LRO Camera',
+  about: "the Lunar Reconnaissance Orbiter's wide-angle camera mosaic (NASA)",
+  imagery: { ...LRO_WAC, credit: 'Moon: NASA/GSFC/Arizona State University, LRO WAC mosaic, via NASA Moon Trek' },
+  elevation: { url: trek('LRO_LOLA_DEM_Global_128ppd_v04', 'png'), maxZoom: 5, range: [-9130, 10780], dn0: 1, credit: 'Moon terrain: NASA LRO LOLA, via NASA Moon Trek' },
+  more: {
+    kaguya: trekMap('Moon', 'Kaguya_TCortho_Mosaic_Global_4096ppd', 'png', 10, 'Kaguya', "Japan's Kaguya orbiter's mosaic, the sharpest (about 7 m a pixel at best); the LRO's where it has none", 'JAXA/SELENE, Kaguya Terrain Camera mosaic', { under: [LRO_WAC] }),
+    clementine: trekMap('Moon', 'Clem_UVVIS_Mosaic_Global_256ppd_v02', 'png', 6, 'Clementine', "Clementine's mosaic with the Sun high: the bright rays and the dark seas, few shadows", 'NASA/USGS, Clementine UVVIS mosaic', { under: [LRO_WAC], short: { west: 1, east: 0 } }),
+    iron: trekMap('Moon', 'Clem_UVVIS_FeO_Clr_Global_152ppd', 'png', 6, 'Iron', "the iron in its soil, from Clementine's colours: blue little, red most", 'NASA/USGS, Clementine iron oxide', { under: [LRO_WAC] }),
+    topography: trekMap('Moon', 'LRO_LOLA_ClrShade_Global_256ppd_v06', 'png', 6, 'Topography', 'its heights, coloured from low to high, and shaded', 'NASA LRO LOLA', { short: { west: 1, east: 1 } }),
+  },
 };
+
+/**
+ * The other worlds (bodies.js), as the Moon: NASA Trek's tiles, equirectangular, 2 × 1 at zoom 0. Each:
+ * { label (Map → Imagery's), about, imagery: { url, maxZoom, credit }, elevation: { url, maxZoom, range,
+ * dn0, offset, credit } or null }. The heights are Trek's 8-bit grey (alpha 0: none there), linear over
+ * `range` (m: from DN `dn0`, 0 or 1, to 255), less `offset` (m: Vesta's are radii); each range fitted
+ * against the USGS's own heights (December 2026). Trek has no tiles of Ceres's or Phobos's heights, and
+ * Vesta's there are broken (scripts/make-world-tiles.py says how), so those are cut from the USGS's files into the same form, served here (public/data/dem): Vesta's in 16 bits, `low` + `step` × (red × 256 + green), each tile's samples
+ * from its one edge to its other (`edges`). The giants (their clouds) are cut from Cassini's maps
+ * (public/data/worlds); Uranus and Neptune have none, nearly plain as they are: `plain`. `pictureZoom`: see
+ * worldPictures.js. `short`: a map that stops short of longitude 180 (black or white beyond), by so many
+ * pixels at its finest zoom on its west and its east edge (worldPictures.js mapTile fills them). Io's heights
+ * cover only three quarters of it, Enceladus's aren't released, Europa and Ganymede have none: flat.
+ * `more`: the other maps to choose there (Map → Imagery; WORLD_MAPS, below), by id, each { label, about, url,
+ * maxZoom, short, credit }, all Trek's global ones that cover (nearly) the whole of it. Where a map has holes (clear,
+ * or black), `under`: the maps showing through them, one under another. `tint`: a grey map's colours, dark to
+ * bright ([brightness, '#rrggbb'], ...). `level`: its brightness × the one + the other, to match those under it
+ * (fitted where they overlap, December 2026). `clearHoles`: only its clear pixels are holes, black ones
+ * being real shadows. `coarse`: a small map of ours for the zooms it has, and where a finer tile
+ * can't be had. `paint`: a small map of colours a grey one's multiplied by. worldPictures.js mapTile puts them together.
+ */
+const own = (body) => (z, x, y) => `${import.meta.env.BASE_URL}data/dem/${body}/${z}/${y}/${x}.webp`;
+const clouds = (body) => (z, x, y) => `${import.meta.env.BASE_URL}data/worlds/${body}/${z}/${y}/${x}.webp`;
+const RING_CREDITS = {
+  saturn: 'Rings: NASA/JPL/Space Science Institute, Cassini ISS (PIA11142, PIA08389) and UVIS occultations, via NASA PDS',
+  uranus: 'Rings: NASA/JPL, Voyager 2 radio occultations, via NASA PDS',
+  neptune: 'Rings: NASA PDS Ring-Moon Systems Node',
+  jupiter: 'Rings: NASA PDS Ring-Moon Systems Node',
+};
+// Venus's ground by radar is grey; its colour's the Venera landers' orange-yellow light, as NASA's own pictures of it are tinted
+const VENUS_TINT = [[0, '#1c0f06'], [70, '#7a4a1e'], [120, '#c98f45'], [175, '#edc777'], [255, '#fff3cf']];
+const VENUS_FILL = { url: clouds('venus-fill'), minZoom: 4, maxZoom: 4 }; // (what Magellan never saw, from a coarser map: scripts/make-venus-fill.py)
+const VENUS_RADAR = { url: trekBody('Venus')('Venus_Magellan_C3-MDIR_Global_Mosaic_2025m', 'png'), maxZoom: 5, short: { west: 0, east: 3 }, under: [VENUS_FILL] };
+const GANYMEDE_JUNO = { url: trekBody('Ganymede')('Ganymede_global_equi_000_359m_Juno', 'png'), maxZoom: 6 };
+// Pluto and Charon in colour: from afar, our own small pictures; nearer, the USGS's sharp grey ones, painted from a small map of their colours (both: scripts/make-pluto-tiles.py)
+const PLUTO_COLOUR = { url: clouds('pluto'), maxZoom: 3 };
+const CHARON_COLOUR = { url: clouds('charon'), maxZoom: 3 };
+const paint = (body) => ({ url: clouds(`${body}-paint`), minZoom: 2, maxZoom: 2 });
+/** The USGS's map server's `layer` of 'pluto' or 'charon', a tile at a time (its New Horizons maps, 300 m a pixel). */
+const usgsPluto = (body, layer) => (z, x, y) => {
+  const d = 180 / 2 ** z;
+  return `https://planetarymaps.usgs.gov/cgi-bin/mapserv?map=/maps/pluto/${body}_simp_cyl.map&service=WMS&version=1.1.1&request=GetMap&layers=${layer}&styles=&srs=EPSG:4326&bbox=${x * d - 180},${90 - (y + 1) * d},${(x + 1) * d - 180},${90 - y * d}&width=256&height=256&format=image/png&transparent=true`;
+};
+const TOPOGRAPHY = 'its heights, coloured from low to high, and shaded';
+export const WORLD_TILES = {
+  moon: MOON_TILES,
+  mercury: {
+    label: 'MESSENGER',
+    about: "MESSENGER's monochrome basemap (NASA / JHU APL)",
+    imagery: { url: trekBody('Mercury')('Mercury_MESSENGER_MDIS_Basemap_BDR_Mosaic_Global_166m', 'jpg'), maxZoom: 7, credit: 'Mercury: NASA/JHU APL/Carnegie Institution, MESSENGER MDIS basemap, via NASA Mercury Trek' },
+    elevation: { url: trekBody('Mercury')('Mercury_Messenger_USGS_DEM_Global_665m_v2', 'png'), maxZoom: 5, range: [-10824, 8978], dn0: 0, credit: 'Mercury terrain: USGS, from MESSENGER stereo images, via NASA Mercury Trek' },
+    more: {
+      colour: trekMap('Mercury', 'Mercury_MESSENGER_MDIS_Basemap_MD3Color_Mosaic_Global_665m', 'jpg', 6, 'Colour', "MESSENGER's colour basemap (three of its filters, two of them infrared)", 'NASA/JHU APL/Carnegie Institution, MESSENGER MDIS colour basemap', { short: { west: 0, east: 7 } }),
+      enhanced: trekMap('Mercury', 'Mercury_MESSENGER_MDIS_Basemap_EnhancedColor_Mosaic_Global_665m', 'jpg', 6, 'Enhanced Colour', "MESSENGER's enhanced colour: what the rocks are made of, brought out", 'NASA/JHU APL/Carnegie Institution, MESSENGER MDIS enhanced colour', { short: { west: 0, east: 5 } }),
+      highSun: trekMap('Mercury', 'Mercury_MESSENGER_MDIS_Basemap_LOI_Mosaic_Global_166m', 'jpg', 7, 'High Sun', "MESSENGER's basemap with the Sun high: bright rays and dark ground, few shadows", 'NASA/JHU APL/Carnegie Institution, MESSENGER MDIS low-incidence basemap'),
+      topography: trekMap('Mercury', 'Mercury_Messenger_USGS_DEM_665m_v2_HillshadeColor', 'png', 5, 'Topography', TOPOGRAPHY, 'USGS, from MESSENGER stereo images', { short: { west: 2, east: 1 } }),
+    },
+  },
+  venus: {
+    label: 'Magellan Radar',
+    about: "Magellan's radar mosaic (NASA/JPL), the ground through the clouds: tinted, and the 7% it never saw filled from a coarser map",
+    imagery: { ...VENUS_RADAR, tint: VENUS_TINT, credit: 'Venus: NASA/JPL, Magellan radar mosaic (tinted; its gaps filled from a coarser one), via NASA Venus Trek' },
+    elevation: { url: trekBody('Venus')('Venus_Magellan_Topography_Global_4641m_gapfilled_v02', 'png'), maxZoom: 4, range: [-2865, 11382], dn0: 0, credit: 'Venus terrain: NASA/JPL, Magellan altimetry, via NASA Venus Trek' },
+    more: {
+      radar75: trekMap('Venus', 'Venus_Magellan_LeftLook_mosaic_global_75m', 'png', 10, 'Magellan Radar, 75 m', "Magellan's sharpest radar mosaic (NASA/JPL / USGS), tinted; where it has none, the coarser one", 'NASA/JPL/USGS, Magellan left-look radar mosaic (tinted)', { under: [VENUS_RADAR], level: [1.264, -2.1], tint: VENUS_TINT }),
+      orange: trekMap('Venus', 'Venus_Magellan_C3-MDIR_Colorized_Global_Mosaic_4641m', 'png', 4, 'NASA False Colour', "NASA's own colouring of Magellan's radar mosaic, its gaps filled", 'NASA/JPL, Magellan radar mosaic, coloured'),
+      topography: trekMap('Venus', 'Venus_Magellan_ClrHillshade_Global_4641m_gapfilled_v02', 'png', 4, 'Topography', TOPOGRAPHY, 'NASA/JPL, Magellan altimetry'),
+    },
+  },
+  mars: {
+    label: 'Viking Colour',
+    about: "the Viking orbiters' colour mosaic (NASA / USGS)",
+    imagery: { url: trekBody('Mars')('Mars_Viking_MDIM21_ClrMosaic_global_232m', 'jpg'), maxZoom: 7, credit: 'Mars: NASA/USGS, Viking MDIM 2.1 colour mosaic, via NASA Mars Trek' },
+    elevation: { url: trekBody('Mars')('Mars_MGS_MOLA_DEM_mosaic_global_463m_8', 'png'), maxZoom: 5, range: [-8201, 21241], dn0: 0, credit: 'Mars terrain: NASA/GSFC, MGS MOLA, via NASA Mars Trek' },
+    more: {
+      infrared: trekMap('Mars', 'THEMIS_DayIR_ControlledMosaics_100m_v2_oct2018', 'png', 9, 'THEMIS Infrared', "Mars Odyssey's daytime infrared mosaic, 100 m a pixel; Viking's colour nearer the poles, where it has none", 'NASA/JPL/ASU/USGS, Mars Odyssey THEMIS daytime infrared', { under: [{ url: trekBody('Mars')('Mars_Viking_MDIM21_ClrMosaic_global_232m', 'jpg'), maxZoom: 7 }] }),
+      topography: trekMap('Mars', 'Mars_MGS_MOLA_ClrShade_merge_global_463m', 'jpg', 6, 'Topography', TOPOGRAPHY, 'NASA/GSFC, MGS MOLA'),
+    },
+  },
+  phobos: {
+    label: 'Viking',
+    about: "the Viking orbiters' mosaic (NASA / DLR)",
+    imagery: { url: trekBody('Phobos')('Phobos_Viking_Mosaic_40ppd_DLRcontrol', 'jpg'), maxZoom: 5, credit: 'Phobos: NASA/DLR, Viking mosaic, via NASA Phobos Trek' },
+    elevation: { url: own('phobos'), maxZoom: 0, range: [-2928, 2917], dn0: 0, credit: 'Phobos terrain: ESA/DLR/FU Berlin, Mars Express HRSC, via USGS' },
+    more: {
+      marsExpress: trekMap('Phobos', 'Base_Orthomosaik_MExLab', 'png', 5, 'Mars Express', "the Mars Express orbiter's mosaic (ESA / DLR / MIIGAiK)", 'ESA/DLR/MIIGAiK, Mars Express mosaic', { short: { west: 1, east: 2 } }),
+    },
+  },
+  vesta: {
+    label: 'Dawn',
+    about: "Dawn's colour mosaic (NASA / DLR)",
+    imagery: { url: trekBody('Vesta')('Vesta_Dawn_HAMO_TrueClr_DLR_global_74ppd_IAU', 'jpg'), maxZoom: 6, short: { west: 29, east: 21 }, credit: 'Vesta: NASA/JPL-Caltech/DLR, Dawn framing camera, via NASA Vesta Trek' },
+    elevation: { url: own('vesta'), maxZoom: 3, range: [211956, 292978], low: 211000, step: 5, edges: true, offset: 262700, credit: 'Vesta terrain: NASA/JPL-Caltech/DLR, Dawn, via USGS' },
+    more: {
+      low: trekMap('Vesta', 'VestaHAMOLAMOBlend.eq', 'png', 7, 'Dawn, Low Orbit', "Dawn's sharpest mosaic, from its low orbit; the far north in winter's dark", 'NASA/JPL-Caltech/DLR, Dawn low-altitude mosaic'),
+      minerals: trekMap('Vesta', 'Vesta_Dawn_HAMO_MinRatio_DLR_global_74ppd_IAU', 'png', 6, 'Minerals', "Dawn's colour ratios: each hue another mix of minerals", 'NASA/JPL-Caltech/DLR, Dawn colour ratios', { short: { west: 25, east: 19 } }),
+      geology: trekMap('Vesta', 'Vesta_Dawn_Geology_Global_32ppd_IAU', 'jpg', 4, 'Geology', 'the geological map from Dawn, a colour for each kind of ground', 'NASA, geological map from Dawn'),
+      topography: trekMap('Vesta', 'Vesta_Dawn_HAMO_ClrShade_DLR_Global_48ppd', 'png', 5, 'Topography', TOPOGRAPHY, 'NASA/JPL-Caltech/DLR, Dawn', { short: { west: 1, east: 0 } }),
+    },
+  },
+  ceres: {
+    label: 'Dawn',
+    about: "Dawn's mosaic (NASA / DLR)",
+    imagery: { url: trekBody('Ceres')('Ceres_Dawn_FC_DLR_global_59ppd_Feb2016', 'jpg'), maxZoom: 5, short: { west: 0, east: 21 }, credit: 'Ceres: NASA/JPL-Caltech/DLR, Dawn framing camera, via NASA Ceres Trek' },
+    elevation: { url: own('ceres'), maxZoom: 2, range: [-27950, 17011], dn0: 0, credit: 'Ceres terrain: NASA/JPL-Caltech/DLR, Dawn, via USGS' },
+    more: {
+      low: trekMap('Ceres', 'CE_LAMO_G_00N_180E_EQU_CLR_scale.eq', 'jpg', 7, 'Dawn, Low Orbit', "Dawn's sharpest mosaic, from its low orbit", 'NASA/JPL-Caltech/DLR, Dawn low-altitude mosaic'),
+      topography: trekMap('Ceres', 'Ceres_Dawn_FC_HAMO_ClrShade_DLR_Global_60ppd_Oct2016', 'jpg', 5, 'Topography', TOPOGRAPHY, 'NASA/JPL-Caltech/DLR, Dawn', { short: { west: 0, east: 14 } }),
+    },
+  },
+  io: {
+    label: 'Galileo & Voyager',
+    about: 'Galileo and Voyager colour mosaic (NASA / USGS)',
+    imagery: { url: trekBody('Io')('Io_GalileoSSI_Voyager_Global_Mosaic_ClrMerge_1km', 'png'), maxZoom: 4, credit: 'Io: NASA/JPL/USGS, Galileo and Voyager mosaic, via NASA Io Trek' },
+    elevation: null,
+    more: {
+      galileo: trekMap('Io', 'Io_Galileo_SSI_Global_Mosaic_ClrMerge_1km', 'png', 4, 'Galileo Only', "Galileo's colour mosaic alone: blurred where Voyager saw better", 'NASA/JPL/USGS, Galileo colour mosaic'),
+      grey: trekMap('Io', 'Io_GalileoSSI_Voyager_Global_Mosaic_1km', 'png', 4, 'Black & White', 'the Galileo and Voyager mosaic without its colour', 'NASA/JPL/USGS, Galileo and Voyager mosaic'),
+    },
+  },
+  europa: {
+    label: 'Galileo & Voyager',
+    about: 'Galileo and Voyager mosaic (NASA / USGS)',
+    imagery: { url: trekBody('Europa')('Europa_Voyager_GalileoSSI_global_mosaic_500m', 'png'), maxZoom: 5, credit: 'Europa: NASA/JPL/USGS, Galileo and Voyager mosaic, via NASA Europa Trek' },
+    elevation: null,
+    more: {
+      colour: trekMap('Europa', '20150218_europa_global_map_20000x10000', 'png', 5, 'Colour', 'Galileo and Voyager images, coloured', 'NASA/JPL, Galileo and Voyager colour map'),
+      blend: trekMap('Europa', 'Europa_Voyager_Galileo_Blend_ColorMosaic', 'png', 4, 'Colour, Blended', 'Galileo and Voyager colour mosaic, brighter and coarser', 'NASA/JPL, Galileo and Voyager colour blend'),
+    },
+  },
+  ganymede: {
+    label: 'Galileo & Voyager',
+    about: 'Galileo and Voyager colour mosaic (NASA / USGS)',
+    imagery: { url: trekBody('Ganymede')('Ganymede_Voyager_GalileoSSI_Global_ClrMosaic_1435m', 'png'), maxZoom: 4, under: [GANYMEDE_JUNO], credit: 'Ganymede: NASA/JPL/USGS, Galileo and Voyager mosaic, via NASA Ganymede Trek' },
+    elevation: null,
+    more: {
+      juno: trekMap('Ganymede', 'Ganymede_global_equi_000_359m_Juno', 'png', 6, 'With Juno, 359 m', 'the sharpest mosaic: Voyager, Galileo and Juno, black and white', 'NASA/JPL, Voyager, Galileo and Juno mosaic'),
+    },
+  },
+  enceladus: {
+    label: 'Cassini',
+    about: "Cassini's mosaic (NASA/JPL/Space Science Institute)",
+    imagery: { url: trekBody('Enceladus')('Enceladus_Cassini_mosaic_global_110m', 'jpg'), maxZoom: 5, credit: 'Enceladus: NASA/JPL/Space Science Institute, Cassini mosaic, via NASA Enceladus Trek' },
+    elevation: null,
+    more: {
+      enhanced: trekMap('Enceladus', 'Enceladus_cyl_KH', 'jpg', 5, 'Enhanced Colour', "Cassini's infrared, green and ultraviolet as colour: the fresh ice of the tiger stripes blue-green", 'NASA/JPL/Space Science Institute, Cassini enhanced colour', { short: { west: 1, east: 0 } }),
+      topography: trekMap('Enceladus', 'Cassini_ISS_ClrHillshade_375m_Global', 'png', 3, 'Topography', 'its heights, coloured from low to high, and shaded (only the picture: the ground here is smooth)', 'NASA/JPL/Space Science Institute, Cassini topography'),
+    },
+  },
+  jupiter: {
+    label: 'Cassini',
+    about: "Cassini's colour map of its clouds in December 2000 (NASA/JPL/Space Science Institute)",
+    imagery: { url: clouds('jupiter'), maxZoom: 3, credit: 'Jupiter: NASA/JPL/Space Science Institute, Cassini map PIA07782' },
+    elevation: null,
+    pictureZoom: 2,
+  },
+  saturn: {
+    label: 'Cassini',
+    about: "Cassini's colour map of its clouds in August 2011 (NASA/JPL/Space Science Institute), the bands its rings hid filled in",
+    imagery: { url: clouds('saturn'), maxZoom: 3, credit: 'Saturn: NASA/JPL/Space Science Institute, Cassini ISS global map, via NASA PDS' },
+    elevation: null,
+    pictureZoom: 2,
+  },
+  pluto: {
+    label: 'New Horizons',
+    about: "New Horizons' mosaic, in its own cameras' colours, a little stronger: sharp on the side it flew by; the far south, dark that year, never seen (filled in plain)",
+    imagery: { url: usgsPluto('pluto', 'NEWHORIZONS_PLUTO_MOSAIC'), maxZoom: 6, clearHoles: true, coarse: PLUTO_COLOUR, under: [PLUTO_COLOUR], paint: paint('pluto'), credit: 'Pluto: NASA/JHU APL/SwRI, New Horizons LORRI and MVIC mosaics, via USGS and NASA PDS (the unseen south filled in)' },
+    elevation: { url: own('pluto'), maxZoom: 4, range: [-4101, 6491], low: -6000, step: 10, edges: true, credit: 'Pluto terrain: NASA/JHU APL/SwRI/LPI, New Horizons stereo images, via USGS (its far side unmeasured: smooth)' },
+    more: {
+      grey: { label: 'Black & White, 300 m', about: "New Horizons' mosaic at its sharpest, without colour", url: usgsPluto('pluto', 'NEWHORIZONS_PLUTO_MOSAIC'), maxZoom: 6, clearHoles: true, under: [PLUTO_COLOUR], tint: [[0, '#000000'], [255, '#ffffff']], credit: 'Pluto: NASA/JHU APL/SwRI, New Horizons LORRI and MVIC mosaic, via USGS' },
+      topography: { label: 'Topography', about: `${TOPOGRAPHY}; the picture where they weren't measured`, url: usgsPluto('pluto', 'NEWHORIZONS_PLUTO_ClrSHADE'), maxZoom: 6, under: [PLUTO_COLOUR], credit: 'Pluto: NASA/JHU APL/SwRI/LPI, New Horizons stereo images, via USGS' },
+    },
+  },
+  charon: {
+    label: 'New Horizons',
+    about: "New Horizons' mosaic, in its own cameras' colours, a little stronger: sharp on the side it flew by, which faces Pluto; the far south, dark that year, never seen (filled in plain)",
+    imagery: { url: usgsPluto('charon', 'NEWHORIZONS_CHARON_MOSAIC'), maxZoom: 5, clearHoles: true, coarse: CHARON_COLOUR, under: [CHARON_COLOUR], paint: paint('charon'), credit: 'Charon: NASA/JHU APL/SwRI, New Horizons LORRI and MVIC mosaics, via USGS and NASA PDS (the unseen south filled in)' },
+    elevation: { url: own('charon'), maxZoom: 3, range: [-14126, 6899], low: -16000, step: 10, edges: true, credit: 'Charon terrain: NASA/JHU APL/SwRI/LPI, New Horizons stereo images, via USGS (its far side unmeasured: smooth)' },
+    more: {
+      grey: { label: 'Black & White, 300 m', about: "New Horizons' mosaic at its sharpest, without colour", url: usgsPluto('charon', 'NEWHORIZONS_CHARON_MOSAIC'), maxZoom: 5, clearHoles: true, under: [CHARON_COLOUR], tint: [[0, '#000000'], [255, '#ffffff']], credit: 'Charon: NASA/JHU APL/SwRI, New Horizons LORRI and MVIC mosaic, via USGS' },
+      topography: { label: 'Topography', about: `${TOPOGRAPHY}; the picture where they weren't measured`, url: usgsPluto('charon', 'NEWHORIZONS_CHARON_ClrSHADE'), maxZoom: 5, under: [CHARON_COLOUR], credit: 'Charon: NASA/JHU APL/SwRI/LPI, New Horizons stereo images, via USGS' },
+    },
+  },
+  uranus: { label: 'Plain Colour', about: 'no map of its clouds, nearly plain as they are: its colour', plain: true, imagery: { url: () => `${import.meta.env.BASE_URL}data/worlds/uranus/plain.png`, maxZoom: 0, credit: null }, elevation: null },
+  neptune: { label: 'Plain Colour', about: 'no map of its clouds, nearly plain as they are: its colour', plain: true, imagery: { url: () => `${import.meta.env.BASE_URL}data/worlds/neptune/plain.png`, maxZoom: 0, credit: null }, elevation: null },
+};
+
+/** Each world's maps to choose (Map → Imagery there): id -> { id -> { label, about, url, maxZoom, ... } }, its usual one, 'default', first. */
+export const WORLD_MAPS = Object.fromEntries(Object.entries(WORLD_TILES).map(([id, { label, about, imagery, more }]) => [id, { default: { label, about, ...imagery }, ...more }]));
+/** World `id`'s map as chosen (`chosen`: { world -> map id }), or its usual one. */
+export const worldMap = (id, chosen) => WORLD_MAPS[id]?.[chosen?.[id]] ?? WORLD_MAPS[id]?.default;
 
 /** Map → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
 export const BUILDINGS = {
@@ -217,8 +420,10 @@ export function credits(imagery, terrain, clouds = false, nightLights = false, b
 }
 
 /** At the Moon: its imagery's credit, its terrain's, and the Earth's in its sky (NASA's Blue and Black Marble, from GIBS). */
-export function moonCredits(terrain, markers) {
-  return [creditRow(MOON_TILES.imagery.credit), terrain ? creditRow(MOON_TILES.elevation.credit) : null, markers ? creditRow('Moon names: IAU / USGS Gazetteer of Planetary Nomenclature') : null, creditRow('The Earth: NASA Blue Marble and Black Marble, via NASA GIBS')].filter(Boolean);
+export function worldCredits(id, name, terrain, markers, chosen) {
+  const tiles = WORLD_TILES[id];
+  const { credit } = worldMap(id, chosen);
+  return [credit ? creditRow(credit) : null, RING_CREDITS[id] ? creditRow(RING_CREDITS[id]) : null, terrain && tiles.elevation ? creditRow(tiles.elevation.credit) : null, markers && !RING_CREDITS[id] ? creditRow(`${name} names: IAU / USGS Gazetteer of Planetary Nomenclature`) : null, creditRow('The Earth: NASA Blue Marble and Black Marble, via NASA GIBS')].filter(Boolean);
 }
 
 const dateCache = new Map(); // `${source}/${zoom}/${lat}/${lon}` (rounded) -> Promise<string | null>

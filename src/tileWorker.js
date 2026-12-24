@@ -14,12 +14,12 @@
 //   colormap | grey, blockX, blockY } (round the viewer) → { id, clouds (RGBA bytes), width, height, … }
 // Map → Wind: { type: 'wind', id, bucket, res, levels, vertical } → { id, ni, nj, levels, u, v, w, texture, valid, run }
 // Map → Precipitation: { type: 'rain', id, bucket, res } → { id, ni, nj, data, valid, run }
-// The Moon's ground: { type: 'moonBuild', id, z, x, y, ez, ex, ey, terrain, segments, url } → as 'build' (see moonGlobe.js)
+// The Moon's ground, or another world's: { type: 'moonBuild', id, z, x, y, ez, ex, ey, terrain, segments, url, radius, range, dn0, offset, low, step, edges, flattening } → as 'build' (see moonGlobe.js)
 // Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
 //   → { id, mesh: { positions, normals, uvs, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
 import { fetchTile } from './tileCache.js';
-import { edgeLoop, geodeticToEcef, tileLat, tileLon } from './geo.js';
+import { edgeLoop, geodeticToEcef, shapeOf, tileLat, tileLon } from './geo.js';
 import { buildBuildings } from './buildingsMesh.js';
 import { placeLabels } from './placeLabels.js';
 import { decodeGrib2 } from './grib2.js';
@@ -166,15 +166,15 @@ async function build({ id, z, x, y, ez, ex, ey, terrain, segments: n, url }) {
   return { id, positions, heights, center, radius, minH, maxH };
 }
 
-// The Moon (see moonGlobe.js): its tiles equirectangular (2 × 1 at zoom 0),
-// its heights NASA Trek's LOLA DEM: 8-bit grey over one stretch for the whole
-// Moon (1 the lowest, 255 the highest: about 78 m a step), above a sphere of
-// MOON_R. The grid's normals come back too (the Moon's lit by them, no air).
-const MOON_R = 1737400;
-const MOON_H = [-9130, 10780]; // m: LOLA's lowest (Antoniadi) and highest (the Selenean summit)
+// The Moon, or another world (see moonGlobe.js): its tiles equirectangular
+// (2 × 1 at zoom 0), its heights NASA Trek's: 8-bit grey over one stretch for
+// the whole world (`range`, m: from DN `dn0` to 255; the Moon's LOLA DEM from
+// 1, about 78 m a step), less `offset` (Vesta's are radii), above a sphere of
+// `radius`; where the alpha's 0, no height known (the sphere's). The grid's
+// normals come back too (lit by them, no air).
 const moonKept = new Map(); // url -> Promise<Float32Array | null>
 
-function moonHeights(url) {
+function moonHeights(url, [lo, hi], dn0 = 1, offset = 0, low = null, fine = 1) {
   let entry = moonKept.get(url);
   if (entry) {
     moonKept.delete(url);
@@ -193,7 +193,16 @@ function moonHeights(url) {
     bitmap.close?.();
     const rgba = ctx.getImageData(0, 0, SIZE, SIZE).data;
     const heights = new Float32Array(SIZE * SIZE);
-    for (let i = 0, p = 0; i < heights.length; i++, p += 4) heights[i] = MOON_H[0] + (Math.max(1, rgba[p]) - 1) * ((MOON_H[1] - MOON_H[0]) / 254);
+    const step = (hi - lo) / (255 - dn0);
+    const valid = new Uint8Array(SIZE * SIZE);
+    let gaps = 0;
+    for (let i = 0, p = 0; i < heights.length; i++, p += 4) {
+      valid[i] = rgba[p + 3] >= 128 ? 1 : 0;
+      if (low != null) heights[i] = low + (rgba[p] * 256 + rgba[p + 1]) * fine - offset; // (16 bits: sources.js WORLD_TILES)
+      else heights[i] = valid[i] ? lo + (Math.max(dn0, rgba[p]) - dn0) * step - offset : 0;
+      gaps += 1 - valid[i];
+    }
+    if (gaps && gaps < heights.length) fillGaps(heights, valid);
     return heights;
   });
   entry.catch(() => moonKept.delete(url));
@@ -202,6 +211,36 @@ function moonHeights(url) {
   return entry;
 }
 
+/**
+ * No data in a height tile (clear pixels: a map's edge, a gap in its coverage) filled from the nearest heights along
+ * its row, then rows with none from the nearest row that has some: not 0, which on a world whose ground is far from its
+ * mean radius (Vesta's south, its basin) would stand up as a wall kilometres high.
+ */
+function fillGaps(heights, valid) {
+  const rowHas = new Uint8Array(SIZE);
+  for (let y = 0; y < SIZE; y++) {
+    const o = y * SIZE;
+    let last = -1;
+    for (let x = 0; x < SIZE; x++) {
+      if (!valid[o + x]) continue;
+      if (last < 0) for (let k = 0; k < x; k++) heights[o + k] = heights[o + x]; // (the row's start, before its first)
+      else for (let k = last + 1; k < x; k++) heights[o + k] = x - k < k - last ? heights[o + x] : heights[o + last];
+      last = x;
+    }
+    if (last < 0) continue;
+    for (let k = last + 1; k < SIZE; k++) heights[o + k] = heights[o + last]; // (its end, after its last)
+    rowHas[y] = 1;
+  }
+  for (let y = 0; y < SIZE; y++) {
+    if (rowHas[y]) continue;
+    let d = 1;
+    while (!(y - d >= 0 && rowHas[y - d]) && !(y + d < SIZE && rowHas[y + d])) d++;
+    const from = y - d >= 0 && rowHas[y - d] ? y - d : y + d;
+    heights.copyWithin(y * SIZE, from * SIZE, from * SIZE + SIZE);
+  }
+}
+
+let MOON_R = 1737400; // (the world being built's radius: set by each build)
 const moonPoint = (lat, lon, h, out) => {
   const r = MOON_R + h;
   const c = Math.cos(lat);
@@ -211,9 +250,10 @@ const moonPoint = (lat, lon, h, out) => {
   return out;
 };
 
-async function moonBuild({ id, z, x, y, ez, ex, ey, terrain, segments: n, url }) {
-  const source = terrain && url ? await moonHeights(url) : null;
+async function moonBuild({ id, z, x, y, ez, ex, ey, terrain, segments: n, url, radius: bodyRadius, range, dn0, offset, low, step, edges, flattening = 0 }) {
+  const source = terrain && url ? await moonHeights(url, range, dn0, offset, low, step) : null;
   if (cancelled.delete(id)) return null;
+  MOON_R = bodyRadius; // (after the wait: nothing else runs between here and the end)
   const side = n + 1;
   const span = Math.PI / 2 ** z; // (a tile's width and height, rad)
   const west = -Math.PI + x * span;
@@ -224,8 +264,12 @@ async function moonBuild({ id, z, x, y, ez, ex, ey, terrain, segments: n, url })
   // the heights a cell beyond the edges too (for the normals there)
   const wide = side + 2;
   const all = new Float32Array(wide * wide);
-  for (let j = -1; j <= n + 1; j++)
-    for (let i = -1; i <= n + 1; i++) all[(j + 1) * wide + i + 1] = source ? sample(source, ((ox + i / n) / scale) * SIZE - 0.5, ((oy + j / n) / scale) * SIZE - 0.5) : 0;
+  // (a tile's samples: each its pixel's middle; or, `edges`, from one edge of it to the other, so neighbours meet)
+  const at = edges ? (f) => f * (SIZE - 1) : (f) => f * SIZE - 0.5;
+  for (let j = -1; j <= n + 1; j++) {
+    const shape = shapeOf(bodyRadius, flattening, north - (j / n) * span);
+    for (let i = -1; i <= n + 1; i++) all[(j + 1) * wide + i + 1] = (source ? sample(source, at((ox + i / n) / scale), at((oy + j / n) / scale)) : 0) + shape;
+  }
   const heights = new Float32Array(side * side);
   let minH = Infinity;
   let maxH = -Infinity;

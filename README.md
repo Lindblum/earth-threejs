@@ -27,7 +27,8 @@ npm run preview    # the build, on http://localhost:5277
 | Precipitation | NOAA GFS, as the wind: its rate at the hour (PRATE), whether it's snow (CSNOW), and its ground (HGT) |
 | Country Borders | [Natural Earth](https://www.naturalearthdata.com) 1:10m countries (the [world-atlas](https://github.com/topojson/world-atlas) TopoJSON): the arcs two countries share |
 | Stars | `public/img/skybox.jpg`, a galactic panorama of the Milky Way |
-| Constellations | [d3-celestial](https://github.com/ofrohn/d3-celestial) (Olaf Frohn, BSD-3-Clause) |
+| Constellations | [d3-celestial](https://github.com/ofrohn/d3-celestial) (Olaf Frohn, BSD-3-Clause), as `public/data/constellations.json` |
+| Other worlds | [NASA Trek](https://trek.nasa.gov)'s maps and heights, the USGS's, Cassini's; Pluto's and Charon's from New Horizons (USGS, NASA PDS); rings from NASA's PDS |
 | Moon | [NASA SVS CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (public domain) |
 | Elevation | [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Terrarium, to zoom 15; oceans drawn at sea level) |
 | Start location | [GeoJS](https://www.geojs.io), then [ipapi.co](https://ipapi.co), from your IP address; My Location uses the device's GPS |
@@ -88,13 +89,15 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 - `src/wind.js`, `src/grib2.js`: Map → Wind: the streaks (page); GFS's fields found and decoded (tile worker)
 - `src/rain.js`: Map → Precipitation (the worker's `rain` reads GFS's fields)
 - `src/borders.js`: Map → Country Borders
+- `src/bodies.js`, `src/moonGlobe.js`, `src/worldPictures.js`, `src/rings.js`: the other worlds: what they are, their tiles (each with its own maps under Map → Imagery: `src/sources.js` `WORLD_TILES`), and the giants' rings
+- `scripts/`: how the data kept in `public/data` was made (rings, Vesta's heights, the giants' clouds, Pluto and Charon, the fill for Venus's gaps), and `compress-tiles.py`, run after them, which makes the WebP tiles the app loads
 - `src/earthDepth.js`: the Earth's own depth range
 - `src/location.js`: finding where you are
 - `src/places.js`, `src/placeLabels.js`: Map → Location Markers: which tiles round you, the markers laid out without overlapping (page); the vector tile's places, peaks and waters read (tile worker)
 - `src/vectorTile.js`: Mapbox Vector Tiles decoded (for buildings and markers)
 - `src/buildings.js`, `src/buildingsMesh.js`: Map → Buildings: which tiles near you, loaded and drawn (page); the vector tile decoded and its buildings extruded on the ground (tile worker)
 - `src/gamepad.js`: the gamepad, windowed (read each frame): Options, and flying
-- `src/geocode.js`, `src/flight.js`: search and addresses, and flying to a place (along the great circle, rising and coming down: van Wijk and Nuij's smooth zoom-and-pan path, eased under 100 km and timed at an even apparent speed)
+- `src/geocode.js`, `src/flight.js`: search and addresses, and flying: to another world (one smooth path, the place you're going kept in the middle of the view), or to a place on this one (along the great circle, rising and coming down: van Wijk and Nuij's smooth zoom-and-pan path, eased under 100 km and timed at an even apparent speed)
 - `src/Scene.jsx`, `src/App.jsx`, `src/menu.js`, `src/XRMenuPanel.jsx`: the scene, app state and panels
 - `src/SideBySide.jsx`, `src/PhoneStereo.jsx`, `src/Cardboard.jsx`, `src/CardboardLens.js`, `src/Gaze.jsx`: the stereo and phone views
 

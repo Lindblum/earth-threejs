@@ -13,7 +13,9 @@ import * as THREE from 'three';
 // had it mirrored, and was flipped), north at the top.
 //
 // Accuracy, low-precision formulas from the Astronomical Almanac: the Sun to
-// about 0.01°, the Moon to about 0.3°; plenty to see by.
+// about 0.01°, the Moon to about 0.3°; plenty to see by. The planets, their
+// moons and two asteroids too (see skyAt): to a few arcminutes, the moons as
+// if on circles.
 
 const DEG = Math.PI / 180;
 const J2000 = 2451545.0; // Julian date of 2000 Jan 1, 12:00 TT (UT here: the 69 s between them don't show)
@@ -144,8 +146,120 @@ export function moonTurn(moon, pole, out = new THREE.Quaternion()) {
   return out.setFromRotationMatrix(_m.makeBasis(x, y, z));
 }
 
-/** The sky now, in the Earth's frame (ECEF): { stars (turn: J2000 → ECEF), sun (unit vector), moon (m), moonTurn (the Moon's frame → ECEF: see moonTurn) }, into `out`. */
-export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THREE.Vector3(), moon: new THREE.Vector3(), moonTurn: new THREE.Quaternion() }) {
+// The planets and the other worlds (see bodies.js), round the Sun: JPL's
+// approximate Keplerian elements (Standish, "Keplerian Elements for
+// Approximate Positions of the Major Planets", table 1, for 1800–2050: a few
+// arcminutes off), J2000's ecliptic and equinox; Ceres's and Vesta's from
+// JPL's small-body database (osculating at JD 2461200.5, good for years
+// round it). Each: [a (au), e, I, L, ϖ, Ω (degrees)] and their rates a
+// century, or for the asteroids { a, e, i, om, w, ma, epoch, n (deg/day) }.
+const AU = 149597870700; // m
+const ELEMENTS = {
+  mercury: [[0.38709927, 0.20563593, 7.00497902, 252.2503235, 77.45779628, 48.33076593], [0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081]],
+  venus: [[0.72333566, 0.00677672, 3.39467605, 181.9790995, 131.60246718, 76.67984255], [0.0000039, -0.00004107, -0.0007889, 58517.81538729, 0.00268329, -0.27769418]],
+  earth: [[1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0], [0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0]], // (the Earth and the Moon's barycentre: 4,700 km from the Earth's centre, nothing to see from the planets)
+  mars: [[1.52371034, 0.0933941, 1.84969142, -4.55343205, -23.94362959, 49.55953891], [0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343]],
+  jupiter: [[5.202887, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909], [-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106]],
+  saturn: [[9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448], [-0.0012506, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794]],
+  uranus: [[19.18916464, 0.04725744, 0.77263783, 313.23810451, 170.9542763, 74.01692503], [-0.00196176, -0.00004397, -0.00242939, 428.48202785, 0.40805281, 0.04240589]],
+  neptune: [[30.06992276, 0.00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574], [0.00026291, 0.00005105, 0.00035372, 218.45945325, -0.32241464, -0.00508664]],
+  pluto: [[39.48211675, 0.2488273, 17.14001206, 238.92903833, 224.06891629, 110.30393684], [-0.00031596, 0.0000517, 0.00004818, 145.20780515, -0.04062942, -0.01183482]],
+  ceres: { a: 2.765552595034094, e: 0.07969229514816586, i: 10.58802780183462, om: 80.24862682043221, w: 73.29421453021587, ma: 274.4193463761342, epoch: 2461200.5, n: 0.21430445064843 },
+  vesta: { a: 2.361365965127599, e: 0.09020374382834395, i: 7.143925545058711, om: 103.701293265032, w: 151.4686478221564, ma: 81.19015607686903, epoch: 2461200.5, n: 0.2716183613599909 },
+};
+const OBLIQUITY_J2000 = 23.43928 * DEG;
+
+/** Kepler's equation, E − e sin E = M (rad), for E. */
+function eccentricAnomaly(M, e) {
+  let E = M + e * Math.sin(M);
+  for (let i = 0; i < 8; i++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  return E;
+}
+
+/** `id`'s place round the Sun at `date` (m, J2000's equator and equinox), into `out`. */
+function heliocentric(id, date, out) {
+  const el = ELEMENTS[id];
+  let a, e, I, M, w, O;
+  if (Array.isArray(el)) {
+    const t = (julian(date) - J2000) / 36525;
+    const [a0, e0, I0, L0, p0, O0] = el[0];
+    const [a1, e1, I1, L1, p1, O1] = el[1];
+    a = a0 + a1 * t;
+    e = e0 + e1 * t;
+    I = (I0 + I1 * t) * DEG;
+    const L = L0 + L1 * t;
+    const p = p0 + p1 * t;
+    O = (O0 + O1 * t) * DEG;
+    w = (p - (O0 + O1 * t)) * DEG; // (the argument of perihelion: ϖ − Ω)
+    M = THREE.MathUtils.euclideanModulo(L - p, 360) * DEG;
+  } else {
+    ({ a, e } = el);
+    I = el.i * DEG;
+    O = el.om * DEG;
+    w = el.w * DEG;
+    M = THREE.MathUtils.euclideanModulo(el.ma + el.n * (julian(date) - el.epoch), 360) * DEG;
+  }
+  const E = eccentricAnomaly(M, e);
+  const x = a * (Math.cos(E) - e);
+  const y = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  // (the orbit's plane into the ecliptic's: ω, then I, then Ω)
+  const cw = Math.cos(w), sw = Math.sin(w), cO = Math.cos(O), sO = Math.sin(O), cI = Math.cos(I), sI = Math.sin(I);
+  const xe = (cw * cO - sw * sO * cI) * x + (-sw * cO - cw * sO * cI) * y;
+  const ye = (cw * sO + sw * cO * cI) * x + (-sw * sO + cw * cO * cI) * y;
+  const ze = sw * sI * x + cw * sI * y;
+  // (the ecliptic's into the equator's: turned by the obliquity about x)
+  const ce = Math.cos(OBLIQUITY_J2000), se = Math.sin(OBLIQUITY_J2000);
+  return out.set(xe, ye * ce - ze * se, ye * se + ze * ce).multiplyScalar(AU);
+}
+
+// Each world's axis and spin: the IAU's (Archinal et al. 2018, the WGCCRE's
+// report; the small periodic terms left out): its north pole at right
+// ascension α0 and declination δ0 (J2000, degrees, + a rate a century), its
+// prime meridian W degrees round from the equator's node (+ degrees a day).
+// For the moons below, longitude 0 faces their planet (the IAU's
+// definition, near enough), and that's how they're placed: see skyAt.
+const SPINS = {
+  mercury: { ra: [281.0103, -0.0328], dec: [61.4155, -0.0049], w: [329.5988, 6.1385108] },
+  venus: { ra: [272.76, 0], dec: [67.16, 0], w: [160.2, -1.4813688] },
+  mars: { ra: [317.269202, -0.10927547], dec: [54.432516, -0.05827105], w: [176.049863, 350.891982443297] },
+  phobos: { ra: [317.68, -0.108], dec: [52.9, -0.061], w: [35.06, 1128.8445850] },
+  jupiter: { ra: [268.056595, -0.006499], dec: [64.495303, 0.002413], w: [284.95, 870.536] },
+  io: { ra: [268.05, -0.009], dec: [64.5, 0.003], w: [200.39, 203.4889538] },
+  europa: { ra: [268.08, -0.009], dec: [64.51, 0.003], w: [36.022, 101.3747235] },
+  ganymede: { ra: [268.2, -0.009], dec: [64.57, 0.003], w: [44.064, 50.3176081] },
+  saturn: { ra: [40.589, -0.036], dec: [83.537, -0.004], w: [38.9, 810.7939024] },
+  enceladus: { ra: [40.66, -0.036], dec: [83.52, -0.004], w: [6.32, 262.7318996] },
+  uranus: { ra: [257.311, 0], dec: [-15.175, 0], w: [203.81, -501.1600928] },
+  neptune: { ra: [299.36, 0], dec: [43.46, 0], w: [249.978, 541.1397757] },
+  pluto: { ra: [132.993, 0], dec: [-6.163, 0], w: [302.695, 56.3625225] },
+  charon: { ra: [132.993, 0], dec: [-6.163, 0], w: [122.695, 56.3625225] },
+  vesta: { ra: [309.031, 0], dec: [42.235, 0], w: [285.39, 1617.3329428] },
+  ceres: { ra: [291.418, 0], dec: [66.764, 0], w: [170.65, 952.1532] },
+};
+// The moons: their planet, and how far out (m, the orbit's semi-major axis: circular, in the planet's equator).
+const MOONS = { phobos: ['mars', 9376e3], io: ['jupiter', 421700e3], europa: ['jupiter', 671034e3], ganymede: ['jupiter', 1070412e3], enceladus: ['saturn', 237948e3], charon: ['pluto', 19596e3] };
+/** Everything placed: the planets and asteroids round the Sun, then the moons round them. */
+export const WORLD_IDS = ['mercury', 'venus', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune', 'pluto', 'vesta', 'ceres', 'phobos', 'io', 'europa', 'ganymede', 'enceladus', 'charon'];
+const _qz = new THREE.Quaternion();
+const _qx = new THREE.Quaternion();
+const X = new THREE.Vector3(1, 0, 0);
+const _h = new THREE.Vector3();
+const _he = new THREE.Vector3();
+
+/** `id`'s own frame (x toward longitude 0, z its north pole) turned into J2000's at `date`, into `out`. */
+function spinTurn(id, date, out) {
+  const s = SPINS[id];
+  const d = julian(date) - J2000;
+  const t = d / 36525;
+  const ra = (s.ra[0] + s.ra[1] * t) * DEG;
+  const dec = (s.dec[0] + s.dec[1] * t) * DEG;
+  const w = THREE.MathUtils.euclideanModulo(s.w[0] + s.w[1] * d, 360) * DEG;
+  // Rz(α0 + 90°) · Rx(90° − δ0) · Rz(W)
+  return out.setFromAxisAngle(Z, ra + Math.PI / 2).multiply(_qx.setFromAxisAngle(X, Math.PI / 2 - dec)).multiply(_qz.setFromAxisAngle(Z, w));
+}
+
+/** The sky now, in the Earth's frame (ECEF): { stars (turn: J2000 → ECEF), sun (unit vector), sunAt (the Sun's centre, m), moon (m), moonTurn (the Moon's frame → ECEF: see moonTurn), centres / turns (each world's: see WORLD_IDS) }, into `out`. */
+export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THREE.Vector3(), sunAt: new THREE.Vector3(), moon: new THREE.Vector3(), moonTurn: new THREE.Quaternion(), centres: {}, turns: {} }) {
   ecefFromJ2000(date, out.stars);
   const turn = ecefFromEci(date, _a);
   sunEci(date, out.sun).applyQuaternion(turn);
@@ -153,6 +267,23 @@ export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THRE
   const n = julian(date) - J2000;
   const eps = (23.439 - 0.0000004 * n) * DEG;
   moonTurn(out.moon, _pole.set(0, -Math.sin(eps), Math.cos(eps)).applyQuaternion(turn), out.moonTurn); // (the ecliptic's north pole)
+  // the Sun's centre: its direction (the almanac's, as the Earth's light is), as far as the Earth is from it
+  const earth = heliocentric('earth', date, _he);
+  out.sunAt.copy(out.sun).multiplyScalar(earth.length());
+  // the rest round the Sun (J2000, then into ECEF), as seen from the Sun's centre so placed; the moons round their planets
+  for (const id of WORLD_IDS) {
+    out.centres[id] ??= new THREE.Vector3();
+    out.turns[id] ??= new THREE.Quaternion();
+    spinTurn(id, date, out.turns[id]).premultiply(out.stars);
+    if (MOONS[id]) continue;
+    out.centres[id].copy(heliocentric(id, date, _h).applyQuaternion(out.stars)).add(out.sunAt);
+  }
+  for (const [id, [planet, a]] of Object.entries(MOONS)) {
+    // (longitude 0 faces the planet: the planet's that way, so the moon's the other)
+    out.centres[id].set(-a, 0, 0).applyQuaternion(out.turns[id]).add(out.centres[planet]);
+  }
+  out.centres.moon = out.moon;
+  out.turns.moon = out.moonTurn;
   return out;
 }
 

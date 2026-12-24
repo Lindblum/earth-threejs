@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { GALACTIC_FROM_SKYBOX, J2000_FROM_GALACTIC, MOON_RADIUS, SUN_ANGULAR_RADIUS, fromRaDec, sky, updateSky } from './sky.js';
-import { LINES, NAMES } from './constellations.js';
+import { GALACTIC_FROM_SKYBOX, J2000_FROM_GALACTIC, SUN_ANGULAR_RADIUS, fromRaDec, sky, updateSky } from './sky.js';
+import { ConstellationNames, loadConstellations } from './constellations.js';
 import { ATMOSPHERE_GLSL, RT, altitudeKm, atmosphereUniforms, sunColorFrom } from './atmosphere.js';
 import { WGS84_A, WGS84_B } from './geo.js';
-import { MOON, bodyToEcef } from './bodies.js';
+import { BODIES, EARTH, MOON, bodyCentre, bodyToEcef, bodyTurn } from './bodies.js';
+import { worldPicture } from './worldPictures.js';
+import { RINGED, RINGS, RING_SHADOW_GLSL, loadRings, placeRings, ringUniforms, ringsMesh } from './rings.js';
+import { EARTH_ORDER } from './earthDepth.js';
 
 // The sky in its place now (see sky.js): the stars (the skybox, turned to
-// them), Map → Constellations (their figures and names), the Sun and the
-// Moon, and the air's light (see atmosphere.js): a blue sky by day, sunrise
+// them), Map → Constellations (their figures and names), the Sun, the Moon,
+// the Earth and the other worlds (bodies.js: each a sphere in its own frame,
+// lit by the Sun, a dot once it's smaller than a few pixels), and the air's light (see atmosphere.js): a blue sky by day, sunrise
 // and sunset, none above the air. The stars and the rest at infinity: drawn
 // round the viewer on a sphere far enough out that the eyes' separation
 // doesn't show. The air on the Earth itself (a shell round it, its far side:
@@ -30,16 +34,13 @@ const MOON_URL = `${BASE}img/moon.jpg`; // NASA SVS CGI Moon Kit (LRO), public d
 
 const LINE_COLOR = new THREE.Color('#7f9cc8');
 const LINE_OPACITY = 0.45;
-const LABEL_COLOR = '#a9bfe0';
-const LABEL_DEG = 1.0; // a name's height (its letters') in the sky
-const LABEL_FONT_PX = 34;
-const LABEL_ROW_PX = 48;
-const ATLAS = [1024, 2048]; // the names' texture: two columns
+const RETRY_MS = 10000;
 const GLOW_DEG = 9; // the Sun's glow reaches this far out
 const EARTHSHINE = 0.025; // the Moon's dark side, lit faintly by the Earth
 
 // drawn first (the ground goes over them), in this order
-const ORDER = { lines: -1040, names: -1039, moonDisc: -1020, air: -1010, sun: -1005, moon: -1000, earth: -1000, bodyNames: -999 };
+const ORDER = { lines: -1040, names: -1039, dots: -1030, moonDisc: -1020, air: -1010, sun: -1005, moon: -1000, earth: -1000, worlds: -1000, bodyNames: -999 }; // (the worlds: the furthest first, a hundredth apart, each one's rings just after it)
+const RINGS_AT_HOME = EARTH_ORDER.tiles + 5; // (at their planet: over its globe, before the depth's cleared for what's near)
 const FIRST = { transparent: false, depthTest: false, depthWrite: false }; // (opaque, so before the ground; blending as set)
 const OVER = { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
 const AIR_STEPS = 12;
@@ -49,12 +50,20 @@ const GLOW_IN_AIR = 0.6; // the Sun's glow, under the sky (which has its own, ro
 const gibsWorld = (layer, w, extra = '') => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${layer}&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${w}&HEIGHT=${w / 2}&FORMAT=image/jpeg${extra}`;
 const EARTH_DAY_URL = gibsWorld('BlueMarble_ShadedRelief_Bathymetry', 2048);
 const EARTH_NIGHT_URL = gibsWorld('VIIRS_Black_Marble', 1024, '&TIME=2016-01-01');
-// Map → Location Markers: the Earth, the Moon and the Sun named, once they're this small in the sky (an angular radius)
+// Map → Location Markers: the worlds and the Sun named, once they're this small in the sky (an angular radius)
 const BODY_NAMED_UNDER = 5 * DEG;
 const BODY_NAME_FADE_S = 0.35; // a name's fade in or out, s
 const BODY_NAME_DEG = 0.9; // the names' letters' height in the sky
 const BODY_NAME_GAP = 0.6 * DEG; // from the body's edge to its name
-const BODY_NAMES = ['Earth', 'Moon', 'Sun'];
+// every world in the sky, the Earth and the Moon first (their meshes their own), the rest as worldMesh draws them
+const SKY_IDS = ['earth', 'moon', 'mercury', 'venus', 'mars', 'phobos', 'vesta', 'ceres', 'jupiter', 'io', 'europa', 'ganymede', 'saturn', 'enceladus', 'uranus', 'neptune', 'pluto', 'charon'];
+const BODY_NAMES = ['Earth', 'Moon', 'Sun', ...SKY_IDS.slice(2).map((id) => BODIES[id].name)];
+const nameIndex = (k) => (k < 2 ? k : k + 1); // (SKY_IDS' k-th's name: the Sun's is the third)
+const SUN_RADIUS = 696.34e6; // m
+const DOT_PX = 3.5; // a world's dot, across (CSS px)
+const DOT_UNDER_PX = 2.5; // a world's dot shows while its disc is narrower than this (px across), its sphere once wider than DISC_OVER_PX
+const DISC_OVER_PX = 1;
+const MOON_NAME_APART = 1 * DEG; // a moon's name only once it's this far from its planet in the sky (from the Earth, Jupiter's are huddled round it), or you're in that planet's family
 
 /** A vertex shader's end: at the far plane. */
 const AT_INFINITY = /* glsl */ `gl_Position.z = gl_Position.w * ${FAR_DEPTH};`;
@@ -79,7 +88,7 @@ const lineMaterial = () =>
     ...OVER,
   });
 
-// Billboards (the names, the Sun): each vertex at a direction (`position`),
+// Billboards (the worlds' names, the Sun): each vertex at a direction (`position`),
 // put out by `corner` (rad, across and up the view), so they keep their size
 // in the sky and stand upright on the screen.
 const BILLBOARD_VERTEX = /* glsl */ `
@@ -94,85 +103,48 @@ const BILLBOARD_VERTEX = /* glsl */ `
     ${AT_INFINITY}
   }`;
 
-/** The constellations' names: one quad each, their letters from one canvas. */
-function namesMesh() {
-  const canvas = document.createElement('canvas');
-  [canvas.width, canvas.height] = ATLAS;
-  const ctx = canvas.getContext('2d');
-  ctx.font = `500 ${LABEL_FONT_PX}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-  ctx.fillStyle = LABEL_COLOR;
-  ctx.textBaseline = 'middle';
-  const columnW = ATLAS[0] / 2;
-  const positions = [];
-  const corners = [];
-  const uvs = [];
-  const index = [];
-  const dir = new THREE.Vector3();
-  const perPx = (LABEL_DEG * DEG) / LABEL_FONT_PX; // (radians a canvas pixel)
-  NAMES.forEach(([name, ra, dec], i) => {
-    const column = i % 2;
-    const row = Math.floor(i / 2);
-    const x0 = column * columnW + 8;
-    const y0 = row * LABEL_ROW_PX;
-    const w = Math.min(columnW - 16, Math.ceil(ctx.measureText(name).width) + 4);
-    ctx.fillText(name, x0 + 2, y0 + LABEL_ROW_PX / 2, columnW - 20);
-    fromRaDec(ra * DEG, dec * DEG, dir);
-    const hw = (w / 2) * perPx;
-    const hh = (LABEL_ROW_PX / 2) * perPx;
-    const base = positions.length / 3;
-    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      positions.push(dir.x, dir.y, dir.z);
-      corners.push(sx * hw, sy * hh);
-      uvs.push((x0 + (sx > 0 ? w : 0)) / ATLAS[0], 1 - (y0 + (sy > 0 ? 0 : LABEL_ROW_PX)) / ATLAS[1]);
-    }
-    index.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  });
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('corner', new THREE.Float32BufferAttribute(corners, 2));
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  geometry.setIndex(index);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
-  const material = new THREE.ShaderMaterial({
-    name: 'ConstellationNames',
-    uniforms: { map: { value: texture } },
-    vertexShader: BILLBOARD_VERTEX,
-    fragmentShader: /* glsl */ `
-      uniform sampler2D map;
-      varying vec2 vUv;
-      void main() {
-        vec4 t = texture2D(map, vUv);
-        if (t.a < 0.01) discard;
-        gl_FragColor = vec4(t.rgb, t.a * 0.85);
-        #include <colorspace_fragment>
-      }`,
-    ...FIRST,
-    ...OVER,
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = ORDER.names;
-  return mesh;
+/** A constellation's name (a location marker's sprite) drawn with the sky: before the air and the ground, at infinity. */
+function inTheSky(sprite) {
+  const m = sprite.material;
+  Object.assign(m, FIRST, OVER);
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', AT_INFINITY);
+  };
+  m.customProgramCacheKey = () => 'inTheSky';
+  sprite.renderOrder = ORDER.names;
+  sprite.frustumCulled = false;
 }
 
-/** The constellations' figures and names, in the stars' frame (J2000). */
+/**
+ * The constellations' figures and names, in the stars' frame (J2000): empty until `userData.load()`
+ * (called while they're wanted; asked again RETRY_MS after a failure), `userData.names` then their names.
+ */
 function constellationsGroup() {
   const group = new THREE.Group();
   group.name = 'constellations';
-  const positions = new Float32Array((LINES.length / 2) * 3);
-  const v = new THREE.Vector3();
-  for (let i = 0; i < LINES.length / 2; i++) {
-    fromRaDec(LINES[i * 2] * DEG, LINES[i * 2 + 1] * DEG, v);
-    positions.set([v.x, v.y, v.z], i * 3);
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  const lines = new THREE.LineSegments(geometry, lineMaterial());
-  lines.frustumCulled = false;
-  lines.renderOrder = ORDER.lines;
-  group.add(lines, namesMesh());
+  let askAt = 0;
+  group.userData.load = () => {
+    if (performance.now() < askAt) return;
+    askAt = Infinity;
+    loadConstellations()
+      .then(({ names, lines }) => {
+        if (group.userData.gone) return;
+        const positions = new Float32Array((lines.length / 2) * 3);
+        const v = new THREE.Vector3();
+        for (let i = 0; i < lines.length / 2; i++) fromRaDec(lines[i * 2] * DEG, lines[i * 2 + 1] * DEG, v).toArray(positions, i * 3);
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const figures = new THREE.LineSegments(geometry, lineMaterial());
+        figures.frustumCulled = false;
+        figures.renderOrder = ORDER.lines;
+        group.userData.names = new ConstellationNames(names.map(([name, ra, dec, rank]) => ({ name, rank, at: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(RADIUS) })), inTheSky);
+        group.add(figures, group.userData.names.group);
+      })
+      .catch((e) => {
+        askAt = performance.now() + RETRY_MS;
+        console.warn('[earth] constellations unavailable:', e?.message ?? e);
+      });
+  };
   return group;
 }
 
@@ -186,15 +158,16 @@ function sunMesh() {
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
   const material = new THREE.ShaderMaterial({
     name: 'Sun',
-    uniforms: { tint: { value: new THREE.Color(1, 1, 1) }, glowScale: { value: 1 } },
+    uniforms: { tint: { value: new THREE.Color(1, 1, 1) }, glowScale: { value: 1 }, discDeg: { value: SUN_ANGULAR_RADIUS / DEG } },
     vertexShader: BILLBOARD_VERTEX,
     fragmentShader: /* glsl */ `
       uniform vec3 tint;
       uniform float glowScale;
+      uniform float discDeg; // (its angular radius: smaller further out)
       varying vec2 vCorner;
       void main() {
         float r = length(vCorner) / ${DEG.toFixed(8)}; // degrees from its centre
-        float disc = 1.0 - smoothstep(${(SUN_ANGULAR_RADIUS / DEG) * 0.92}, ${(SUN_ANGULAR_RADIUS / DEG) * 1.06}, r);
+        float disc = 1.0 - smoothstep(discDeg * 0.92, discDeg * 1.06, r);
         float glow = 0.55 * exp(-r / 0.35) + 0.14 * exp(-r / 1.6) + 0.04 * exp(-r / 4.5);
         glow *= 1.0 - smoothstep(${GLOW_DEG * 0.7}, ${GLOW_DEG}.0, r);
         // (its disc keeps its brightness as the air dims it, till it's well down: only its colour goes)
@@ -327,15 +300,124 @@ function earthMesh() {
 }
 
 /**
- * Map → Location Markers, in the sky: the Earth, the Moon and the Sun named
- * beside them (a billboard each, as the constellations' names), once they're
+ * Another world, seen from wherever you are (bodies.js): a sphere in its own frame, its picture
+ * (worldPictures.js) lit by the Sun, Saturn's rings' shadow on it, its night
+ * side dark (hiding the stars behind it). Drawn over the stars, as the Earth is from the Moon.
+ */
+function worldMesh(id, geometry) {
+  const ringed = RINGS[id]?.shadow;
+  const material = new THREE.ShaderMaterial({
+    name: `Sky-${id}`,
+    defines: ringed ? { RINGED: 1 } : {},
+    // (its picture asked for the first time it's big enough to see: see pictureOnSight; till then, its colour)
+    uniforms: { map: { value: null }, color: { value: new THREE.Color(BODIES[id].color) }, pictured: { value: 0 }, sun: { value: new THREE.Vector3(1, 0, 0) }, ...(ringed ? { ...ringUniforms(id), sunHere: { value: new THREE.Vector3(1, 0, 0) }, squash: { value: 1 - BODIES[id].flattening } } : {}) },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      #ifdef RINGED
+      uniform float squash;
+      varying vec3 vAt; // (in the world's frame, in its radii)
+      #endif
+      void main() {
+        #ifdef RINGED
+        vAt = vec3(position.x, -position.z, position.y * squash);
+        #endif
+        vUv = uv;
+        vNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        ${AT_INFINITY}
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D map;
+      uniform vec3 color;
+      uniform float pictured;
+      uniform vec3 sun; // (world)
+      varying vec2 vUv;
+      varying vec3 vNormal;
+      #ifdef RINGED
+      uniform vec3 sunHere; // (in the world's frame)
+      varying vec3 vAt;
+      ${RING_SHADOW_GLSL}
+      #endif
+      void main() {
+        vec3 albedo = pictured > 0.5 ? texture2D(map, vUv).rgb : color * color; // (the colour's sRGB: roughly linear)
+        float light = max(dot(normalize(vNormal), sun), 0.0);
+        #ifdef RINGED
+        light *= ringShade(vAt, sunHere);
+        #endif
+        gl_FragColor = vec4(albedo * (1.25 * light + 0.01), 1.0);
+        #include <colorspace_fragment>
+      }`,
+    ...FIRST,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = ORDER.worlds;
+  mesh.userData.id = id;
+  return mesh;
+}
+
+/** A world in the sky's picture (worldPictures.js), asked for once it's shown as a disc: not every world's tiles at the start. */
+function pictureOnSight(mesh) {
+  const u = mesh.material.uniforms;
+  if (!u?.pictured || mesh.userData.asked) return;
+  mesh.userData.asked = true;
+  const picture = worldPicture(mesh.userData.id);
+  u.map.value = picture;
+  u.pictured.value = picture ? 1 : 0;
+}
+
+/** Every world's dot, while it's too small to see as a disc: a point each (SKY_IDS' order), its colour bodies.js's, its fade an attribute. */
+function dotsMesh() {
+  const n = SKY_IDS.length;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(SKY_IDS.flatMap((id) => new THREE.Color(BODIES[id].color).toArray()), 3));
+  geometry.setAttribute('fade', new THREE.Float32BufferAttribute(new Float32Array(n), 1));
+  const material = new THREE.ShaderMaterial({
+    name: 'WorldDots',
+    uniforms: { size: { value: DOT_PX } },
+    vertexShader: /* glsl */ `
+      attribute vec3 color;
+      attribute float fade;
+      uniform float size;
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        vColor = color;
+        vFade = fade;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position * ${RADIUS.toFixed(1)}, 1.0);
+        ${AT_INFINITY}
+        gl_PointSize = fade > 0.0 ? size : 0.0;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      varying float vFade;
+      void main() {
+        float r = length(gl_PointCoord - 0.5) * 2.0;
+        float a = (1.0 - smoothstep(0.55, 1.0, r)) * vFade;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(vColor, a);
+      }`,
+    ...FIRST,
+    ...OVER,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  points.renderOrder = ORDER.dots;
+  return points;
+}
+
+/**
+ * Map → Location Markers, in the sky: the worlds and the Sun named
+ * beside them (a billboard each), once they're
  * small (BODY_NAMED_UNDER) and not behind the body you're at.
  */
 function bodyNamesMesh() {
   const rowPx = 64;
   const fontPx = 40;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
+  canvas.width = 320;
   canvas.height = rowPx * BODY_NAMES.length;
   const ctx = canvas.getContext('2d');
   ctx.font = `700 ${fontPx}px system-ui, -apple-system, "Segoe UI", sans-serif`;
@@ -475,12 +557,17 @@ const _q = new THREE.Quaternion();
 const _sun = new THREE.Vector3();
 const _bg = new THREE.Quaternion();
 const _viewer = new THREE.Vector3();
-const _moon = new THREE.Vector3();
-const _earth = new THREE.Vector3();
-const _earthWorld = new THREE.Vector3();
-const _moonDir = new THREE.Vector3();
 const _rel = new THREE.Vector3();
-const _origin = new THREE.Vector3();
+const _rel2 = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _world = new THREE.Vector3();
+const _sunDir = new THREE.Vector3();
+const _bodySun = new THREE.Vector3();
+const _qRing = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _ringAt = new THREE.Vector3();
+const _ringScale = new THREE.Vector3();
+const _ringMatrix = new THREE.Matrix4();
 const SKYBOX_TO_J2000 = J2000_FROM_GALACTIC.clone().multiply(GALACTIC_FROM_SKYBOX);
 const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0)));
 
@@ -492,17 +579,33 @@ const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Ma
 export function SkyLayer({ pose, stars, constellations, bodies, markers = true }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
-  const things = useMemo(() => ({ constellations: constellationsGroup(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh() }), []);
+  const size = useThree((s) => s.size);
+  const dpr = useThree((s) => s.viewport.dpr);
+  const things = useMemo(() => {
+    const sphere = new THREE.SphereGeometry(1, 48, 24);
+    const t = { constellations: constellationsGroup(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
+    t.worlds = Object.fromEntries(SKY_IDS.slice(2).map((id) => [id, worldMesh(id, sphere)]));
+    t.rings = Object.fromEntries(RINGED.map((id) => [id, ringsMesh(id)]));
+    t.meshes = { earth: t.earth, moon: t.moon, ...t.worlds }; // (each world's, SKY_IDS' ids)
+    return t;
+  }, []);
   const root = useRef(null);
 
   useEffect(
     () => () => {
+      things.constellations.userData.gone = true;
+      things.constellations.userData.names?.dispose();
       things.constellations.traverse((o) => {
         o.geometry?.dispose();
-        o.material?.uniforms?.map?.value?.dispose();
         o.material?.dispose();
       });
-      for (const mesh of [things.sun, things.moon, things.air, things.earth, things.names]) {
+      for (const mesh of Object.values(things.worlds)) mesh.material.dispose(); // (their pictures kept: worldPictures.js's, shared)
+      things.sphere.dispose();
+      for (const mesh of Object.values(things.rings)) {
+        mesh.geometry.dispose();
+        mesh.material.dispose(); // (their textures kept: rings.js's, shared)
+      }
+      for (const mesh of [things.sun, things.moon, things.air, things.earth, things.names, things.dots]) {
         mesh.geometry.dispose();
         mesh.material.uniforms?.map?.value?.dispose();
         mesh.material.uniforms?.day?.value?.dispose();
@@ -518,7 +621,6 @@ export function SkyLayer({ pose, stars, constellations, bodies, markers = true }
     updateSky();
     // the stars' frame (J2000) in the world: the Earth's turn (from wherever you are: see EarthPose ecefTurn), after the sky's turn into the Earth's frame now
     const ecefToWorld = pose.ecefTurn(_turn);
-    const atMoon = pose.body === MOON;
     const starsToWorld = _q.multiplyQuaternions(ecefToWorld, sky.stars);
     // the skybox behind (three.js looks a world direction up as the background's rotation, transposed: so, the texture's frame into the world's)
     scene.backgroundRotation.setFromQuaternion(_bg.multiplyQuaternions(starsToWorld, SKYBOX_TO_J2000));
@@ -529,67 +631,107 @@ export function SkyLayer({ pose, stars, constellations, bodies, markers = true }
     const c = things.constellations;
     c.visible = stars && constellations;
     c.quaternion.copy(starsToWorld);
+    if (c.visible) {
+      c.userData.load();
+      c.userData.names?.update(camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr); // (as the ground's markers: Earth.jsx)
+    }
 
     // the air, on the Earth
+    const home = pose.body;
     const air = things.air;
-    air.visible = bodies && !atMoon; // (none at the Moon; the Earth's, seen from there, is in the Earth's own look)
+    air.visible = bodies && home === EARTH; // (none elsewhere; the Earth's, seen from afar, is in the Earth's own look)
     air.matrix.copy(pose.matrix);
     air.matrixWorldNeedsUpdate = true;
 
-    _sun.copy(sky.sun).applyQuaternion(ecefToWorld); // (world)
+    // where you are (ECEF), and the Sun from there (its direction, and how big it looks: smaller further out)
+    bodyToEcef(home, pose.toEcef(_cam, _viewer));
+    _rel.copy(sky.sunAt).sub(_viewer);
+    const sunDistance = _rel.length();
+    _sunDir.copy(_rel).divideScalar(sunDistance);
+    _sun.copy(_sunDir).applyQuaternion(ecefToWorld); // (world)
     things.sun.visible = bodies;
     // its colour: through the air from where you are; its glow less under the sky (the sky has its own)
-    bodyToEcef(pose.body, pose.toEcef(_cam, _viewer));
     const sunMaterial = things.sun.material.uniforms;
     sunColorFrom(_viewer, sky.sun, sunMaterial.tint.value);
     sunMaterial.glowScale.value = THREE.MathUtils.lerp(1, GLOW_IN_AIR, 1 - THREE.MathUtils.smoothstep(altitudeKm(_viewer), 20, 100));
+    sunMaterial.discDeg.value = Math.max(0.02, Math.asin(Math.min(1, SUN_RADIUS / sunDistance)) / DEG);
     // (the quad's four corners all at the Sun's direction; `corner` spreads them)
     const p = things.sun.geometry.attributes.position;
     for (let i = 0; i < 4; i++) p.setXYZ(i, _sun.x, _sun.y, _sun.z);
     p.needsUpdate = true;
 
-    // the Moon, seen from where you are (it's near enough that that matters: up to a degree)
-    const moon = things.moon;
-    moon.visible = moon.userData.disc.visible = bodies && !atMoon; // (at the Moon, it's the ground)
-    _moon.copy(sky.moon).sub(_viewer); // (ECEF, m)
-    const distance = _moon.length();
-    _moon.divideScalar(distance).applyQuaternion(ecefToWorld); // (world, a unit vector)
-    moon.position.copy(_moon).multiplyScalar(RADIUS);
-    moon.scale.setScalar(RADIUS * Math.tan(Math.asin(Math.min(1, MOON_RADIUS / distance))));
-    // its own frame (sky.js moonTurn: its near side toward the Earth's centre, the same as its tiles'), from three's sphere's (longitude 0 along +X, north +Y, longitude -90° +Z)
-    moon.quaternion.multiplyQuaternions(ecefToWorld, sky.moonTurn).multiply(SPHERE_TO_MOON);
-    moon.material.uniforms.sun.value.copy(_sun);
-    const disc = moon.userData.disc;
-    disc.position.copy(moon.position);
-    disc.quaternion.copy(moon.quaternion);
-    disc.scale.copy(moon.scale);
-    const moonRadius = Math.asin(Math.min(1, MOON_RADIUS / distance));
-
-    // the Earth, from the Moon (at the Earth, it's the ground)
-    const earth = things.earth;
-    const fromEarth = _viewer.length();
-    _earth.copy(_viewer).negate().divideScalar(fromEarth); // (ECEF, unit: toward the Earth's centre)
-    const earthRadius = Math.asin(Math.min(1, WGS84_A / fromEarth));
-    earth.visible = bodies && atMoon;
-    _earthWorld.copy(_earth).applyQuaternion(ecefToWorld);
-    earth.position.copy(_earthWorld).multiplyScalar(RADIUS);
-    earth.scale.setScalar(RADIUS * Math.tan(earthRadius));
-    earth.quaternion.multiplyQuaternions(ecefToWorld, SPHERE_TO_MOON); // (the same sphere's frame into the Earth's: x longitude 0, y north… as the Moon's into its own)
-    earth.material.uniforms.sun.value.copy(_sun);
-
-    // their names (Map → Location Markers), once small, and not behind the body you're at
+    // the worlds, seen from where you are (the Moon near enough that that matters: up to a degree), each in its own
+    // frame, lit by the Sun as it shines there; the one you're at is the ground, not in the sky
+    const pxPerRad = (gl.xr.isPresenting ? 1000 : size.height) / ((state.camera.fov || 60) * DEG);
+    const homeCentre = bodyCentre(home);
+    const dots = things.dots.geometry.attributes;
     const names = things.names;
     names.visible = bodies && markers;
-    if (names.visible) {
-      const homeCentre = atMoon ? sky.moon : _origin;
-      const homeR = atMoon ? MOON_RADIUS : WGS84_A;
-      const far = 1e13;
-      // (directions ECEF, from the viewer)
-      _moonDir.copy(sky.moon).sub(_viewer).normalize();
-      placeName(names, 0, _earthWorld, earthRadius, earthRadius < BODY_NAMED_UNDER && !(atMoon && blocked(_viewer, _earth, homeCentre, homeR, fromEarth)), dt);
-      placeName(names, 1, _moon, moonRadius, moonRadius < BODY_NAMED_UNDER && !(!atMoon && blocked(_viewer, _moonDir, homeCentre, homeR, distance)), dt);
-      placeName(names, 2, _sun, SUN_ANGULAR_RADIUS, !blocked(_viewer, sky.sun, homeCentre, homeR, far), dt);
-    }
+    const parentOf = (b) => b.parent ?? null;
+    // (the worlds' order: the furthest first, so a moon passes in front of its planet and its rings, or behind)
+    const away = SKY_IDS.map((id) => [id, bodyCentre(BODIES[id]).distanceToSquared(_viewer)]).sort((a, b) => b[1] - a[1]);
+    away.forEach(([id], i) => (things.meshes[id].renderOrder = ORDER.worlds + i * 0.01));
+    SKY_IDS.forEach((id, k) => {
+      const body = BODIES[id];
+      const mesh = things.meshes[id];
+      const centre = bodyCentre(body);
+      _rel.copy(centre).sub(_viewer); // (ECEF, m)
+      const distance = _rel.length();
+      _dir.copy(_rel).divideScalar(distance); // (ECEF, unit)
+      const radius = Math.asin(Math.min(1, body.radius / distance)); // (rad, as seen)
+      const shown = bodies && body !== home;
+      const px = 2 * radius * pxPerRad; // (its disc across, px)
+      _world.copy(_dir).applyQuaternion(ecefToWorld);
+      mesh.visible = shown && px > DISC_OVER_PX;
+      if (mesh.userData.disc) mesh.userData.disc.visible = mesh.visible;
+      if (mesh.visible) {
+        pictureOnSight(mesh);
+        mesh.position.copy(_world).multiplyScalar(RADIUS);
+        mesh.scale.setScalar((RADIUS * body.radius) / distance); // (its true shape: the rings', round it, meet it)
+        mesh.scale.y *= 1 - (body.flattening ?? 0); // (y: the sphere's north)
+        // its own frame (bodies.js bodyTurn: the Moon's near side toward the Earth's centre, the same as its tiles'), from three's sphere's (longitude 0 along +X, north +Y, longitude -90° +Z)
+        mesh.quaternion.multiplyQuaternions(ecefToWorld, bodyTurn(body, _q2)).multiply(SPHERE_TO_MOON);
+        mesh.material.uniforms.sun.value.copy(_bodySun.copy(sky.sunAt).sub(centre).normalize().applyQuaternion(ecefToWorld));
+        mesh.material.uniforms.sunHere?.value.copy(sky.sunAt).sub(centre).normalize().applyQuaternion(_q2.invert());
+        const disc = mesh.userData.disc;
+        if (disc) {
+          disc.position.copy(mesh.position);
+          disc.quaternion.copy(mesh.quaternion);
+          disc.scale.copy(mesh.scale);
+        }
+      }
+      // its rings: round it in the sky; at the planet itself, round its globe
+      const rings = things.rings[id];
+      if (rings) {
+        const here = body === home;
+        if (here || mesh.visible) loadRings(id);
+        rings.visible = (here || mesh.visible) && rings.material.uniforms.ringReady.value > 0;
+        if (rings.visible) {
+          const turn = bodyTurn(body, _q2);
+          if (here) _ringMatrix.copy(pose.matrix).scale(_ringScale.setScalar(body.radius));
+          else _ringMatrix.compose(_ringAt.copy(_world).multiplyScalar(RADIUS).add(_cam), _qRing.multiplyQuaternions(ecefToWorld, turn), _ringScale.setScalar((RADIUS * body.radius) / distance));
+          placeRings(rings, _ringMatrix, _bodySun.copy(sky.sunAt).sub(centre).normalize().applyQuaternion(turn.invert()));
+          rings.renderOrder = here ? RINGS_AT_HOME : mesh.renderOrder + 0.005;
+        }
+      }
+      // its dot, while it's small (fading out as its disc grows)
+      dots.position.setXYZ(k, _world.x, _world.y, _world.z);
+      dots.fade.setX(k, shown ? 1 - THREE.MathUtils.smoothstep(px, DISC_OVER_PX, DOT_UNDER_PX) : 0);
+      // its name (Map → Location Markers), once small, not behind the body you're at or another's disc; a moon's not while it's huddled by its planet, seen from outside that family
+      if (names.visible) {
+        const planet = parentOf(body);
+        const family = planet && (home.id === planet || parentOf(home) === planet);
+        let huddled = false;
+        if (planet && !family) {
+          _rel2.copy(bodyCentre(BODIES[planet])).sub(_viewer).normalize();
+          huddled = _rel2.angleTo(_dir) < MOON_NAME_APART;
+        }
+        placeName(names, nameIndex(k), _world, radius, shown && radius < BODY_NAMED_UNDER && !huddled && !blocked(_viewer, _dir, homeCentre, home.radius, distance) && !SKY_IDS.some((other) => other !== id && things.meshes[other].visible && blocked(_viewer, _dir, bodyCentre(BODIES[other]), BODIES[other].radius, distance)), dt);
+      }
+    });
+    dots.position.needsUpdate = true;
+    dots.fade.needsUpdate = true;
+    if (names.visible) placeName(names, 2, _sun, Math.asin(Math.min(1, SUN_RADIUS / sunDistance)), !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance), dt);
   });
 
   return (
@@ -600,14 +742,21 @@ export function SkyLayer({ pose, stars, constellations, bodies, markers = true }
         <primitive object={things.moon} />
         <primitive object={things.moon.userData.disc} />
         <primitive object={things.earth} />
+        {Object.values(things.worlds).map((mesh) => (
+          <primitive key={mesh.material.name} object={mesh} />
+        ))}
+        <primitive object={things.dots} />
         <primitive object={things.names} />
       </group>
       {/* (in the world: its matrix the Earth's pose) */}
       <primitive object={things.air} />
+      {Object.values(things.rings).map((mesh) => (
+        <primitive key={mesh.name} object={mesh} />
+      ))}
     </>
   );
 }
 
-/** The Sun's direction in the world (a unit vector), into `out`: for lights. */
-export const sunInWorld = (pose, out = new THREE.Vector3()) => out.copy(sky.sun).applyQuaternion(pose.ecefTurn(_turnOut));
+/** The Sun's direction in the world (a unit vector), into `out`: for lights; as it shines on the body you're at. */
+export const sunInWorld = (pose, out = new THREE.Vector3()) => out.copy(sky.sunAt).sub(bodyCentre(pose.body)).normalize().applyQuaternion(pose.ecefTurn(_turnOut));
 const _turnOut = new THREE.Quaternion();

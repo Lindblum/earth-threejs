@@ -27,7 +27,7 @@ import { EARTH, turnFromEcef } from './bodies.js';
 // ground's up is always theirs, and it's the ground beneath them that's
 // followed as finer heights load.
 
-export const SCALE = Object.freeze({ min: 5e-8, max: 10, flight: 1e-9 }); // the smallest (a globe about 60 cm across) and biggest the world gets; flying between the Earth and the Moon, this small
+export const SCALE = Object.freeze({ min: 2e-8, max: 10, flight: 1e-9 }); // the smallest (1:50,000,000, an Earth about 25 cm across) and biggest the world gets; flying between the Earth and the Moon, this small
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
 // A head that goes nearer the ground than this (or under it) is pushed back

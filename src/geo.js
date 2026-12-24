@@ -66,11 +66,14 @@ export function angleDiff(a, b) {
   return d;
 }
 
-/** "47.6062° N, 122.3321° W" */
+/**
+ * "47.6062° N, 122.3321° W". The side's letter goes by the figure as shown: one that rounds to 0 is N or E (not S or W
+ * by a hair, flickering as you sit on the Equator or the prime meridian), and 180° is E.
+ */
 export function formatLatLon(lat, lon, digits = 4) {
-  const la = lat / DEG;
-  const lo = angleDiff(lon, 0) / DEG;
-  return `${Math.abs(la).toFixed(digits)}° ${la >= 0 ? 'N' : 'S'}, ${Math.abs(lo).toFixed(digits)}° ${lo >= 0 ? 'E' : 'W'}`;
+  const la = Number((lat / DEG).toFixed(digits));
+  const lo = Number((angleDiff(lon, 0) / DEG).toFixed(digits));
+  return `${Math.abs(la).toFixed(digits)}° ${la >= 0 ? 'N' : 'S'}, ${Math.abs(lo).toFixed(digits)}° ${lo >= 0 || lo === -180 ? 'E' : 'W'}`;
 }
 
 /** A tile mesh's grid edge vertices, (i, j) of an n × n grid, clockwise from the north-west corner as seen from above (each corner once). */
@@ -81,4 +84,15 @@ export function edgeLoop(n) {
   for (let i = n; i > 0; i--) loop.push([i, n]); // south, east to west
   for (let j = n; j > 0; j--) loop.push([0, j]); // west, south to north
   return loop;
+}
+
+/**
+ * How far the surface of a world flattened by `f` lies under the sphere of its equator's `radius`, at `lat` (rad, from its
+ * centre): 0 at the equator, down to -f × radius at the poles (m). A giant's "ground" is this high (moonGlobe.js, tileWorker.js).
+ */
+export function shapeOf(radius, f, lat) {
+  if (!f) return 0;
+  const c = Math.cos(lat) * (1 - f);
+  const s = Math.sin(lat);
+  return radius * ((1 - f) / Math.sqrt(c * c + s * s) - 1);
 }

@@ -5,7 +5,8 @@
 // slider sets a value along its track; the rest toggle when pressed.
 
 import { XR_RESOLUTION } from './xrResolution.js';
-import { IMAGERY, IMAGERY_IDS } from './sources.js';
+import { IMAGERY, IMAGERY_IDS, WORLD_MAPS, worldMap } from './sources.js';
+import { BODIES, WORLDS } from './bodies.js';
 import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
 
@@ -50,7 +51,7 @@ export function optionsPanel({ scale, realScale, ...menu }) {
         : Math.abs(scale - 1) < 1e-3
           ? "The world's scale: real size. Scroll, or in XR hold both grips and move your hands apart or together, to scale it"
           : "The world's scale. Press for real size, where you are",
-      widest: '1:20,000,000',
+      widest: '1:50,000,000',
     },
     ...menu,
   };
@@ -94,7 +95,7 @@ const VIEW_LABELS = {
   phoneAR: 'XR: Phone AR',
   phoneViewer: 'XR: Phone Viewer',
 };
-const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
+export const VIEW_ICONS = { normal: 'monitor', sbs: 'monitorSbs', sbsFull: 'monitorSbsFull', hmd: 'vr', phoneAR: 'phone', phoneViewer: 'phoneViewer' };
 
 /**
  * The views this device can show. `env`: { phone, headset, xrSupported }.
@@ -185,6 +186,9 @@ const metres = (v) => `${v.toFixed(1)} m`;
  * (in `state.dropdowns`), lists every choice beneath it. `choices`:
  * [{ value, label, icon?, disabled?, title? }]. Choosing one sends "pick:<id>:<index>".
  */
+/** "the Moon", or another world's name (bodies.js), for a sentence. */
+const worldName = (id) => (id === 'moon' || !BODIES[id] ? 'the Moon' : BODIES[id].name);
+
 function dropdown(state, id, choices, current) {
   return {
     open: state.dropdowns.includes(id),
@@ -259,17 +263,17 @@ export function menuItems(state, env) {
   // Controls: the gyro's settings, then a drawing of what the input last touched does (controlsGuide.js)
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
-  const controls = group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', ['gyroTurning', 'findGyro', 'gyroSensitivity']);
-  controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale)) : null;
+  const controls = group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', ['orbit', 'gyroTurning', 'findGyro', 'gyroSensitivity']);
+  controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale, state.orbit === 'object')) : null;
   return [
-    // (at the Moon, only what's there: its one imagery, none of the Earth's layers; Search finds the Moon's names, and the Earth's places)
-    ...(state.body === 'moon'
+    // (at the Moon or another world, only what's there: its own maps, none of the Earth's layers; Search finds every world's names, and the Earth's places)
+    ...(state.body && state.body !== 'earth'
       ? [
-          group('location', 'Location', 'location', ['locationInfo', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['moonImagery', 'terrain', 'locationMarkers', 'constellations', 'detail', 'tileMemory', 'clearCache']),
+          group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
+          group('map', 'Map', 'layers', ['worldImagery', 'terrain', 'locationMarkers', 'constellations', 'detail', 'tileMemory', 'clearCache']),
         ]
       : [
-          group('location', 'Location', 'location', ['locationInfo', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
+          group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
           group('map', 'Map', 'layers', ['imagery', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
@@ -282,7 +286,23 @@ export function menuItems(state, env) {
   ];
 }
 
-const MOON_IMAGERY = 'LRO Camera';
+
+/** Another world's Map → Imagery: its own maps (sources.js WORLD_MAPS), the choice kept for each world. */
+function worldImagery(state) {
+  const id = WORLD_MAPS[state.body] ? state.body : 'moon';
+  const maps = WORLD_MAPS[id];
+  const map = worldMap(id, state.worldImagery);
+  const only = Object.keys(maps).length < 2;
+  return {
+    id: 'worldImagery',
+    label: `Imagery: ${map.label}`,
+    icon: 'satellite',
+    ...(only
+      ? { disabled: true }
+      : { dropdown: dropdown(state, 'worldImagery', Object.entries(maps).map(([value, m]) => ({ value, label: m.label, icon: 'satellite', title: m.about })), Object.keys(maps).find((k) => maps[k] === map)) }),
+    title: `At ${worldName(id)}: ${map.about}${only ? ', the one there' : ''}`,
+  };
+}
 
 const imageryIcon = (id) => (IMAGERY[id].group === 'photo' ? 'satellite' : 'map');
 
@@ -295,7 +315,18 @@ function settingsById(state, env) {
   const gyro = env.gyro ?? {}; // { supported (WebHID), name (the connected pad, or null), status }
   const noWebHID = "This browser can't read a gamepad's gyro (it needs WebHID: Chrome or Edge on a computer)";
   const items = [
-    // --- Controls: a gamepad's gyro turns and tilts the view, beside the right stick (gyro.js) ---
+    // --- Controls: what the right stick and right-drag turn the view round (gamepad.js's orbitMode), then a gamepad's gyro beside the right stick (gyro.js) ---
+    {
+      id: 'orbit',
+      label: `Orbit: ${state.orbit === 'object' ? 'Object' : 'User'}`,
+      icon: state.orbit === 'object' ? 'orbitObject' : 'orbitUser',
+      disabled: inXRView,
+      title: inXRView
+        ? 'Not in XR'
+        : state.orbit === 'object'
+          ? 'The right stick and right-drag spin the world round its centre. Shift + right-drag: look round, on the spot. R3 or Select switches it'
+          : 'The right stick and right-drag look round, where you stand. Shift + right-drag: spin the world round its centre. R3 or Select switches it'
+    },
     {
       id: 'gyroTurning',
       label: `Gyro Turning: ${state.gyroTurning ? 'On' : 'Off'}`,
@@ -357,7 +388,7 @@ function settingsById(state, env) {
       dropdown: search.results.length
         ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
         : undefined,
-      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap) and the Moon’s names (the IAU’s: its seas, craters, mountains, landing sites), flying to the other one if need be',
+      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap), the other worlds by name, and the names on them (the IAU’s: seas, craters, mountains, valleys, landing sites…), flying to another world if need be',
     },
     // views kept in this browser (savedLocations.js): choosing one flies there
     {
@@ -366,7 +397,7 @@ function settingsById(state, env) {
       icon: 'bookmark',
       dropdown: saved.length ? { ...dropdown(state, 'savedLocations', saved.map((name, i) => ({ value: i, label: name, icon: 'location' })), state.savedHere ?? -1), wide: true } : undefined,
       disabled: !saved.length,
-      title: saved.length ? 'Views you saved here: choose one to fly back to it (on the Moon or the Earth)' : 'None yet: Save This Location keeps the view you have',
+      title: saved.length ? 'Views you saved here: choose one to fly back to it (on whichever world)' : 'None yet: Save This Location keeps the view you have',
     },
     {
       id: 'saveLocation',
@@ -408,12 +439,14 @@ function settingsById(state, env) {
       ),
       title: 'What covers the ground: satellite and aerial photos (Esri, USGS, Sentinel-2, NASA) or maps (street, topographic, ocean...)',
     },
+    worldImagery(state),
+    // where you are, among the worlds: choosing another flies there (flight.js BodyFlight), over the side facing you
     {
-      id: 'moonImagery',
-      label: `Imagery: ${MOON_IMAGERY}`,
-      icon: 'satellite',
-      disabled: true,
-      title: "At the Moon: the Lunar Reconnaissance Orbiter's wide-angle camera mosaic (NASA), the one there",
+      id: 'world',
+      label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
+      icon: 'world',
+      dropdown: dropdown(state, 'world', WORLDS.map((w) => ({ value: w.id, label: w.name, icon: 'world' })), state.body ?? 'earth'),
+      title: 'Fly to another world, over the side of it facing you: the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids. A click on one in the sky flies there too',
     },
     {
       id: 'terrain',
@@ -431,7 +464,7 @@ function settingsById(state, env) {
       id: 'locationMarkers',
       label: `Location Markers: ${state.locationMarkers ? 'On' : 'Off'}`,
       icon: state.locationMarkers ? 'markersOn' : 'markersOff',
-      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon, the IAU's names of its seas, craters, mountains and landing sites, smaller ones as you go lower; and the Earth, the Moon and the Sun in the sky once they're small. Off: none",
+      title: "The names of places on the ground: countries and cities from high up, down to villages, peaks (with their heights) and waters near the ground (OpenStreetMap's, from OpenFreeMap); at the Moon or another world, the IAU's names of its seas, craters, mountains, valleys and landing sites, smaller ones as you go lower; and the worlds and the Sun in the sky once they're small. Off: none",
     },
     {
       id: 'borders',
@@ -618,7 +651,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1 };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -630,6 +663,8 @@ function labelSets(env) {
           }
         }
   labels.add('Saved Locations: 100');
+  for (const w of WORLDS) labels.add(`World: ${w.name}`);
+  for (const maps of Object.values(WORLD_MAPS)) for (const m of Object.values(maps)) labels.add(`Imagery: ${m.label}`);
   labels.add('Forget This Location');
   labels.add(`Search: ${SEARCH_FINDING}`);
   labels.add(`Search: ${SEARCH_NONE}`);
