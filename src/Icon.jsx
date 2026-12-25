@@ -172,6 +172,13 @@ const galaxy = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="no
 <circle cx="12" cy="12" r="2" fill="currentColor"/>
 </svg>`;
 
+// Galaxies: three of them, seen at different tilts
+const galaxies = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<ellipse cx="9" cy="15" rx="6.5" ry="2.75" transform="rotate(-28 9 15)" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="15" r="1.25" fill="currentColor"/>
+<ellipse cx="17.25" cy="6.5" rx="3.75" ry="1.75" transform="rotate(35 17.25 6.5)" stroke="currentColor" stroke-width="1.25"/><circle cx="17.25" cy="6.5" r="0.75" fill="currentColor"/>
+<circle cx="6" cy="5.5" r="1.25" fill="currentColor"/><circle cx="19" cy="17" r="1.25" fill="currentColor"/>
+</svg>`;
+
 // The Sun: a disc and its rays
 const rays = (n, from, to) => Array.from({ length: n }, (_, i) => [Math.cos((2 * Math.PI * i) / n), Math.sin((2 * Math.PI * i) / n)]).map(([x, y]) => `M${(12 + x * from).toFixed(2)} ${(12 + y * from).toFixed(2)}L${(12 + x * to).toFixed(2)} ${(12 + y * to).toFixed(2)}`).join('');
 const sunDisc = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -272,6 +279,8 @@ const ICONS = {
   solarFeaturesOff: struck(solarFeatures),
   galaxyOn: galaxy,
   galaxyOff: struck(galaxy),
+  galaxiesOn: galaxies,
+  galaxiesOff: struck(galaxies),
   minimapOn: minimap,
   minimapOff: struck(minimap),
   realSize: recolour(ruler),

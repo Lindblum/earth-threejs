@@ -636,10 +636,11 @@ export class SkyFlight {
 const STAR_SECONDS = [1.6, 0.22]; // among the 3D stars: this long, and this much for each time the distance changes by e
 const STAR_LY = 0.1; // (as near as the Sun is come back to, or gone from)
 const SUN_VIEW = 0.5; // light years: ...and the Sun
+const FAR_APART = 3e5; // light years: to a galaxy, or back: drawn off from where you were, then closed in on what's ahead
 const STAR_VIEW = 1.5; // light years: how near a star clicked is flown to, or, if it's nearer than twice that, half way
 
 /**
- * Among the 3D stars (Map → 3D Stars): from where `pose` is to `to`: { star } (light years: up to it, then going round it), or
+ * Among the 3D stars (Map → 3D Stars): from where `pose` is to `to`: { star } (light years: up to it, or `star.view` off, then going round it), or
  * { away, focus (light years), lat, lon, roll } (a view kept), or null: back to the Sun, looking the same way.
  */
 export class StarFlight {
@@ -655,7 +656,7 @@ export class StarFlight {
       const line = this.from.clone().sub(to.star);
       const d = line.length();
       const ahead = forwardOf(this.C0, new THREE.Vector3());
-      const view = to.star.lengthSq() ? STAR_VIEW : SUN_VIEW;
+      const view = to.star.view ?? (to.star.lengthSq() ? STAR_VIEW : SUN_VIEW);
       if (d < STAR_LY) line.copy(ahead).negate(); // (at it, as in the Sky's middle at the Sun: backed off from it, so it's straight ahead)
       this.to = to.star.clone().addScaledVector(line.normalize(), d < STAR_LY ? view : Math.min(view, d / 2));
       this.C1.premultiply(new THREE.Quaternion().setFromUnitVectors(ahead, line.clone().negate())); // (turned to it the short way)
@@ -670,7 +671,16 @@ export class StarFlight {
     const [a, b] = [this.from.distanceTo(this.hub), this.to.distanceTo(this.hub)].map((d) => Math.max(d, STAR_LY));
     this.span = [Math.log(a), Math.log(b)];
     this.way = (this.closing && this.from.distanceTo(this.hub) > STAR_LY ? this.from : this.to).clone().sub(this.hub).normalize();
-    this.duration = STAR_SECONDS[0] + STAR_SECONDS[1] * Math.abs(this.span[1] - this.span[0]);
+    const apart = this.from.distanceTo(near);
+    const round = Math.max(pose.orbitDistance, STAR_LY);
+    if (this.closing && apart > FAR_APART && round < apart / 3) {
+      // (two halves, meeting mid-way at the same speed: the first by powers of the distance gone, the second of the distance left)
+      this.leave = { near: round, half: apart / 2, by: Math.log(apart / 2 / round + 1), way: near.clone().sub(this.from).normalize(), from: this.from.clone() };
+      this.span[0] = Math.log(apart / 2);
+    }
+    const [off, on] = [this.leave?.by ?? 0, Math.abs(this.span[1] - this.span[0])];
+    this.leaveBy = off / (off + on || 1); // (of the way through)
+    this.duration = STAR_SECONDS[0] + STAR_SECONDS[1] * (off + on);
     this.t = 0;
     this.done = false;
   }
@@ -681,7 +691,12 @@ export class StarFlight {
     pose.q.copy(this.C0).slerp(this.C1, ease(Math.min(1, (1.5 * this.t) / this.duration))).invert();
     this.done = this.t >= this.duration;
     if (this.done && this.back) return void pose.comeBack();
-    pose.goOut(this.done ? this.to : _va.copy(this.hub).addScaledVector(this.way, Math.exp(THREE.MathUtils.lerp(this.span[0], this.span[1], k))), this.focus);
+    if (k < this.leaveBy) {
+      const { near, by, way, from } = this.leave;
+      return void pose.goOut(_va.copy(from).addScaledVector(way, near * (Math.exp((by * k) / this.leaveBy) - 1)), this.focus);
+    }
+    const kOn = (k - this.leaveBy) / (1 - this.leaveBy);
+    pose.goOut(this.done ? this.to : _va.copy(this.hub).addScaledVector(this.way, Math.exp(THREE.MathUtils.lerp(this.span[0], this.span[1], kOn))), this.focus);
   }
 }
 

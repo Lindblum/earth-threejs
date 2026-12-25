@@ -329,7 +329,7 @@ export function menuItems(state, env) {
     ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'locationMarkers', 'constellations', 'minimap', 'detail', 'clearCache']),
+          group('map', 'Map', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'galaxies', 'locationMarkers', 'constellations', 'minimap', 'detail', 'clearCache']),
         ]
       : state.body === 'sun'
       ? [
@@ -622,6 +622,13 @@ function settingsById(state, env) {
       title: state.stars3d ? 'The whole Milky Way as a soft glow, coming in as the Sky Map fades on leaving the Sun: a model, from the measured arms, bar and disc, for what no survey has star by star (its far side is a guess)' : 'Needs 3D Stars',
     },
     {
+      id: 'galaxies',
+      label: `Galaxies: ${state.galaxies ? 'On' : 'Off'}`,
+      icon: state.galaxies ? 'galaxiesOn' : 'galaxiesOff',
+      disabled: !state.stars3d,
+      title: state.stars3d ? 'The galaxies round the Milky Way where they really are: zoom out past its edge to go among them, or click a name to fly there' : 'Needs 3D Stars',
+    },
+    {
       id: 'constellations',
       label: `Constellations: ${state.constellations ? 'On' : 'Off'}`,
       icon: state.constellations ? 'constellationsOn' : 'constellationsOff',
@@ -768,7 +775,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {

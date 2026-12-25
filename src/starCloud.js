@@ -23,14 +23,16 @@ const RADIUS = 1e5; // (as SkyLayer.jsx's, from the Sun)
 /** How much of the Sky Map is left, `ly` light years from the Sun: 1 there, none by 4, the nearest star's distance (the 3D stars part from its own, and each would be seen twice). */
 export const skyLeft = (ly) => 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(ly, 1e-3)), -1, 0.6);
 /** The faintest magnitude shown there. */
-const limitFrom = (ly) => 6.5 + 4.2 * Math.log10(Math.max(1, ly / 300));
+export const limitFrom = (ly) => 6.5 + 4.2 * Math.log10(Math.max(1, ly / 300));
 
 /** How far out that's taken for: from the Sun, but less by something you've gone up to. */
-const seenFrom = (pose) => Math.min(pose.sunDistance, Math.max(pose.orbitDistance, 0.1 * pose.sunDistance));
+export const seenFrom = (pose) => Math.min(pose.sunDistance, Math.max(pose.orbitDistance, 0.1 * pose.sunDistance));
 /** Out among them, world m a light year. */
 export const starScale = (pose) => AHEAD / Math.max(pose.orbitDistance, 1e-3);
 // Leaving the Galaxy, over its Model, they fade further: by this much, from here to here (light years from the Sun, log10)
 const LEAVING = { by: 0.85, from: [3.6, 4.7] };
+// Out of the Galaxy, all of them together are a point, too bright by far: gone by there
+const GONE = [5.3, 6];
 /** How bright they're drawn: less the more of them there are together, and less still over the Galaxy Model (they're mostly those near the Sun, and would drown it). */
 const strengthFrom = (ly, model) => {
   const far = Math.log10(Math.max(1, ly));
@@ -71,7 +73,8 @@ function decode(buffer) {
   return { at, mag, colour };
 }
 
-const material = () =>
+/** Points as bright as they'd look from `eye`: the stars', and the galaxies' (galaxyCloud.js). */
+export const pointMaterial = () =>
   new THREE.ShaderMaterial({
     name: 'StarCloud',
     uniforms: { eye: { value: new THREE.Vector3() }, aside: { value: new THREE.Vector3() }, away: { value: 0 }, scale: { value: 1 }, limit: { value: 6.5 }, px: { value: 1 }, strength: { value: 1 } },
@@ -129,6 +132,7 @@ const STYLES = {
 };
 const NAMED = 60; // at most
 const NAME_EVERY = 6; // (frames)
+const NAMED_WITHIN = 400000; // light years from the Sun: further, they'd all be on one another
 
 /** The names of the stars you're among: the brightest from where you are (and the Sun's, always), placed where they're drawn. */
 class StarNames extends SkyNames {
@@ -204,7 +208,7 @@ export class StarCloud {
         geometry.setAttribute('position', new THREE.BufferAttribute(at, 3));
         geometry.setAttribute('mag', new THREE.BufferAttribute(mag, 1));
         geometry.setAttribute('tint', new THREE.BufferAttribute(colour, 3, true));
-        this.points = new THREE.Points(geometry, material());
+        this.points = new THREE.Points(geometry, pointMaterial());
         this.points.frustumCulled = false;
         this.points.renderOrder = this.order;
         this.points.raycast = () => {};
@@ -232,7 +236,9 @@ export class StarCloud {
     u.limit.value = limitFrom(ly);
     u.px.value = dpr;
     u.strength.value = pose.out ? strengthFrom(ly, model) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
-    this.names.group.visible = named && pose.out;
+    if (pose.out) u.strength.value *= 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(1, pose.sunDistance)), ...GONE);
+    this.points.visible = u.strength.value > 0.002;
+    this.names.group.visible = named && pose.out && pose.sunDistance < NAMED_WITHIN;
     if (this.names.group.visible) {
       this.names.see(u.eye.value, scale, pose.sunDistance, limitFrom(ly) - 3.5);
       this.names.update(camera, height, 0, others);

@@ -408,7 +408,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       </Player>
       <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} stats={state.stats} />
       {/* (after the Earth's placed for the frame) */}
-      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} galaxyModel={state.galaxyModel} bodies={!seeThrough} markers={state.locationMarkers} />
+      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} galaxyModel={state.galaxyModel} galaxies={state.galaxies} bodies={!seeThrough} markers={state.locationMarkers} />
       {!immersive && state.minimap && (
         <WindowMinimap
           pose={pose}

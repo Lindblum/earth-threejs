@@ -22,6 +22,8 @@ export const minimapView = { at: null, place: null };
 export const MINIMAP_RADIUS = 0.1; // m, in XR at its free size (docked, half that)
 const SHELL = 1.045; // its dark outline, in its radii
 const ACCENT = '#5aa0ff';
+/** How far out you're shown among the stars: by powers of the distance, past the first few thousand light years. */
+const outOnIt = (ly) => Math.log10(1 + ly / 3000);
 const SUN_REACH = 0.12; // the Sun's dot is clicked within this, in its radii
 
 const _side = new THREE.Vector3();
@@ -191,7 +193,7 @@ export class Minimap {
       this.ahead.visible = !pose.out;
       this.ahead.quaternion.multiplyQuaternions(_frame, _cam);
       this.ahead.position.set(0, 0, -0.93).applyQuaternion(this.ahead.quaternion); // (drawn before the ball, which its depth keeps off it)
-      if (pose.out) this.you.position.copy(pose.toEcef(_way.setFromMatrixPosition(camera.matrixWorld), _up)).clampLength(0, 0.94);
+      if (pose.out) this.you.position.copy(pose.toEcef(_way.setFromMatrixPosition(camera.matrixWorld), _up)).setLength(0.94 * Math.min(1, outOnIt(pose.sunDistance) / outOnIt(pose.reach)));
       return;
     }
     this.sun.visible = this.you.visible = this.ahead.visible = false;

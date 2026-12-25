@@ -35,13 +35,16 @@ import { EARTH, SKY, reachOf, turnFromEcef } from './bodies.js';
 
 const SKY_SIZE = 1e5; // world m: the ball's radius
 // With Map → 3D Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
-// they really are (`out`; starCloud.js): the ball's then so many light years across that the whole Milky Way's inside it.
+// they really are (`out`; starCloud.js): the ball's then so many light years across that the whole Milky Way's inside it, and
+// (Map → Galaxies: galaxyCloud.js) the galaxies far beyond. How far out you can go is `reach`.
 // Zooming's about what you're going round (`focus`: the Sun, or a star flown to), and so is turning at Orbit: Object.
 /** The ball's radius, in light years. */
-export const SKY_LY = 200000;
+export const SKY_LY = 3.5e9;
+/** How far from the Sun you can go (light years): round the Milky Way, and with Map → Galaxies on, among them. */
+export const REACH_LY = { stars: 190000, galaxies: 6e7 };
 const NEAREST_LY = 0.1; // no nearer what you're going round; at the Sun, back in the middle
 const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near the Sun is toward the Sun
-const FURTHEST = 0.95; // (of the ball's radius)
+const LANDMARK_NEAR = 5; // ...and near a big galaxy, toward that, while it's no more times further than what you're going round
 const OUT_CLEARANCE = 100; // world m: what moving takes your height to be there: so its speed goes with how far you are from what you're going round
 export const SCALE = Object.freeze({ max: 10 }); // the biggest the world gets (the smallest: see leastScale)
 const SETTLE = [0.7, 1.5]; // levelling after a hand-over takes this long (s), and so long more at this many rad a second
@@ -58,6 +61,7 @@ const _x = new THREE.Vector3(1, 0, 0);
 const _y = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
+const _s3 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
@@ -110,6 +114,8 @@ export class EarthPose {
     this.head = new THREE.Vector3(0, 1.6, 0); // the viewer's head (world), as last followed
     this.eye = new THREE.Vector3(); // at the Sky: where you are in it (its frame, within 1 of its middle)
     this.galaxy = false; // Map → 3D Stars
+    this.reach = REACH_LY.stars; // ...and how far out among them, or among the galaxies, you can go (light years from the Sun)
+    this.landmarks = []; // ...the big galaxies there (the Sky's frame): zoomed toward near one, it's toward it (galaxyCloud.js)
     this.away = false; // ...and you're out among them (see `out`)
     this.focus = new THREE.Vector3(); // ...going round this (the Sky's frame; the Sun: its middle)
     this.leaving = false; // past the Sun's reach: to be left for the Sky (context.js; Earth.jsx flies there)
@@ -515,7 +521,7 @@ export class EarthPose {
   /** Out among the 3D stars at `eye` (light years from the Sun), going round `focus` (light years; the Sun). */
   goOut(eye, focus = null) {
     this.away = true;
-    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, FURTHEST);
+    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, REACH_LY.galaxies / SKY_LY);
     if (focus) this.focus.set(...focus).divideScalar(SKY_LY);
     else this.focus.set(0, 0, 0);
     this.update();
@@ -558,7 +564,8 @@ export class EarthPose {
     if (this.galaxy && !this.out && this.eye.lengthSq() < 1e-12) this.away = true; // (from the Sun: off among the 3D stars)
     if (this.out) {
       const far = Math.max(this.eye.distanceTo(this.focus), NEAREST_LY / SKY_LY);
-      this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), far / OUT_CLEARANCE).clampLength(0, FURTHEST);
+      const most = Math.max(this.reach / SKY_LY, this.eye.length()); // (no further, if you're past it already)
+      this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), far / OUT_CLEARANCE).clampLength(0, most);
       return void this.update();
     }
     this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), 1 / SKY_SIZE).clampLength(0, 1 - this.skyNearest);
@@ -613,8 +620,16 @@ export class EarthPose {
     const sun = this.eye.length();
     if (factor > 1 && sun > 0 && -this.eye.dot(line) / sun > SUN_TAKEN) at.set(0, 0, 0);
     else if (factor > 1 && at.distanceTo(this.focus) < 0.03 * from) at.copy(this.focus); // (what you were going round)
+    else if (factor > 1) {
+      const big = this.landmarks.find((g) => {
+        const way = _s3.copy(g).sub(this.eye);
+        const d = way.length();
+        return d > nearest && d < LANDMARK_NEAR * from && way.dot(line) / d > SUN_TAKEN;
+      });
+      if (big) at.copy(big);
+    }
     const to = this.eye.clone().sub(at).divideScalar(factor).add(at);
-    if (to.length() > FURTHEST) return 1;
+    if (to.length() > Math.max(this.reach / SKY_LY, sun)) return 1; // (`sun`: how far you are from it now)
     if (factor > 1) {
       this.focus.copy(at);
       if (to.distanceTo(at) < nearest) {

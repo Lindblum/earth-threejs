@@ -74,7 +74,7 @@ import { apeMode } from './apeMode.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
-import { SKY_LY } from './EarthPose.js';
+import { REACH_LY, SKY_LY } from './EarthPose.js';
 import { searchWorlds } from './moonPlaces.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
 import { perfRows } from './perf.js';
@@ -144,7 +144,7 @@ const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, galaxies, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -163,6 +163,7 @@ function loadMap() {
     constellations: saved.constellations === true,
     stars3d: saved.stars3d === true,
     galaxyModel: saved.galaxyModel !== false,
+    galaxies: saved.galaxies !== false,
     solarMotion: SOLAR_MOTIONS[saved.solarMotion] ? saved.solarMotion : 'off',
     solarFeatures: saved.solarFeatures === true,
     minimap: saved.minimap === true,
@@ -971,7 +972,8 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
 const magnification = (n) => `${n >= 9.95 ? Math.round(n) : n.toFixed(1)}×`;
 
 /** "4.2 light years from the Sun", "26,700 light years from the Sun". */
-const lightYears = (ly) => `${ly < 10 ? ly.toFixed(1) : (+ly.toPrecision(3)).toLocaleString('en-US')} light years`;
+/** (past a million, "2.54 million light years") */
+const lightYears = (ly) => ly >= 999500 ? `${+(ly / (ly >= 9.995e8 ? 1e9 : 1e6)).toPrecision(3)} ${ly >= 9.995e8 ? 'billion' : 'million'} light years` : `${ly < 10 ? ly.toFixed(1) : (+ly.toPrecision(3)).toLocaleString('en-US')} light years`;
 const fromTheSun = (ly) => `${lightYears(ly)} from the Sun`;
 
 /** "3.2 km above the ground", "450 m...", "1.7 m...": the viewer's height over the ground, in real metres. */
@@ -1389,10 +1391,12 @@ export default function App() {
   const worldHere = BODIES[where?.body] ?? EARTH;
   const inSky = worldHere === SKY;
   pose.galaxy = state.stars3d;
+  pose.reach = state.stars3d && state.galaxies ? REACH_LY.galaxies : REACH_LY.stars;
   pose.skyNearest = nearestFor(SKY_MAPS[state.skyMap]);
   const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   if (inSky && state.stars3d) groundCredits.push(creditRow('Stars in 3D: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
   if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('The Galaxy: a model, after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
+  if (inSky && state.stars3d && state.galaxies) groundCredits.push(creditRow('Galaxies: the Local Volume Database (A. Pace, CC0)'));
   if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('The minimap: NASA Blue Marble, via NASA GIBS'));
   if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
   const minimapOf = state.minimap && !inSky && atMoon && worldHere.id !== 'sun' ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)
@@ -1494,6 +1498,11 @@ export default function App() {
     else if (id === 'minimap') actions.setMap({ minimap: !state.minimap });
     else if (id === 'solarFeatures') actions.setMap({ solarFeatures: !state.solarFeatures });
     else if (id === 'galaxyModel') actions.setMap({ galaxyModel: !state.galaxyModel });
+    else if (id === 'galaxies') {
+      const back = REACH_LY.stars / (pose.sunDistance || 1);
+      if (state.galaxies && pose.out && back < 1) pose.flight = skyFlight(pose, { away: pose.eye.toArray().map((v) => v * SKY_LY * back), focus: [0, 0, 0], lat: pose.beneath.lat, lon: pose.beneath.lon, roll: pose.skyRoll }, inXR); // (back to the Milky Way first)
+      actions.setMap({ galaxies: !state.galaxies });
+    }
     else if (id === 'stars3d') {
       if (state.stars3d && pose.out) pose.flight = skyFlight(pose, null, inXR); // (back to the Sun first)
       actions.setMap({ stars3d: !state.stars3d });
