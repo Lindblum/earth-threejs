@@ -4,7 +4,7 @@ import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, OVER_BLENDING, earthDepthUn
 import { RADIAL_GLSL, followRadial, radialGrid, radialUniforms } from './radialGrid.js';
 import { CLOUD_GLSL, CLOUD_LOOK_GLSL, LAYERS_KM, MAX_TOP_KM, NEAR_KM, SHADOW, WHITE, cloudUniforms } from './cloudShared.js';
 
-// Map → Clouds (Surface): the clouds as one sheet over their tops, raised to
+// Layers → Clouds (Surface): the clouds as one sheet over their tops, raised to
 // each place's height (as osirisai.live draws them), not stacked layers
 // (clouds.js). It reads the same data (cloudShared.js's uniforms, loaded by
 // clouds.js), so both can show at once.

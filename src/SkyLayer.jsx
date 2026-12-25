@@ -13,14 +13,14 @@ import { getLabelScale } from './places.js';
 import { GalaxyCloud } from './galaxyCloud.js';
 import { GalaxyModel } from './galaxyModel.js';
 import { SKY_LY } from './EarthPose.js';
-import { BODIES, EARTH, MOON, SKY, bodyCentre, bodyToEcef, bodyTurn, planetOf, SUN_SMALL } from './bodies.js';
+import { BODIES, EARTH, MOON, SKY, SUN, bodyCentre, bodyToEcef, bodyTurn, planetOf, SUN_SMALL } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
 import { RINGED, RINGS, RING_SHADOW_GLSL, loadRings, placeRings, ringUniforms, ringsMesh } from './rings.js';
 import { EARTH_ORDER } from './earthDepth.js';
 import { WIDE_LABEL, WIDE_PARS, bendSprite, overlay, wideUniforms } from './wideView.js';
 
 // The sky in its place now (see sky.js): the stars (the skybox, turned to
-// them), Map → Constellations (their figures and names), the Sun, the Moon,
+// them), Layers → Constellations (their figures and names), the Sun, the Moon,
 // the Earth and the other worlds (bodies.js: each a sphere in its own frame,
 // lit by the Sun, a dot once it's smaller than a few pixels), and the air's light (see atmosphere.js): a blue sky by day, sunrise
 // and sunset, none above the air. The stars and the rest at infinity: drawn
@@ -54,12 +54,14 @@ const FIRST = { transparent: false, depthTest: false, depthWrite: false }; // (o
 const OVER = { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
 const AIR_STEPS = 12;
 const DAY_HIDES = [6, 0.995]; // the air hides what's behind it by its brightness (luminance) times this, up to this much
+const SUN_DIMS = [12.5, 14.6]; // m from it (log10): from here to here its glare goes
+const BY_THE_SUN = 2.5 * DEG; // a planet nearer the Sun than this, seen from outside them all, isn't named (they've shrunk together)
 const GLOW_IN_AIR = 0.6; // the Sun's glow, under the sky (which has its own, round it)
 // The Earth, seen from the Moon: NASA's Blue Marble (day) and Black Marble (night lights), one picture each from GIBS (equirectangular)
 const gibsWorld = (layer, w, extra = '') => `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=${layer}&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${w}&HEIGHT=${w / 2}&FORMAT=image/jpeg${extra}`;
 export const EARTH_DAY_URL = gibsWorld('BlueMarble_ShadedRelief_Bathymetry', 2048);
 const EARTH_NIGHT_URL = gibsWorld('VIIRS_Black_Marble', 1024, '&TIME=2016-01-01');
-// Map → Location Markers: the worlds and the Sun named, once they're this small in the sky (an angular radius)
+// Layers → Location Markers: the worlds and the Sun named, once they're this small in the sky (an angular radius)
 const BODY_NAMED_UNDER = 5 * DEG;
 const BODY_NAME_FADE_S = 0.35; // a name's fade in or out, s
 const BODY_NAME_DEG = 0.9; // the names' letters' height in the sky
@@ -67,6 +69,8 @@ const BODY_NAME_GAP = 0.6 * DEG; // from the body's edge to its name
 // every world in the sky, the Earth and the Moon first (their meshes their own), the rest as worldMesh draws them
 const SKY_IDS = ['earth', 'moon', 'mercury', 'venus', 'mars', 'phobos', 'vesta', 'ceres', 'jupiter', 'io', 'europa', 'ganymede', 'saturn', 'enceladus', 'uranus', 'neptune', 'pluto', 'charon'];
 const BODY_NAMES = ['Earth', 'Moon', 'Sun', ...SKY_IDS.slice(2).map((id) => BODIES[id].name)];
+const NAMED_FIRST = ['Sun', 'Earth', 'Jupiter', 'Saturn', 'Venus', 'Mars', 'Mercury', 'Uranus', 'Neptune', 'Pluto', 'Moon', ...BODY_NAMES].map((name) => BODY_NAMES.indexOf(name)).filter((i, k, all) => all.indexOf(i) === k);
+const _camTurn = new THREE.Quaternion();
 const nameIndex = (k) => (k < 2 ? k : k + 1); // (SKY_IDS' k-th's name: the Sun's is the third)
 const SUN_RADIUS = 696.34e6; // m
 const DOT_PX = 3.5; // a world's dot, across (CSS px)
@@ -242,17 +246,18 @@ function sunMesh() {
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
   const material = new THREE.ShaderMaterial({
     name: 'Sun',
-    uniforms: { tint: { value: new THREE.Color(1, 1, 1) }, glowScale: { value: 1 }, discDeg: { value: SUN_ANGULAR_RADIUS / DEG } },
+    uniforms: { tint: { value: new THREE.Color(1, 1, 1) }, glowScale: { value: 1 }, wide: { value: 1 }, discDeg: { value: SUN_ANGULAR_RADIUS / DEG } },
     vertexShader: BILLBOARD_VERTEX,
     fragmentShader: /* glsl */ `
       uniform vec3 tint;
       uniform float glowScale;
+      uniform float wide; // (how much of its glare's left round it)
       uniform float discDeg; // (its angular radius: smaller further out)
       varying vec2 vCorner;
       void main() {
         float r = length(vCorner) / ${DEG.toFixed(8)}; // degrees from its centre
         float disc = 1.0 - smoothstep(discDeg * 0.92, discDeg * 1.06, r);
-        float glow = 0.55 * exp(-r / 0.35) + 0.14 * exp(-r / 1.6) + 0.04 * exp(-r / 4.5);
+        float glow = 0.55 * exp(-r / 0.35) + wide * (0.14 * exp(-r / 1.6) + 0.04 * exp(-r / 4.5));
         glow *= 1.0 - smoothstep(${GLOW_DEG * 0.7}, ${GLOW_DEG}.0, r);
         // (its disc keeps its brightness as the air dims it, till it's well down: only its colour goes)
         float most = max(tint.r, max(tint.g, tint.b));
@@ -493,7 +498,7 @@ function dotsMesh() {
 }
 
 /**
- * Map → Location Markers, in the sky: the worlds and the Sun named
+ * Layers → Location Markers, in the sky: the worlds and the Sun named
  * beside them (a billboard each), once they're
  * small (BODY_NAMED_UNDER) and not behind the body you're at.
  */
@@ -661,8 +666,8 @@ const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Ma
 
 /**
  * `pose`: the Earth's (EarthPose); `stars`: the starry background shows
- * (turn the constellations off with it); `skyMap`: Map → Sky Map, drawn over the skybox
- * (skyMap.js; `detail`: Map → Detail; `tileStatus`: Display → Tile Status, round its tiles); `constellations`: Map →
+ * (turn the constellations off with it); `skyMap`: Layers → Sky Map, drawn over the skybox
+ * (skyMap.js; `detail`: Layers → Detail; `tileStatus`: Display → Tile Status, round its tiles); `constellations`: Map →
  * Constellations; `bodies`: the Sun and the Moon show (not over passthrough).
  */
 export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, stars3d = false, galaxyModel = true, galaxies = true, bodies, markers = true }) {
@@ -673,7 +678,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
   const things = useMemo(() => {
     const sphere = new THREE.SphereGeometry(1, 48, 24);
     const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), galaxy: new GalaxyModel(ORDER.galaxy), galaxies: new GalaxyCloud(inTheSky, ORDER.galaxy), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
-    t.stars.group.add(t.galaxy.mesh, t.galaxies.group); // (Map → Galaxy Model, round them; Map → Galaxies, far beyond)
+    t.stars.group.add(t.galaxy.mesh, t.galaxies.group); // (Layers → Galaxy Model, round them; Layers → Galaxies, far beyond)
     t.worlds = Object.fromEntries(SKY_IDS.slice(2).map((id) => [id, worldMesh(id, sphere)]));
     t.rings = Object.fromEntries(RINGED.map((id) => [id, ringsMesh(id)]));
     t.meshes = { earth: t.earth, moon: t.moon, ...t.worlds }; // (each world's, SKY_IDS' ids)
@@ -740,7 +745,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     const camera = gl.xr.isPresenting ? gl.xr.getCamera() : state.camera;
     camera.getWorldPosition(_cam);
     root.current?.position.copy(_cam);
-    // at the Sky, you may be nearer its wall: the stars' ball stands off you so much the other way
+    // in Space, you may be nearer its wall: the stars' ball stands off you so much the other way
     const inSky = pose.body === SKY;
     const off = inSky ? _off.copy(pose.eye).applyQuaternion(pose.q) : _off.set(0, 0, 0); // (world, in its radii)
     // out among the 3D stars, the sky seen from the Sun fades (its place names at once: they're not on the wall, but among them)
@@ -769,10 +774,23 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
 
     const c = things.constellations;
     const cloud = things.stars;
+    // (at the Sun, on the way out to the 3D stars: they, and the Galaxy, got ready, or all of that at once would stop the view a moment)
+    const readying = pose.body === SUN && stars3d && !gl.xr.isPresenting;
+    if (readying) {
+      cloud.load();
+      things.galaxies.load();
+      if (things.galaxy.prepare() && cloud.points && things.galaxies.points && (!constellations || c.userData.among) && !things.ready) {
+        things.ready = true;
+        const seen = things.galaxy.mesh.visible;
+        things.galaxy.mesh.visible = true;
+        gl.compileAsync(cloud.group, state.camera, scene).catch(() => {});
+        things.galaxy.mesh.visible = seen;
+      }
+    }
     cloud.group.visible = inSky && (stars3d || pose.out);
     // (out among the 3D stars, the figures join them where they are, not on the sky's wall: `among`)
-    if (cloud.group.visible && constellations) c.userData.load();
-    if (cloud.group.visible && constellations && cloud.stars && c.userData.data && !c.userData.among) {
+    if ((cloud.group.visible || readying) && constellations) c.userData.load();
+    if ((cloud.group.visible || readying) && constellations && cloud.stars && c.userData.data && !c.userData.among) {
       c.userData.among = new FiguresAmongStars(c.userData.data, cloud.stars, farLineMaterial(), ORDER.lines, inTheSky);
       cloud.group.add(c.userData.among.group);
     }
@@ -788,7 +806,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       c.userData.names?.update(camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr); // (as the ground's markers: Earth.jsx)
     }
 
-    // at the Sky, its Location Markers, clear of the constellations' names
+    // in Space, its Location Markers, clear of the constellations' names
     const k = things.markers;
     k.visible = inSky && markers && !pose.out;
     k.quaternion.copy(starsToWorld);
@@ -799,7 +817,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       k.userData.names?.update(camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, pose.skyDistance, c.visible ? c.userData.names : null);
     }
 
-    // at the Sky, the 3D stars (Map → 3D Stars)
+    // in Space, the 3D stars (Layers → 3D Stars)
     _eyeLy.copy(pose.eye).multiplyScalar(SKY_LY);
     things.galaxy.update(cloud.group.visible && pose.out && galaxyModel, _eyeLy, starScale(pose), gl.xr.isPresenting);
     if (among) {
@@ -827,7 +845,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     const sunDistance = _rel.length();
     _sunDir.copy(_rel).divideScalar(sunDistance);
     _sun.copy(_sunDir).applyQuaternion(ecefToWorld); // (world)
-    // (at the Sky, on its wall: `sunNear`, how far that is)
+    // (in Space, on its wall: `sunNear`, how far that is)
     const sunNear = inSky ? _sun.sub(off).length() || 1 : 1;
     if (inSky) _sun.divideScalar(sunNear);
     const sunInSky = home.id !== 'sun' || SUN_RADIUS / sunDistance < SUN_SMALL;
@@ -837,6 +855,8 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     if (inSky) sunMaterial.tint.value.setRGB(1, 1, 1);
     else sunColorFrom(_viewer, sky.sun, sunMaterial.tint.value);
     sunMaterial.glowScale.value = inSky ? 1 : THREE.MathUtils.lerp(1, GLOW_IN_AIR, 1 - THREE.MathUtils.smoothstep(altitudeKm(_viewer), 20, 100));
+    // (gone far off, only a star: as it's then drawn among the 3D ones)
+    sunMaterial.wide.value = inSky ? 1 : 1 - THREE.MathUtils.smoothstep(Math.log10(sunDistance), ...SUN_DIMS);
     sunMaterial.discDeg.value = Math.max(0.02, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)) / DEG);
     // (a name in the sky can be clicked while it's dark enough to see)
     const dark = home !== EARTH || altitudeKm(_viewer) > 100 || _viewer.dot(sky.sun) < -0.1 * _viewer.length();
@@ -860,6 +880,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     const homeCentre = bodyCentre(home);
     const dots = things.dots.geometry.attributes;
     const names = things.names;
+    const named = [];
     names.visible = bodies && markers && !pose.out;
     // (the worlds' order: the furthest first, so a moon passes in front of its planet and its rings, or behind)
     const away = SKY_IDS.map((id) => [id, bodyCentre(BODIES[id]).distanceToSquared(_viewer)]).sort((a, b) => b[1] - a[1]);
@@ -916,7 +937,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       // its dot, while it's small (fading out as its disc grows)
       dots.position.setXYZ(k, _world.x, _world.y, _world.z);
       dots.fade.setX(k, shown ? 1 - THREE.MathUtils.smoothstep(px, DISC_OVER_PX, DOT_UNDER_PX) : 0);
-      // its name (Map → Location Markers), once small, not behind the body you're at or another's disc; a moon's not while it's huddled by its planet, seen from outside that family
+      // its name (Layers → Location Markers), once small, not behind the body you're at or another's disc; a moon's not while it's huddled by its planet, seen from outside that family
       if (names.visible) {
         const planet = planetOf(body);
         const family = planet && (home === planet || planetOf(home) === planet);
@@ -925,12 +946,30 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
           _rel2.copy(bodyCentre(planet)).sub(_viewer).normalize();
           huddled = _rel2.angleTo(_dir) < MOON_NAME_APART;
         }
-        placeName(names, nameIndex(k), _world, radius, shown && radius < BODY_NAMED_UNDER && !huddled && !blocked(_viewer, _dir, homeCentre, home.radius, distance) && !SKY_IDS.some((other) => other !== id && things.meshes[other].visible && blocked(_viewer, _dir, bodyCentre(BODIES[other]), BODIES[other].radius, distance)), dt);
+        named[nameIndex(k)] = { dir: _world.clone(), radius, shown: shown && radius < BODY_NAMED_UNDER && !huddled && !(home.id === 'sun' && distance > sunDistance * 0.5 && _dir.angleTo(_sunDir) < BY_THE_SUN) && !blocked(_viewer, _dir, homeCentre, home.radius, distance) && !SKY_IDS.some((other) => other !== id && things.meshes[other].visible && blocked(_viewer, _dir, bodyCentre(BODIES[other]), BODIES[other].radius, distance)) };
       }
     });
     dots.position.needsUpdate = true;
     dots.fade.needsUpdate = true;
-    if (names.visible) placeName(names, 2, _sun, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)), sunInSky && (home.id === 'sun' || !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance)), dt);
+    if (names.visible) {
+      named[2] = { dir: _sun, radius: Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)), shown: sunInSky && (home.id === 'sun' || !blocked(_viewer, _sunDir, homeCentre, home.radius, sunDistance)) };
+      // (clear of one another: where two meet, the first in NAMED_FIRST's order)
+      _camTurn.setFromRotationMatrix(camera.matrixWorld).invert();
+      const boxes = [];
+      for (const i of NAMED_FIRST) {
+        const m = named[i];
+        const at = _rel.copy(m.dir).applyQuaternion(_camTurn);
+        if (m.shown && at.z < -0.1) {
+          const [w, h] = names.userData.size[i].map((v) => v * getLabelScale());
+          const x = at.x / -at.z + m.radius;
+          const y = at.y / -at.z;
+          const box = { x0: x, x1: x + w + BODY_NAME_GAP, y0: y - h / 2, y1: y + h / 2 };
+          if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) m.shown = false;
+          else boxes.push(box);
+        }
+        placeName(names, i, m.dir, m.radius, m.shown, dt);
+      }
+    }
   });
 
   return (

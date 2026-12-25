@@ -4,7 +4,7 @@ import { WGS84_A } from './geo.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, OVER_BLENDING, earthDepthUniforms } from './earthDepth.js';
 
-// Map → Precipitation: rain and snow falling now, as a haze from the ground
+// Layers → Precipitation: rain and snow falling now, as a haze from the ground
 // up toward the clouds, from NOAA's GFS (its rate at the hour, whether it's
 // snow, and the model's ground: see tileWorker.js rain).
 //

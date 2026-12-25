@@ -9,13 +9,13 @@
 //              { type: 'cancel', id }
 // Message out: { id, positions, heights, center, radius, minH, maxH } | { id, error }
 //
-// Map → Location Markers: { type: 'labels', id, z, x, y, url } → { id, labels: [...] } (see placeLabels.js)
-// Map → Clouds: { type: 'clouds', id, url, elevationUrl } (the world) and { type: 'cloudPatch', id, parts, width, height,
+// Layers → Location Markers: { type: 'labels', id, z, x, y, url } → { id, labels: [...] } (see placeLabels.js)
+// Layers → Clouds: { type: 'clouds', id, url, elevationUrl } (the world) and { type: 'cloudPatch', id, parts, width, height,
 //   colormap | grey, blockX, blockY } (round the viewer) → { id, clouds (RGBA bytes), width, height, … }
-// Map → Wind: { type: 'wind', id, bucket, res, levels, vertical } → { id, ni, nj, levels, u, v, w, texture, valid, run }
-// Map → Precipitation: { type: 'rain', id, bucket, res } → { id, ni, nj, data, valid, run }
+// Layers → Wind: { type: 'wind', id, bucket, res, levels, vertical } → { id, ni, nj, levels, u, v, w, texture, valid, run }
+// Layers → Precipitation: { type: 'rain', id, bucket, res } → { id, ni, nj, data, valid, run }
 // The Moon's ground, or another world's: { type: 'moonBuild', id, z, x, y, ez, ex, ey, terrain, segments, url, radius, range, dn0, offset, low, step, edges, flattening } → as 'build' (see moonGlobe.js)
-// Map → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
+// Layers → Buildings: { type: 'buildings', id, z, x, y, url, elevationUrl (null: Terrain off) }
 //   → { id, mesh: { positions, normals, uvs, index, center, radius, minH, maxH, count } | null } (see buildingsMesh.js)
 
 import { fetchTile } from './tileCache.js';
@@ -337,7 +337,7 @@ async function moonBuild({ id, z, x, y, ez, ex, ey, terrain, segments: n, url, r
   return { id, positions, normals, heights, center, radius, minH, maxH };
 }
 
-// Clouds (Map → Clouds), from images of longwave infrared, as brightness
+// Clouds (Layers → Clouds), from images of longwave infrared, as brightness
 // temperatures (K): the world from NOAA's geostationary mosaic (its grey
 // falls 0.504 K a step, 83 at 20 °C: fitted against GOES-East's calibrated
 // palette), and round the viewer one satellite's own, finer (see
@@ -850,7 +850,7 @@ function groundMap(url) {
   return groundPromise;
 }
 
-// Map → Wind: NOAA's GFS from its bucket on AWS (see sources.js WIND). The
+// Layers → Wind: NOAA's GFS from its bucket on AWS (see sources.js WIND). The
 // latest run that's out, at the forecast hour nearest now; each field's
 // bytes found in the run's .idx and read alone (a range). The horizontal
 // wind (UGRD, VGRD) at each level, and in 3D the vertical (VVEL, in Pa/s,
@@ -1003,7 +1003,7 @@ async function wind({ id, bucket, res, levels, vertical }) {
 }
 
 
-// Map → Precipitation: GFS's rate at the hour (PRATE, kg/m²/s: mm/s), whether
+// Layers → Precipitation: GFS's rate at the hour (PRATE, kg/m²/s: mm/s), whether
 // it's snow (CSNOW, 0 or 1), and the ground's height in the model (HGT, m),
 // from the same run as the wind. → { id, ni, nj, data (RGBA bytes, rows
 // from the north, columns east from 0°): R the rate, log2(1 + mm/h) /

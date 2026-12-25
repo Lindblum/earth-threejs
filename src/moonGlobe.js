@@ -27,6 +27,8 @@ import { viewFrustum } from './wideView.js';
 // The same calls as Globe's for what the controls need: update, raycast,
 // heightAt, surfaceAt, nearest, viewer, stats.
 
+const RISE = 6; // (as Globe.js)
+const LATE_S = 2;
 const IMAGE_PX = 256;
 const DETAIL_PX = 1.5;
 const OFFSCREEN_DETAIL = 6;
@@ -180,7 +182,7 @@ export class WorldGlobe {
     this.renderer = renderer;
     this.body = body;
     this.tiles = WORLD_TILES[body.id];
-    this.map = worldMap(body.id); // (Map → Imagery's choice there: see setOptions)
+    this.map = worldMap(body.id); // (Layers → Imagery's choice there: see setOptions)
     this.swaps = 0; // tiles changing to another map's image now
     const range = this.tiles.elevation?.range;
     const offset = this.tiles.elevation?.offset ?? 0;
@@ -218,7 +220,7 @@ export class WorldGlobe {
     this.roots = [new MoonNode(0, 0, 0, null, this), new MoonNode(0, 1, 0, null, this)];
   }
 
-  /** { terrain, detail, maxTiles, tileStatus, locationMarkers, worldImagery } (Display → Detail, Tile Status, Map → Terrain, Tile Memory, Location Markers: the Earth's; Imagery there, by world). Terrain changing loads every tile again. */
+  /** { terrain, detail, maxTiles, tileStatus, locationMarkers, worldImagery } (Display → Detail, Tile Status, Layers → Terrain, Tile Memory, Location Markers: the Earth's; Imagery there, by world). Terrain changing loads every tile again. */
   setOptions(options) {
     const terrain = options.terrain ?? true;
     const reload = terrain !== this.options.terrain;
@@ -450,7 +452,9 @@ export class WorldGlobe {
     _sphere.center.copy(node.center ?? node.approxCenter).applyMatrix4(this.root.matrixWorld);
     _sphere.radius = (node.center ? node.radius + 50 : node.approxRadius) * v.scale;
     const inView = v.frustum.intersectsSphere(_sphere);
-    node.view = { culled, inView, distance, sse: (node.texelM / distance) * v.pixelsPerRadian };
+    // (would it still be over it, from RISE times as high?)
+    const soon = culled && facing + ((RISE - 1) * v.h * (v.ecef.x * n[0] + v.ecef.y * n[1] + v.ecef.z * n[2])) / v.ecef.length() > 0;
+    node.view = { culled, soon, inView, distance, sse: (node.texelM / distance) * v.pixelsPerRadian };
     return node.view;
   }
 
@@ -486,19 +490,41 @@ export class WorldGlobe {
 
   visit(node, v) {
     node.lastUsed = this.frame;
+    const was = node.split;
     node.split = false;
     if (this.look(node, v).culled) return;
     if (this.wantsSplit(node, v)) {
       const children = this.childrenOf(node);
-      if (children.every((c) => this.look(c, v).culled || c.state === 'ready')) {
+      const late = children.filter((c) => !this.look(c, v).culled && c.state !== 'ready');
+      if (!late.length || (was && late.every((c) => this.mayWait(c, v)))) {
         node.split = true;
-        for (const c of children) this.visit(c, v);
+        for (const c of children) {
+          if (late.includes(c)) this.draw(c, v); // (what there is of it)
+          else this.visit(c, v);
+          // (still over the horizon, but not for long, going up as you are)
+          if (c.state !== 'ready' && c.view.culled && c.view.soon) {
+            c.lastUsed = this.frame;
+            this.want(c, v);
+          }
+        }
         return;
       }
       for (const c of children) this.lookAhead(c, v, LOOK_AHEAD);
       node.refining = this.frame; // (shown while finer tiles load to replace it: see Tile Status)
     }
     this.draw(node, v);
+  }
+
+  /**
+   * May `node`, just come over the horizon as you rise and not loaded yet, be left out a moment? (Else the coarser tile it's a
+   * quarter of comes back in place of all four, the sharp ground beneath you blurred with it.)
+   */
+  mayWait(node, v) {
+    if (this.coverable(node, v)) return true;
+    const now = performance.now() / 1000;
+    if (!(node.lateFrame >= this.frame - 1)) node.lateSince = now;
+    node.lateFrame = this.frame;
+    return now - node.lateSince < LATE_S && this.look(node, v).distance > 1.5 * v.h;
   }
 
   childrenOf(node) {

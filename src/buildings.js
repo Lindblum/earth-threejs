@@ -4,7 +4,7 @@ import { BUILDINGS, ELEVATION } from './sources.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
 
-// Map → Buildings: OpenStreetMap's buildings as blocks (OpenFreeMap's vector
+// Layers → Buildings: OpenStreetMap's buildings as blocks (OpenFreeMap's vector
 // tiles; see buildingsMesh.js, in the tile worker), near the viewer only. The
 // tiles (all at BUILDINGS.zoom, the finest there is) within RANGE_M of the
 // viewer are loaded, nearest first, while you're within MAX_HEIGHT_M of the

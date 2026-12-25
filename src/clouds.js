@@ -6,7 +6,7 @@ import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, OVER_BLENDING, earthDepthUn
 import { CLOUD_GLSL, CLOUD_LOOK_GLSL, LAYERS_KM, MAX_TOP_KM, NEAR_KM, NO_CLOUDS, NO_SHADE, SHADOW, WHITE, cloudUniforms } from './cloudShared.js';
 import { makeSurface } from './cloudSurface.js';
 
-// Map → Clouds: the world's clouds as they are now, at their height.
+// Layers → Clouds: the world's clouds as they are now, at their height.
 //
 // NOAA's hourly mosaic of the geostationary satellites' infrared is turned,
 // in the tile worker, into each place's cloud cover and the height of its
@@ -47,7 +47,7 @@ import { makeSurface } from './cloudSurface.js';
 // day the visible light also adds the low cloud the infrared misses. And the
 // clouds shade the ground beneath them (see tileMaterial.js, cloudShared.js).
 //
-// Map → Clouds (Surface) draws the same data as one raised sheet instead (see
+// Layers → Clouds (Surface) draws the same data as one raised sheet instead (see
 // cloudSurface.js); this keeps the data while either shows (setModes).
 
 const SEGMENTS = [256, 128]; // a shell's grid: around, and pole to pole

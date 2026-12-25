@@ -4,7 +4,7 @@ import { WGS84_A } from './geo.js';
 import { atmosphereUniforms } from './atmosphere.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, OVER_BLENDING, earthDepthUniforms } from './earthDepth.js';
 
-// Map → Country Borders: the lines between countries (Natural Earth's
+// Layers → Country Borders: the lines between countries (Natural Earth's
 // 1:10m countries: the arcs of their outlines two of them share, so no
 // coastlines), lying on the ground: each point at the height of the ground
 // drawn there (looked up from the tiles, a few thousand points a frame, those

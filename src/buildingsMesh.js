@@ -1,4 +1,4 @@
-// Map → Buildings, off the page's thread (in the tile worker): a vector tile
+// Layers → Buildings, off the page's thread (in the tile worker): a vector tile
 // of OpenFreeMap's (OpenMapTiles' schema: Mapbox Vector Tile protobuf) read
 // for its `building` layer, and each building's footprint stood up as a
 // block: walls from a little below the ground to its height

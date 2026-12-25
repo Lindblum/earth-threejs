@@ -5,9 +5,9 @@ import { EARTH_DAY_URL, SKYBOX_TO_J2000 } from './SkyLayer.jsx';
 import { RINGS, placeRings, ringSpan, ringsMesh } from './rings.js';
 import { sky } from './sky.js';
 
-// Map → Minimap: the world you're at as a small plain globe, one picture on it (worldPictures.js; the Earth's NASA's
+// Layers → Minimap: the world you're at as a small plain globe, one picture on it (worldPictures.js; the Earth's NASA's
 // Blue Marble), always turned as the world itself is, a dot at the place beneath you and an arrow there pointing the way
-// you face. Day and night fall on it as on the world. At the Sky it's the ball of stars seen from inside, turned as you look, a ring round
+// you face. Day and night fall on it as on the world. In Space it's the ball of stars seen from inside, turned as you look, a ring round
 // what's ahead; out among the 3D stars, the Sun in its middle and a dot where you are.
 //
 // Windowed, it's drawn over the view's bottom-left corner (WindowMinimap in Scene.jsx); in XR it's a thing in the hand,
@@ -119,7 +119,7 @@ export class Minimap {
     add(arrow(1.45), flat('#ffffff'), this.here);
     add(arrow(1), flat(ACCENT), this.here).position.z = 0.008;
     add(new THREE.SphereGeometry(0.045, 16, 12), flat('#ffffff'), this.here); // (seen from the side too)
-    // at the Sky: what's ahead; and out among the stars, the Sun and you
+    // in Space: what's ahead; and out among the stars, the Sun and you
     this.ahead = add(new THREE.RingGeometry(0.13, 0.17, 40), flat(ACCENT), this.scaled);
     this.sun = add(new THREE.SphereGeometry(0.05, 16, 12), flat('#ffd873'), this.turned);
     this.you = add(new THREE.SphereGeometry(0.06, 16, 12), flat(ACCENT), this.turned);

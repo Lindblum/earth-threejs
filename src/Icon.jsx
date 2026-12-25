@@ -7,6 +7,7 @@ import check from 'lineicons/assets/svgs/regular/check.svg?raw';
 import gamepad from 'lineicons/assets/svgs/regular/game-pad-modern-1.svg?raw';
 import volume from 'lineicons/assets/svgs/regular/volume-high.svg?raw';
 import volumeMute from 'lineicons/assets/svgs/regular/volume-mute.svg?raw';
+import xmark from 'lineicons/assets/svgs/regular/xmark.svg?raw';
 import trash from 'lineicons/assets/svgs/regular/trash-3.svg?raw';
 import layers from 'lineicons/assets/svgs/regular/layers-1.svg?raw';
 import cloud from 'lineicons/assets/svgs/regular/cloud-2.svg?raw';
@@ -204,7 +205,7 @@ const minimap = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="n
 <path d="M3.25 16h9.5M8 11.25c-2.5 2.75-2.5 6.75 0 9.5M8 11.25c2.5 2.75 2.5 6.75 0 9.5" stroke="currentColor" stroke-width="1" opacity="0.7"/>
 </svg>`;
 
-// a bookmark with a plus or a minus inside it (Save This Location, Forget This Location)
+// a bookmark with a plus or a minus inside it (Save Location, Forget Location)
 const marked = (svg, d) => svg.replace('</svg>', `<path d="${d}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>`);
 const struck = (svg) => svg.replace('</svg>', '<path d="M3.5 3.5 20.5 20.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>');
 const drawn = (d) =>
@@ -291,6 +292,7 @@ const ICONS = {
   tileStatusOn: tileStatus,
   tileStatusOff: struck(tileStatus),
   delete: recolour(trash),
+  remove: recolour(xmark),
   vr: headset,
   solid,
   // (smaller, as grid-game-threejs's: about 65% of its box, not the 81% Lineicons' fills; threejs-ui)

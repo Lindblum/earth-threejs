@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { fromRaDec } from './sky.js';
 
-// Map → Galaxies, far out: the cosmic web, 300,000 galaxies where their redshifts put them, a point each, from public/data/cosmic-web.bin (made by
+// Layers → Galaxies, far out: the cosmic web, 300,000 galaxies where their redshifts put them, a point each, from public/data/cosmic-web.bin (made by
 // scripts/make-cosmic-web.py from NED's Local Volume Sample). It comes in as the nearest galaxies (galaxyCloud.js) shrink together.
 //
 // Where they are is as measured (clusters pulled back to round); how bright they're drawn isn't their own light but how crowded it is

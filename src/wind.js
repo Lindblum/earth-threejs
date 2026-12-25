@@ -7,7 +7,7 @@ import { RADIAL_GLSL, followRadial, radialGrid, radialUniforms } from './radialG
 import { NO_WIND, WIND_GLSL, WIND_NIGHT, makeWindNoise, windUniforms } from './windShared.js';
 import { WindStreaks } from './windStreaks.js';
 
-// Map → Wind: the wind as it blows now (NOAA's GFS forecast for this hour:
+// Layers → Wind: the wind as it blows now (NOAA's GFS forecast for this hour:
 // see sources.js WIND and tileWorker.js wind), as see-through air with
 // streaks along the wind and brightness running along them (see
 // windShared.js and windStreaks.js), coloured by its temperature, as opaque

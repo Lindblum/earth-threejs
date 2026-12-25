@@ -19,12 +19,12 @@ import { WIND_GLSL, WIND_NIGHT, windUniforms } from './windShared.js';
 // Lit by the Sun and seen through the air: see atmosphere.js (worked out at
 // each vertex: the light, the air's haze between the eye and the ground).
 //
-// Night Lights (Map → Night Lights): `lights`, the night-lights image over this
+// Night Lights (Layers → Night Lights): `lights`, the night-lights image over this
 // tile (NASA's Black Marble; `lightsTransform` its part of it), glowing where
 // the Sun has set (`vNight`, from a little after sunset), unlit by it, and seen
 // through the air as the ground is. `lightsOn`: 0 (none yet, or off) to 1.
 //
-// Map → Clouds: the clouds' shadows (CLOUD_SHADOW), where cloud lies between
+// Layers → Clouds: the clouds' shadows (CLOUD_SHADOW), where cloud lies between
 // here and the Sun: the clouds' map (see cloudShared.js) looked up out toward
 // the Sun, as far as a cloud halfway up to its top would hang (asked twice: at
 // a guess, then at the height found there); not on ground above the cloud.
@@ -32,7 +32,7 @@ import { WIND_GLSL, WIND_NIGHT, windUniforms } from './windShared.js';
 
 export const FADE_S = 0.35; // how long a tile takes to fade in
 const CLOUD_SHADOW = { strength: 0.45, farKm: 80 };
-// Map → Wind: the 10 m wind's waves on the ground (see windShared.js), at most this opaque
+// Layers → Wind: the 10 m wind's waves on the ground (see windShared.js), at most this opaque
 const GROUND_WIND = 0.55;
 
 const vertexShader = /* glsl */ `

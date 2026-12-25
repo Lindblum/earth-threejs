@@ -1,4 +1,4 @@
-// Map → Location Markers: named storms (tropical cyclones), from GDACS, the UN and European
+// Layers → Location Markers: named storms (tropical cyclones), from GDACS, the UN and European
 // Commission's Global Disaster Alert and Coordination System (its event list, which the page may
 // read: CORS *). Each event's point is where its track was last reported. Shown: storms still going,
 // and those ended within RECENT_DAYS (named "ended 11 Dec"); numbered depressions ("ONE-26",

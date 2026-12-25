@@ -80,7 +80,7 @@ export const IMAGERY = {
 };
 export const IMAGERY_IDS = Object.keys(IMAGERY);
 
-/** Map → Night Lights: NASA's Black Marble 2016 (VIIRS, cloud-free, 500 m), glowing on the night side over any imagery (see tileMaterial.js). */
+/** Layers → Night Lights: NASA's Black Marble 2016 (VIIRS, cloud-free, 500 m), glowing on the night side over any imagery (see tileMaterial.js). */
 export const NIGHT_LIGHTS = {
   url: gibs('VIIRS_Black_Marble', '2016-01-01', 'GoogleMapsCompatible_Level8', 'png'),
   maxZoom: 8,
@@ -118,7 +118,7 @@ export const MOON_TILES = {
 
 /**
  * The other worlds (bodies.js), as the Moon: NASA Trek's tiles, equirectangular, 2 × 1 at zoom 0. Each:
- * { label (Map → Imagery's), about, imagery: { url, maxZoom, credit }, elevation: { url, maxZoom, range,
+ * { label (Layers → Imagery's), about, imagery: { url, maxZoom, credit }, elevation: { url, maxZoom, range,
  * dn0, offset, credit } or null }. The heights are Trek's 8-bit grey (alpha 0: none there), linear over
  * `range` (m: from DN `dn0`, 0 or 1, to 255), less `offset` (m: Vesta's are radii); each range fitted
  * against the USGS's own heights (December 2026). Trek has no tiles of Ceres's or Phobos's heights, and
@@ -128,7 +128,7 @@ export const MOON_TILES = {
  * worldPictures.js. `short`: a map that stops short of longitude 180 (black or white beyond), by so many
  * pixels at its finest zoom on its west and its east edge (worldPictures.js mapTile fills them). Io's heights
  * cover only three quarters of it, Enceladus's aren't released, Europa and Ganymede have none: flat.
- * `more`: the other maps to choose there (Map → Imagery; WORLD_MAPS, below), by id, each { label, about, url,
+ * `more`: the other maps to choose there (Layers → Imagery; WORLD_MAPS, below), by id, each { label, about, url,
  * maxZoom, short, credit }, all Trek's global ones that cover (nearly) the whole of it. Where a map has holes (clear,
  * or black), `under`: the maps showing through them, one under another. `tint`: a grey map's colours, dark to
  * bright ([brightness, '#rrggbb'], ...). `level`: its brightness × the one + the other, to match those under it
@@ -304,7 +304,7 @@ export const WORLD_TILES = {
   neptune: { label: 'Plain Colour', about: 'no map of its clouds, nearly plain as they are: its colour', plain: true, imagery: { url: () => `${import.meta.env.BASE_URL}data/worlds/neptune/plain.png`, maxZoom: 0, credit: null }, elevation: null },
 };
 
-/** Each world's maps to choose (Map → Imagery there): id -> { id -> { label, about, url, maxZoom, ... } }, its usual one, 'default', first. */
+/** Each world's maps to choose (Layers → Imagery there): id -> { id -> { label, about, url, maxZoom, ... } }, its usual one, 'default', first. */
 export const WORLD_MAPS = Object.fromEntries(Object.entries(WORLD_TILES).map(([id, { label, about, imagery, more }]) => [id, { default: { label, about, ...imagery }, ...more }]));
 /** World `id`'s map as chosen (`chosen`: { world -> map id }), or its usual one. */
 export const worldMap = (id, chosen) => WORLD_MAPS[id]?.[chosen?.[id]] ?? WORLD_MAPS[id]?.default;
@@ -312,7 +312,7 @@ export const worldMap = (id, chosen) => WORLD_MAPS[id]?.[chosen?.[id]] ?? WORLD_
 const hips = (base, ext) => (order, pix) => `https://${base}/Norder${order}/Dir${Math.floor(pix / 10000) * 10000}/Npix${pix}.${ext}`;
 const cds = (path, ext = 'jpg') => hips(`alasky.cds.unistra.fr/${path}`, ext);
 /**
- * Map → Sky Map: the whole sky, as the stars behind everything. `milkyWay` is the skybox kept here
+ * Layers → Sky Map: the whole sky, as the stars behind everything. `milkyWay` is the skybox kept here
  * (public/img/skybox.jpg); the others are HiPS tiles (skyMap.js), live, no key: { label, about, url(order, pix),
  * maxOrder, tilePx (a tile's picture's side), galactic (its frame; else J2000's equator), level ([its darkest,
  * taken as black, its brightness times], linear), credit }.
@@ -329,7 +329,7 @@ export const SKY_MAPS = {
   fermi: { label: 'Fermi Gamma Rays', about: "NASA's Fermi: gamma rays, from pulsars and distant galaxies' black holes", url: cds('Fermi/Color'), maxOrder: 3, tilePx: 512, credit: 'Sky: NASA/Fermi, SkyView/HEASARC, via CDS' },
 };
 
-/** Map → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
+/** Layers → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
 export const BUILDINGS = {
   tilejson: 'https://tiles.openfreemap.org/planet',
   zoom: 14, // (the finest: the building layer is at 13 and 14 only)
@@ -349,7 +349,7 @@ export const CLOUDS = {
 };
 
 /**
- * Map → Clouds, in detail round the viewer: one geostationary satellite's
+ * Layers → Clouds, in detail round the viewer: one geostationary satellite's
  * own infrared (1 to 2 km, every 10 minutes), whichever's nearest overhead
  * there (`lon`: the longitude it hangs over). Each WMS image, `url(bbox, w,
  * h)` (bbox [south, west, north, east], degrees), is turned into temperatures
@@ -383,7 +383,7 @@ export const CLOUD_DETAIL = {
 };
 
 /**
- * Map → Wind: NOAA's GFS forecast (the analysis and its 3-hourly steps, four
+ * Layers → Wind: NOAA's GFS forecast (the analysis and its 3-hourly steps, four
  * runs a day) from its public bucket on AWS, which allows byte ranges from any
  * page: each field's range is read from the run's .idx file. `levels`: the
  * 10 m wind and pressure levels (hPa) with their standard heights (m).
@@ -404,14 +404,14 @@ export const WIND = {
   credit: 'Wind: NOAA GFS via AWS Open Data',
 };
 
-/** Map → Precipitation: GFS's rain and snow at the hour, from the same bucket and run as the wind (see tileWorker.js rain). */
+/** Layers → Precipitation: GFS's rain and snow at the hour, from the same bucket and run as the wind (see tileWorker.js rain). */
 export const RAIN = {
   bucket: WIND.bucket,
   refreshS: 1800,
   credit: 'Precipitation: NOAA GFS via AWS Open Data',
 };
 
-/** Map → Country Borders: Natural Earth's 1:10m countries, as TopoJSON (world-atlas); the borders are the arcs two countries share. */
+/** Layers → Country Borders: Natural Earth's 1:10m countries, as TopoJSON (world-atlas); the borders are the arcs two countries share. */
 export const BORDERS = {
   url: 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-10m.json',
   credit: 'Borders: Natural Earth',

@@ -3,10 +3,10 @@ import { BODIES, SKY, WORLDS } from './bodies.js';
 import { cosmicPlaces, lightYears } from './cosmicNames.js';
 import { nearGalaxies } from './galaxyCloud.js';
 import { distanceFor, skyNamesToSearch } from './skyMarkers.js';
-import { MarkerFader, makeMarker, outgrown } from './places.js';
+import { MarkerFader, makeMarker, measureMarker, outgrown, smallGlobe } from './places.js';
 import { inWindow, overlay } from './wideView.js';
 
-// Map → Location Markers, at the Moon or another world (bodies.js): the IAU's
+// Layers → Location Markers, at the Moon or another world (bodies.js): the IAU's
 // names of its features (the Gazetteer of Planetary Nomenclature, kept by
 // USGS: public/data/<world>-names.json, the Moon's 9,087 and the others' from
 // 20 (Phobos) to 2,055 (Mars), made from its downloads once, as the site
@@ -50,7 +50,7 @@ const KINDS = {
   AA: 'crater', SF: 'crater', ME: 'mare', OC: 'ocean', LC: 'lake', SI: 'bay', PA: 'marsh', MO: 'mountain', RI: 'rille', DO: 'ridge', CA: 'crater chain', VA: 'valley', RU: 'scarp', PR: 'cape', PL: 'plain', AL: 'albedo feature', ST: 'landing site', LF: 'Apollo-named feature',
   CR: 'corona', PE: 'patera', TH: 'tholus', CM: 'chasma', FL: 'lava flow', SU: 'grooves', LI: 'linea', TE: 'tessera', MN: 'mesa', PM: 'plateau', RE: 'region', FA: 'bright spot', CH: 'chaos', CO: 'hill', CB: 'hollow', TA: 'highland', ER: 'eruptive centre', SC: 'scarp', LA: 'landslide', FR: 'pancake dome', UN: 'dunes', LB: 'labyrinth', MA: 'dark spot', LN: 'tongue', SE: 'sinuous ridge', FE: 'cycloid ridge', LG: 'ringed feature', VS: 'lowland', FO: 'trough',
 };
-/** What's out among the 3D Stars and beyond (Map → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, then the galaxies, `km` putting them after the Sky's own. */
+/** What's out among the 3D Stars and beyond (Layers → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, then the galaxies, `km` putting them after the Sky's own. */
 async function farNames() {
   const [far, near] = await Promise.all([cosmicPlaces(), nearGalaxies()]);
   const row = (g, code, km) => [g.name, 0, 0, km, code, 0, g.others, `${lightYears(g.ly.length())} away`, Object.assign(g.ly.clone(), { view: g.view ?? g.ly.view, whole: g.ly.whole })];
@@ -169,6 +169,7 @@ export class MoonPlaces {
     if (!this.features) return;
     if (this.frame % LAYOUT_EVERY === 1) this.layout(v, camera, viewport, heightAt);
     const scale = this.group.matrixWorld.getMaxScaleOnAxis() || 1;
+    this.fader.dim = smallGlobe(this.body.radius, v);
     this.fader.step(this.shown, (m) => m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1));
     if (this.frame % 60 === 0) this.housekeep();
   }
@@ -198,10 +199,12 @@ export class MoonPlaces {
       const sx = ((_ndc.x + 1) / 2) * viewport.width;
       const sy = ((1 - _ndc.y) / 2) * viewport.height;
       if (outgrown(f)) this.freeSprite(f);
-      if (!f.sprite) Object.assign(f, makeMarker({ name: f.name, style: f.style ?? styleOf(f.code, f.km) }));
-      const box = { x0: sx - f.anchorX - GAP_PX, y0: sy - f.h / 2 - GAP_PX, x1: sx - f.anchorX + f.w + GAP_PX, y1: sy + f.h / 2 + GAP_PX };
+      const label = f.sprite ? null : { name: f.name, style: f.style ?? styleOf(f.code, f.km) };
+      const { w, h, anchorX } = label ? measureMarker(label) : f;
+      const box = { x0: sx - anchorX - GAP_PX, y0: sy - h / 2 - GAP_PX, x1: sx - anchorX + w + GAP_PX, y1: sy + h / 2 + GAP_PX };
       if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
       boxes.push(box);
+      if (label) Object.assign(f, makeMarker(label));
       shown.push(f);
     }
     for (const f of shown) {

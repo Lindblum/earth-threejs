@@ -1,5 +1,5 @@
-// Mapbox Vector Tiles (protobuf), decoded: just what Map → Buildings
-// (buildingsMesh.js) and Map → Location Markers (the tile worker's labels) need.
+// Mapbox Vector Tiles (protobuf), decoded: just what Layers → Buildings
+// (buildingsMesh.js) and Layers → Location Markers (the tile worker's labels) need.
 
 class Reader {
   constructor(bytes) {

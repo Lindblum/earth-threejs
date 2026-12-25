@@ -62,9 +62,6 @@ function iconImage(name, onLoad) {
 
 const BUTTON_FONT = `500 34px ${FONT}`;
 const TITLE_FONT = `650 46px ${FONT}`;
-const CORNER_FONT = `500 28px ${FONT}`; // the top-right corner's button (Options: the scene scale)
-const CORNER_H = 48;
-const cornerWidth = (corner) => (corner ? textWidth(corner.widest ?? corner.label, CORNER_FONT) + 32 : 0);
 const INSET = 18; // icon from the button's left edge, text from its right
 const VALUE_GAP = 40; // at least this between a setting's name and its value
 const TRAILING = 36; // a dropdown's chevron, at the right edge
@@ -121,7 +118,7 @@ function sliderValueAt(item, r, px) {
   return snapToSlider(item.slider, min + clamp((px - x0) / (x1 - x0), 0, 1) * (max - min));
 }
 
-function panelWidth(title, labels, choices, sliderLabels, corner, halves = []) {
+function panelWidth(title, labels, choices, sliderLabels, halves = []) {
   // the settings sit indented in their groups, and their choices further, two to a row
   const button = OPTION_INDENT + INSET + ICON + ICON_GAP + Math.max(0, ...labels.map(labelWidth)) + ICON_GAP + TRAILING + INSET;
   // a slider: its label, then its track
@@ -132,7 +129,7 @@ function panelWidth(title, labels, choices, sliderLabels, corner, halves = []) {
   // two buttons side by side (Location's My Location and IP Location), no chevrons
   const half = INSET + ICON + ICON_GAP + Math.max(0, ...halves.map(labelWidth)) + INSET;
   const halfRow = halves.length ? OPTION_INDENT + 2 * half + GAP : 0;
-  const titleRow = TOGGLE + 24 + textWidth(title, TITLE_FONT) + (corner ? 24 + cornerWidth(corner) : 0);
+  const titleRow = TOGGLE + 24 + textWidth(title, TITLE_FONT);
   return Math.ceil(2 * PAD + Math.max(button, slider, choiceRow, halfRow, titleRow));
 }
 
@@ -186,14 +183,17 @@ function layout(toggleId, open, items, lines, panelW, lists = true) {
       const cols = item.dropdown.wide ? 1 : 2;
       const optionW = (w - OPTION_INDENT - (cols - 1) * OPTION_GAP) / cols;
       item.dropdown.options.forEach((option, i) => {
-        rects.push({
+        const r = {
           id: option.id,
           option,
           x: x + OPTION_INDENT + (i % cols) * (optionW + OPTION_GAP),
           y: y + Math.floor(i / cols) * (OPTION_H + OPTION_GAP),
           w: optionW,
           h: OPTION_H,
-        });
+        };
+        // a saved location's X, at the choice's right end (before it, so a press there finds the X; the choice draws it)
+        if (option.remove) rects.push({ id: option.remove.id, remove: option, x: r.x + r.w - OPTION_H, y: r.y, w: OPTION_H, h: OPTION_H });
+        rects.push(r);
       });
       y += Math.ceil(item.dropdown.options.length / cols) * (OPTION_H + OPTION_GAP) + GAP - OPTION_GAP;
     }
@@ -347,7 +347,7 @@ function PanelSlab({ w, h }) {
  * docking and stacking it (see Grab.jsx), which also places the group.
  */
 export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
-  const { toggle, title, status, items, labels, open, corner, halves } = panel;
+  const { toggle, title, status, items, labels, open, halves } = panel;
   const mesh = useRef(null);
   const [pointerKey, setPointerKey] = useState(null);
   const [gazeKey, setGazeKey] = useState(null);
@@ -360,8 +360,8 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
     const settings = settingItems(items);
     const choices = settings.flatMap((item) => (item.dropdown?.wide ? [] : item.dropdown?.options ?? [])); // (a wide dropdown's are cut to the panel)
     const sliderLabels = (labels ?? []).filter((l) => settings.some((i) => i.slider && splitLabel(i.label).name === splitLabel(l).name));
-    return panelWidth(title, labels ?? settings.filter((i) => i.label && !i.half).map((i) => i.label), choices, sliderLabels, corner, halves ?? settings.filter((i) => i.half).map((i) => i.label));
-  }, [title, labels, halves, items, corner?.widest]); // eslint-disable-line react-hooks/exhaustive-deps
+    return panelWidth(title, labels ?? settings.filter((i) => i.label && !i.half).map((i) => i.label), choices, sliderLabels, halves ?? settings.filter((i) => i.half).map((i) => i.label));
+  }, [title, labels, halves, items]); // eslint-disable-line react-hooks/exhaustive-deps
   // { w, h } in canvas px, dragged to with the grip: the width, and the height it may grow to
   const [size, setSize] = useState(null);
   const maxH = size?.h ?? MAX_VIEW_H;
@@ -380,8 +380,6 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
   const width = contentW + scrollColumn;
   const height = scrollable ? maxH : contentH;
   const grip = open ? { id: RESIZE, x: width - GRIP, y: height - GRIP, w: GRIP, h: GRIP } : null;
-  const cornerW = cornerWidth(corner);
-  const cornerRect = open && corner ? { id: corner.id, x: width - PAD - cornerW, y: TITLE_Y - CORNER_H / 2, w: cornerW, h: CORNER_H } : null;
   const scrollMax = contentH - height;
   const [scroll, setScroll] = useState(0);
   const scrollTop = clamp(scroll, 0, scrollMax);
@@ -436,15 +434,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
     ctx.font = TITLE_FONT;
-    if (open) centredText(ctx, fit(ctx, title, width - 2 * PAD - TOGGLE - 24 - (cornerRect ? cornerW + 24 : 0)), PAD + TOGGLE + 24, TITLE_Y);
-    if (cornerRect) {
-      drawButtonFrame(ctx, cornerRect, { hot: hovered === corner.id });
-      ctx.font = CORNER_FONT;
-      ctx.fillStyle = 'rgba(232, 236, 246, 0.9)';
-      ctx.textAlign = 'center';
-      centredText(ctx, corner.label, cornerRect.x + cornerRect.w / 2, TITLE_Y);
-      ctx.textAlign = 'left';
-    }
+    if (open) centredText(ctx, fit(ctx, title, width - 2 * PAD - TOGGLE - 24), PAD + TOGGLE + 24, TITLE_Y);
     if (open && lines) {
       ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
       ctx.font = `400 26px ${FONT}`;
@@ -474,6 +464,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
         if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x, r.y, r.w, r.h);
         continue;
       }
+      if (r.remove) continue; // (drawn with its choice)
       if (r.option) {
         // a choice in an open dropdown: smaller, the current one lit and ticked
         const { option } = r;
@@ -493,11 +484,26 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
         }
         ctx.fillStyle = '#ffffff';
         ctx.font = OPTION_FONT;
-        const room = r.x + r.w - INSET - tx - (option.selected ? CHECK + 10 : 0);
+        // (a saved location: its X at the right end, lit red when pointed at)
+        const end = r.x + r.w - (option.remove ? r.h : 0);
+        if (option.remove) {
+          const xHot = option.remove.id === hovered;
+          if (xHot) {
+            roundRect(ctx, end + 6, r.y + 6, r.h - 12, r.h - 12, 10);
+            ctx.fillStyle = 'rgba(255, 90, 90, 0.45)';
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+          }
+          const x = iconImage('remove', redraw);
+          ctx.globalAlpha = xHot ? 1 : 0.6;
+          if (x.complete && x.naturalWidth) ctx.drawImage(x, end + (r.h - CHECK) / 2, r.y + (r.h - CHECK) / 2, CHECK, CHECK);
+          ctx.globalAlpha = 1;
+        }
+        const room = end - INSET - tx - (option.selected ? CHECK + 10 : 0);
         centredText(ctx, fit(ctx, option.label, room), tx, r.y + r.h / 2);
         if (option.selected) {
           const check = iconImage('check', redraw);
-          if (check.complete && check.naturalWidth) ctx.drawImage(check, r.x + r.w - INSET - CHECK, r.y + (r.h - CHECK) / 2, CHECK, CHECK);
+          if (check.complete && check.naturalWidth) ctx.drawImage(check, end - INSET - CHECK, r.y + (r.h - CHECK) / 2, CHECK, CHECK);
         }
         ctx.globalAlpha = 1;
         continue;
@@ -602,13 +608,12 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
       }
     }
     texture.needsUpdate = true;
-  }, [canvas, texture, width, height, rects, open, title, statusKey, hovered, iconsLoaded, scrollTop, scrollMax, bar, viewTop, viewBottom, corner?.label]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvas, texture, width, height, rects, open, title, statusKey, hovered, iconsLoaded, scrollTop, scrollMax, bar, viewTop, viewBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The control at canvas px (px, py): the gear, a scroll control, or a setting or choice in view. */
   const controlAt = (px, py) => {
     const inside = (q, y = q.y) => px >= q.x && px <= q.x + q.w && py >= y && py <= y + q.h;
     if (inside(rects[0])) return toggle.id;
-    if (cornerRect && inside(cornerRect)) return corner.id;
     if (grip && inside(grip)) return RESIZE;
     if (bar) for (const q of [bar.up, bar.down, bar.track]) if (inside(q)) return q.id;
     if (py < viewTop || py > viewBottom) return null;

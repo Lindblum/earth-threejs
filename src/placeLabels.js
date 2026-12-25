@@ -1,4 +1,4 @@
-// Map → Location Markers, off the page's thread (in the tile worker): a
+// Layers → Location Markers, off the page's thread (in the tile worker): a
 // vector tile of OpenFreeMap's (OpenMapTiles' schema) read for its named
 // places (`place`: countries, states, cities, towns, villages, islands…),
 // peaks (`mountain_peak`, with their heights) and waters (`water_name`:

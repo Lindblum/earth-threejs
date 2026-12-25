@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { J2000_FROM_GALACTIC } from './sky.js';
 import { skyLeft } from './starCloud.js';
 
-// Map → Galaxy Model, with 3D Stars at the Sky: the whole Milky Way as a soft glow, for the most of it no survey has
+// Layers → Galaxy Model, with 3D Stars in Space: the whole Milky Way as a soft glow, for the most of it no survey has
 // star by star. It's a model, not a map, from measurements:
 //   - the arms: Reid et al. 2019 (https://arxiv.org/abs/1910.03357, table 2), log spirals fitted to young stars' radio
 //     parallaxes, over the stretch each was fitted on (`from`, `to`: the stars', and round to where we look along the arm, at -60°). Past that, the far side above all, they're carried on
@@ -60,11 +60,12 @@ function noise(x, y) {
 }
 const clumps = (x, y) => 0.5 * noise(x, y) + 0.3 * noise(2.1 * x + 7, 2.1 * y + 3) + 0.2 * noise(4.3 * x + 1, 4.3 * y + 9);
 
-/** The Galaxy from above, the Sun toward -x and the way it turns there +y: old stars, young, dust, glowing gas (each the root of it, 0 to 255). */
-function plan() {
+/** The Galaxy from above, the Sun toward -x and the way it turns there +y: old stars, young, dust, glowing gas (each the root of it, in half floats: 256 levels showed as bands). */
+function* drawPlan() {
   const arms = ARMS.map((arm) => ({ ...arm, ...spiral(arm) }));
-  const data = new Uint8Array(4 * PLAN * PLAN);
+  const data = new Uint16Array(4 * PLAN * PLAN);
   for (let j = 0; j < PLAN; j++) {
+    if (j % 8 === 7) yield;
     for (let i = 0; i < PLAN; i++) {
       const x = ((i + 0.5) / PLAN) * 2 * EDGE - EDGE;
       const y = ((j + 0.5) / PLAN) * 2 * EDGE - EDGE;
@@ -97,14 +98,16 @@ function plan() {
         0.5 * along * (0.16 + lanes + 0.25 * young) * (0.4 + 1.2 * fine),
         0.8 * along * young * smooth(fine, 0.6, 0.85),
       ];
-      out.forEach((v, k) => (data[4 * (j * PLAN + i) + k] = Math.round(255 * Math.sqrt(Math.min(1, v)))));
+      out.forEach((v, k) => (data[4 * (j * PLAN + i) + k] = THREE.DataUtils.toHalfFloat(Math.sqrt(Math.min(1, v)))));
     }
   }
-  const texture = new THREE.DataTexture(data, PLAN, PLAN);
+  const texture = new THREE.DataTexture(data, PLAN, PLAN, THREE.RGBAFormat, THREE.HalfFloatType);
   texture.minFilter = texture.magFilter = THREE.LinearFilter;
   texture.needsUpdate = true;
   return texture;
 }
+
+const PLAN_MS = 4; // so much of it drawn a frame, ahead of its being needed
 
 const material = () =>
   new THREE.ShaderMaterial({
@@ -128,6 +131,12 @@ const material = () =>
       varying vec3 vEye;
       const vec2 BAR = vec2(${(-Math.cos(30 * DEG)).toFixed(4)}, ${Math.sin(30 * DEG).toFixed(4)});
 
+      float grain(vec2 p) { // 0 to 1, a different one each pixel
+        vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+      }
+
       void main() {
         vec3 way = normalize(vAt - vEye);
         // the stretch of the line in the disc's box
@@ -140,13 +149,13 @@ const material = () =>
         // looked at more closely the nearer the plane, where it's thin
         float mid = clamp(-vEye.z * inv.z, t0, t1);
         float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float before = sqrt(mid - t0), span = before + sqrt(t1 - mid); // (every step on the line, either side of there)
         vec3 light = vec3(0.0);
         vec3 through = vec3(1.0);
         for (int i = 0; i < steps; i++) {
-          float u = (float(i) + jitter) / float(steps) * 2.0 - 1.0;
-          float side = u < 0.0 ? mid - t0 : t1 - mid;
-          float t = mid + sign(u) * u * u * side;
-          float dt = 2.0 * abs(u) * side * 2.0 / float(steps);
+          float u = (float(i) + jitter) / float(steps) * span - before;
+          float t = mid + u * abs(u);
+          float dt = 2.0 * abs(u) * span / float(steps);
           vec3 p = vEye + way * t;
           float r = length(p.xy);
           float z = abs(p.z);
@@ -159,13 +168,18 @@ const material = () =>
           float bar = 0.55 * exp(-0.5 * (q.y * q.y / 0.3 + p.z * p.z / 0.06)) * (1.0 - smoothstep(3.4, 5.2, abs(q.x)));
           vec3 shines = vec3(1.0, 0.80, 0.58) * m.r * up * up + vec3(1.0, 0.72, 0.45) * (bulge + bar)
             + vec3(0.50, 0.70, 1.0) * m.g * exp(-z / 0.12) + vec3(1.0, 0.30, 0.42) * m.a * exp(-z / 0.1);
-          light += through * shines * dt;
-          through *= exp(-vec3(0.7, 1.0, 1.4) * 3.5 * m.b * exp(-z / 0.12) * dt);
+          vec3 dust = vec3(0.7, 1.0, 1.4) * 3.5 * m.b * exp(-z / 0.12) * dt + 1e-5;
+          vec3 past = exp(-dust);
+          light += through * shines * dt * (1.0 - past) / dust; // (the step's own light behind its own dust too)
+          through *= past;
         }
         gl_FragColor = vec4(1.0 - exp(-gain * light), 1.0);
         #include <colorspace_fragment>
         gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb - 0.1) / 0.9; // (its faintest dark, as an eye would have it, not a grey fog)
         gl_FragColor.rgb *= strength; // (as shown, not linear: added to the stars on the screen)
+        // the screen's 256 levels are far enough apart in the dark to show as bands: a grain of one level hides them
+        vec3 g = vec3(grain(gl_FragCoord.xy), grain(gl_FragCoord.xy + 57.3), grain(gl_FragCoord.xy + 113.9)) + vec3(grain(gl_FragCoord.xy + 171.1), grain(gl_FragCoord.xy + 229.7), grain(gl_FragCoord.xy + 283.3)) - 1.0;
+        gl_FragColor.rgb += g * min(vec3(1.0), 255.0 * gl_FragColor.rgb) / 255.0;
       }`,
     side: THREE.BackSide, // (seen from inside it too)
     transparent: false,
@@ -191,6 +205,19 @@ export class GalaxyModel {
     this.centre = new THREE.Vector3(CENTRE * KPC, 0, 0).applyQuaternion(J2000_FROM_GALACTIC); // (light years, the stars' frame)
   }
 
+  /** A little of the plan drawn, for so long (ms) at most: called each frame ahead of its being seen, so nothing stops then. True once it's done. */
+  prepare(ms = PLAN_MS) {
+    const u = this.mesh.material.uniforms;
+    if (u.plan.value) return true;
+    this.drawing ??= drawPlan();
+    const until = performance.now() + ms;
+    do {
+      const { done, value } = this.drawing.next();
+      if (done) u.plan.value = value;
+    } while (!u.plan.value && performance.now() < until);
+    return Boolean(u.plan.value);
+  }
+
   /** Per frame, in a group turned to the stars and stood at the viewer: `shown`; from `eye` (light years), at `scale` (world m a light year); `xr`. */
   update(shown, eye, scale, xr) {
     const { mesh } = this;
@@ -198,7 +225,7 @@ export class GalaxyModel {
     u.strength.value = galaxyStrength(eye.length());
     mesh.visible = shown && u.strength.value > 0.005;
     if (!mesh.visible) return;
-    u.plan.value ??= plan();
+    this.prepare(Infinity);
     // (eyes used to the dark outside it, less so the deeper in)
     _at.copy(eye).sub(this.centre).divideScalar(KPC).applyQuaternion(_toGalactic);
     u.gain.value = THREE.MathUtils.lerp(...GAIN, smooth(Math.max(Math.abs(_at.z), Math.hypot(_at.x, _at.y) - 0.7 * EDGE), 0.5, 14));

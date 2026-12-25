@@ -24,12 +24,12 @@ export const SOLAR_MAPS = {
   hottest: { label: 'Hottest Plasma (94 Å)', about: 'extreme ultraviolet of iron at about 6 million °C: flares, and the cores of active regions', ...suvi('094'), color: '#1f7a4c' },
   visible: { label: 'Sunspots (Visible)', about: "the visible surface, at about 5,500 °C, with its sunspots (NASA's SDO, warmed in colour)", feed: 'sdo-hmii', px: 512, focal: 50595, height: 1, corona: false, tint: '#ffd9a0', gain: 3, even: { floor: 0.0005, most: 25 }, color: '#e8b46a', credit: 'The Sun: NASA SDO/HMI, via NOAA SWPC' },
 };
-/** Map → Time-Lapse at the Sun. */
+/** Layers → Time-Lapse at the Sun. */
 export const SOLAR_MOTIONS = { off: { label: 'Off' }, hours: { label: 'Last 3 Hours', hours: 3 }, day: { label: 'Last 24 Hours', hours: 24 } };
 const MOVIE_FRAMES = 30; // at most
 const MOVIE_PX = 800;
 
-/** Map → Solar Features' kinds, as SUVI's map colours them (`from`), and as they're shown here. */
+/** Layers → Solar Features' kinds, as SUVI's map colours them (`from`), and as they're shown here. */
 export const SOLAR_FEATURES = [
   { name: 'Prominence', from: [230, 159, 0], as: [255, 120, 200] },
   { name: 'Filament', from: [213, 94, 0], as: [200, 110, 255] },

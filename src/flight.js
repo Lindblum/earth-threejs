@@ -640,7 +640,7 @@ const FAR_APART = 3e5; // light years: to a galaxy, or back: drawn off from wher
 const STAR_VIEW = 1.5; // light years: how near a star clicked is flown to, or, if it's nearer than twice that, half way
 
 /**
- * Among the 3D stars (Map → 3D Stars): from where `pose` is to `to`: { star } (light years: up to it, or `star.view` off, then going round it), or
+ * Among the 3D stars (Layers → 3D Stars): from where `pose` is to `to`: { star } (light years: up to it, or `star.view` off, then going round it), or
  * { away, focus (light years), lat, lon, roll } (a view kept), or null: back to the Sun, looking the same way.
  */
 export class StarFlight {
@@ -764,7 +764,7 @@ class SkyLeave {
   }
 }
 
-/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in the Sky, `distance` from the stars there (1: its middle), or to `star` (its place among the 3D ones, light years). */
+/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in Space, `distance` from the stars there (1: its middle), or to `star` (its place among the 3D ones, light years). */
 export function flightTo(pose, target, lat, lon, xr, startPitch, distance, star) {
   if (target === SKY && star?.lengthSq() === 0) [target, lat, lon] = [SUN, null, null]; // (its name, among the 3D stars: over the side facing the Earth)
   if (target === SKY) return skyFlight(pose, star ? { star } : lat == null ? null : { lat, lon, distance }, xr);
@@ -791,7 +791,7 @@ export function flightOver(pose, lat, lon, h1, xr, ground) {
   return new Flight(pose.beneath, pose.clearance / pose.scale, null, h1, pose.heading, Math.max(0.3, pose.head.y), { radius, pitch: xr ? null : -down, aim });
 }
 
-/** The flight to `place` picked on the minimap (Minimap.placeAt), as high as you are; in the Sky, to look that way. `groundAt(lat, lon)`: the ground's height (m), if known. */
+/** The flight to `place` picked on the minimap (Minimap.placeAt), as high as you are; in Space, to look that way. `groundAt(lat, lon)`: the ground's height (m), if known. */
 export function flightOnMap(pose, place, xr, startPitch, groundAt) {
   if (place.sun) return flightTo(pose, SUN, null, null, xr, startPitch);
   if (pose.body === SKY) return skyFlight(pose, { ...place, distance: pose.out ? 1 : pose.skyDistance }, xr);
@@ -821,7 +821,7 @@ export function bodyUnderRay(pose, ray) {
   const o = bodyToEcef(home, pose.toEcef(ray.origin, new THREE.Vector3()));
   const tip = bodyToEcef(home, pose.toEcef(_va.copy(ray.origin).add(ray.direction), new THREE.Vector3()));
   const d = tip.sub(o).normalize();
-  let near = 1; // (at the Sky: how far its wall is, where the ray meets it)
+  let near = 1; // (in Space: how far its wall is, where the ray meets it)
   if (home === SKY) {
     // the worlds are on its wall, as seen from its middle
     const at = pose.skyAlong(ray.direction);

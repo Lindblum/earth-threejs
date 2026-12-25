@@ -21,8 +21,12 @@ const KINDS = {
 const OUT_TO = 6; // times how far you are from the Sun: further off than that, not named yet
 const CLUSTER_VIEW = 4e7; // light years: how far off a cluster's flown to, or less, for its nearness
 
-/** "26,700 light years", "2.54 million light years". */
-export const lightYears = (ly) => (ly >= 999500 ? `${+(ly / (ly >= 9.995e8 ? 1e9 : 1e6)).toPrecision(3)} ${ly >= 9.995e8 ? 'billion' : 'million'} light years` : `${ly < 10 ? ly.toFixed(1) : (+ly.toPrecision(3)).toLocaleString('en-US')} light years`);
+/** "0.07 LY", "4.2 LY", "2,090 LY", and from ten thousand "2.5 × 10⁶ LY". */
+export const lightYears = (ly) => {
+  if (ly < 9999.5) return `${ly < 0.995 ? ly.toFixed(2) : ly < 99.95 ? ly.toFixed(1) : (+ly.toPrecision(3)).toLocaleString('en-US')} LY`;
+  const [n, power] = ly.toExponential(1).split('e+');
+  return `${n} × 10${power.replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d])} LY`;
+};
 
 let places = null;
 /** A promise of them: [{ name, kind, others, ly (THREE.Vector3, light years, the stars' frame; with `view`, how far off to see it from, and `whole`: from there however near you are) }]. */

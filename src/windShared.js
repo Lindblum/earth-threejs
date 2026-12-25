@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-// Map → Wind, as the shaders see it: shared by the layers of air (wind.js)
+// Layers → Wind, as the shaders see it: shared by the layers of air (wind.js)
 // and the ground (the 10 m wind drawn on it: tileMaterial.js).
 //
 // The wind's a 3D texture (see tileWorker.js wind): x round from 0 degrees

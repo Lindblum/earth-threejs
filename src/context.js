@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { BODIES, SKY, WORLDS, bodyCentre, bodyToEcef, ecefToBody, reachOf } from './bodies.js';
+import { BODIES, SKY, SUN, WORLDS, bodyCentre, bodyToEcef, ecefToBody, reachOf } from './bodies.js';
 import { bodyUnderRay, placeEye } from './flight.js';
+import { sky } from './sky.js';
 
 // Which world you're at, by where you are. The worlds hang together as they go round one another (bodies.js
-// `parent`): a moon in its planet's space, the planets in the Sun's, the Sun in the Sky. Gone further from the world
+// `parent`): a moon in its planet's space, the planets in the Sun's, the Sun in Space. Gone further from the world
 // you're at than its reach (reachOf: so many times its size), you're at its parent; come near enough one of the
 // worlds that go round it, you're at that one. Its tiles are the ones loaded, its ground's up yours, the coordinates its.
 //
@@ -11,11 +12,17 @@ import { bodyUnderRay, placeEye } from './flight.js';
 // another way, so the view's rolled level (in XR, the world's turned until it's beneath you) over a moment (EarthPose.settle).
 //
 // Zooming keeps to the scale of what's near: out from a world, it's that world you go on leaving, though you're at its
-// parent by then, until the parent's as near; in toward one under the pointer, you go no faster than the worlds near you allow.
+// parent by then (`pose.hub`): straight back the way you look, faster the further it is, so all that's round it gathers into the
+// middle of the view as it shrinks; in toward one under the pointer, you go no faster than the worlds near you allow.
 
 const ENTER = 0.7; // of a world's reach: this near, you're at it (less than its reach, so you don't go to and fro at the edge)
 const ALOFT = 0.1; // (of the radius) this high over a world, zooming in goes toward another one under the pointer
 
+const LY = 9.4607e15; // m
+const BY_THE_SUN = (3 * Math.PI) / 180;
+
+const _right = new THREE.Vector3(1, 0, 0);
+const _turn = new THREE.Quaternion();
 const _eye = new THREE.Vector3();
 const _at = new THREE.Vector3();
 
@@ -32,6 +39,7 @@ function lookRound(pose, eye) {
 
 /** `pose` handed over to world `to`: the eye where it is, looking the same way. */
 function handOver(pose, to, eye) {
+  pose.hub = pose.body.parent === to.id ? pose.body : null;
   const h = Math.max(1, bodyCentre(to).distanceTo(eye) - to.radius);
   placeEye(pose, to, eye, h, pose.ecefTurn(new THREE.Quaternion()), pose.realScale ? pose.scale : Math.max(0.3, pose.head.y) / h, pose.head.clone());
   pose.settling = { t: 0, seconds: 0 };
@@ -39,7 +47,7 @@ function handOver(pose, to, eye) {
 
 /** Each frame (not while flying): the world you're at, by how far from it, and near which others, you are. Past the Sun's reach, sets pose.leaving: off to the Sky. */
 export function updateContext(pose) {
-  if (pose.body === SKY) return void (pose.nearby = null);
+  if (pose.body === SKY) return void (pose.nearby = pose.hub = null);
   const home = pose.body;
   const eye = bodyToEcef(home, pose.toEcef(pose.head, _eye));
   if (bodyCentre(home).distanceTo(eye) > reachOf(home)) {
@@ -58,10 +66,44 @@ export function updateContext(pose) {
   lookRound(pose, eye);
 }
 
+/**
+ * Zooming out past the Sun's reach with Layers → 3D Stars on (windowed): on among them from where you are, looking the same way, without a stop.
+ * `head`: the eye (world).
+ */
+export function outToStars(pose, head) {
+  const eye = bodyToEcef(pose.body, pose.toEcef(head, new THREE.Vector3())).sub(sky.sunAt);
+  const turn = pose.ecefTurn(new THREE.Quaternion()).multiply(sky.stars); // (the stars' frame into the world)
+  eye.applyQuaternion(_turn.copy(sky.stars).invert()).divideScalar(LY);
+  pose.settling = null;
+  pose.enterSky(turn.premultiply(_turn.setFromAxisAngle(_right, -pose.pitch)));
+  SKY.at.set(0, 0, 0);
+  pose.head.copy(head);
+  pose.goOut(eye.toArray());
+}
+
+/** ...and zooming in from them on the Sun, come this near it (EarthPose.arriving): at the Sun as a world, from where you are, looking the same way. */
+export function inToSun(pose, head) {
+  const E = pose.eye.clone().multiplyScalar(pose.skyLy * LY).applyQuaternion(sky.stars);
+  const h = Math.max(1, E.length() - SUN.radius);
+  const turn = pose.q.clone().multiply(_turn.copy(sky.stars).invert()); // (the Earth's frame into the world)
+  pose.away = false;
+  placeEye(pose, SUN, E.add(sky.sunAt), h, turn, pose.realScale ? 1 : Math.max(0.3, head.y) / h, head.clone());
+  pose.settling = { t: 0, seconds: 0 };
+}
+
+/** Is `body` so near the Sun in the view, from out here, that it's the Sun that's meant? (From far off, all the planets are.) */
+function besideSun(pose, body) {
+  const eye = bodyToEcef(pose.body, pose.toEcef(pose.head, _eye));
+  const toSun = new THREE.Vector3().copy(sky.sunAt).sub(eye);
+  const to = _at.copy(bodyCentre(body)).sub(eye);
+  return to.length() > 0.5 * toSun.length() && to.angleTo(toSun) < BY_THE_SUN;
+}
+
 /** What zooming along world `ray` is about: another world there ({ world }), or the ground `hit` ({ body, ecef }); else null. */
 export function zoomAim(pose, ray, hit) {
   if (pose.body !== SKY && ray && pose.clearance > ALOFT * pose.body.radius * pose.scale) {
     const other = bodyUnderRay(pose, ray);
+    if (other && pose.body === SUN && besideSun(pose, other.target)) return { world: SUN };
     if (other) return { world: other.target };
   }
   return hit ? { body: pose.body, ecef: hit.ecef.clone() } : null;
@@ -75,7 +117,12 @@ export function zoomStep(pose, aim, factor, head) {
   const inSky = pose.body === SKY;
   const beside = !inSky && pose.nearby && pose.nearby.distance * pose.scale < pose.clearance ? pose.nearby : null; // (another world, nearer than the one you're at)
   const pivot = new THREE.Vector3();
-  if (beside && (factor < 1 || !aim)) centreInWorld(pose, beside.body, pivot);
+  pose.zoomedAt = performance.now(); // (not levelled meanwhile: see EarthPose.settle)
+  const hub = !inSky && factor < 1 && pose.hub;
+  if (hub) {
+    const away = centreInWorld(pose, hub, pivot).distanceTo(head);
+    pivot.set(0, Math.sin(pose.pitch), -Math.cos(pose.pitch)).multiplyScalar(away).add(head);
+  } else if (beside && (factor < 1 || !aim)) centreInWorld(pose, beside.body, pivot);
   else if (aim?.world && aim.world !== pose.body && !inSky) centreInWorld(pose, aim.world, pivot);
   else if (aim?.ecef && (aim.body === pose.body || (!inSky && aim.body !== SKY))) {
     _at.copy(aim.ecef);
@@ -90,4 +137,9 @@ export function zoomStep(pose, aim, factor, head) {
   }
   if (pose.realScale) pose.approach(pivot, head, factor);
   else pose.scaleAbout(pivot, factor);
+  if (hub && !pose.realScale) {
+    // (its size about you put back to suit how far it is, which nothing shows: else, gone back so far, it would run out of sizes)
+    const h = Math.max(1, pose.toEcef(head, _at).length() - pose.body.radius);
+    pose.scaleAbout(head, Math.max(0.3, head.y) / (h * pose.scale));
+  }
 }

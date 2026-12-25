@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { SkyNames, loadConstellations } from './constellations.js';
 import { interstellarNow } from './interstellar.js';
 
-// Map → Location Markers, at the Sky: its bright stars, Messier's objects and other well known nebulae,
+// Layers → Location Markers, in Space: its bright stars, Messier's objects and other well known nebulae,
 // clusters and galaxies, from public/data/sky-names.json (made by scripts/make-sky-names.py from
 // d3-celestial's files), loaded the first time they're wanted; and the rest of the New General Catalogue,
 // from sky-ngc.json (the same script, from OpenNGC), loaded once you're within NGC_NEAR of the stars. Drawn as the constellations' names are:

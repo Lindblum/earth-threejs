@@ -1,4 +1,4 @@
-// Ape mode, an easter egg: come back to the Earth after being at the Sky, and its Location Markers (places.js)
+// Ape mode, an easter egg: come back to the Earth after being in Space, and its Location Markers (places.js)
 // are in ape: names punned on apes, famous ones among them, and bananas ("monkey" will do, but no kind of monkey: those aren't apes). An ape in the Header Label says
 // so; nothing else does, Options included (keep it so). It lasts till a reload.
 //
@@ -13,10 +13,10 @@ const within = ([s, w, n, e], lat, lon) => lat > s && lat < n && lon > w && lon 
 const RULES = [
   [/^Mount\b/, 'Mountkey'],
   [/\bBay$/, 'Baynana'],
-  [/^Gulf\b/, 'Gulfrilla'],
+  [/^Gulf\b/, 'Gulfanzee'],
   [/\bIslands$/, 'Islandrosses'],
   [/\bPrefecture$/, 'Primafecture'],
-  [/\bProvince$/, 'Primavince'],
+  [/\bProvince$/, 'Provinzee'],
   [/land$/, 'landross'],
   [/dorf$/, 'dorfangutan'],
   [/gorod$/, 'grodd'],
@@ -26,7 +26,7 @@ const KEPT = /^(Hiroshima|Nagasaki|Fukushima|Nagaland)\b|Jewish|Autonomous|Repub
 // no rules within these
 const QUIET = [[-36, -18, 37, 63], [9, -87, 27, -58]];
 
-let seenSky = false; // (been at the Sky since it was last turned on by that)
+let seenSky = false; // (been in Space since it was last turned on by that)
 let puns = null;
 let asked = null;
 const listeners = new Set();
@@ -51,7 +51,7 @@ const getPuns = () =>
     .then((json) => (puns = new Map(Object.entries(json))))
     .catch(() => (asked = null))); // (asked again the next time)
 
-/** Each frame, the world you're at (its id): at the Sky, the puns are got ready; back at the Earth, it's on. */
+/** Each frame, the world you're at (its id): in Space, the puns are got ready; back at the Earth, it's on. */
 export function apeWatch(id) {
   if (id === 'sky') {
     seenSky = true;

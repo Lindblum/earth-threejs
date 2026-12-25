@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { NO_STREAKS, R_KM, WIND_GLSL, streakUniforms, windUniforms } from './windShared.js';
 
-// Map → Wind's streaks: for each height, a map of streaks along the wind's
+// Layers → Wind's streaks: for each height, a map of streaks along the wind's
 // streamlines (line integral convolution: at each point, noise averaged along
 // the streamline through it, forward and back, so it varies across the
 // streamlines and hardly along them), drawn on the GPU into a texture.

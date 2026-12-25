@@ -4,7 +4,7 @@ import { skyStats } from './skyWorld.js';
 import { TileStatus } from './tileStatus.js';
 import { isWide } from './wideView.js';
 
-// Map → Sky Map: a survey of the whole sky (sources.js SKY_MAPS) as the stars behind everything, in
+// Layers → Sky Map: a survey of the whole sky (sources.js SKY_MAPS) as the stars behind everything, in
 // place of the skybox: HiPS tiles, live from the observatories. A HiPS cuts the sky as HEALPix does:
 // 12 diamonds of equal size (order 0), each into four, and those into four (order 1, 2, …), tile `pix`
 // of an order in its "nested" numbering, so a tile's children are 4 × pix + 0 to 3. In a tile's picture
@@ -169,7 +169,7 @@ export class SkyMap {
     return node;
   }
 
-  /** Per frame, the group placed round the viewer and turned to the stars: `camera`, `pxPerRad`, `detail` (Map → Detail). */
+  /** Per frame, the group placed round the viewer and turned to the stars: `camera`, `pxPerRad`, `detail` (Layers → Detail). */
   update(camera, pxPerRad, detail = 1) {
     this.frame++;
     const now = performance.now() / 1000;
@@ -180,7 +180,7 @@ export class SkyMap {
     this.group.getWorldQuaternion(_q);
     const limit = DETAIL_PX / detail;
     const wanted = [];
-    // where you are in the sky's ball (its frame, its wall at 1): in its middle, or nearer the stars (at the Sky)
+    // where you are in the sky's ball (its frame, its wall at 1): in its middle, or nearer the stars (in Space)
     const eye = this.group.worldToLocal(camera.getWorldPosition(new THREE.Vector3())).divideScalar(this.radius);
     const out = eye.length();
     /** Whether tile `node`'s part in view is all drawn, by it or by finer ones (then a coarser one under it needn't be). */

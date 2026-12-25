@@ -44,6 +44,8 @@ const _statusWhite = new THREE.Color(1, 1, 1);
 
 export const SEGMENTS = 32; // a tile's grid, quads a side
 const ROOT_ZOOM = 2; // the tiles always kept: 4 × 4 of them
+const RISE = 6; // tiles that'd be in sight from this many times your height are loaded ahead
+const LATE_S = 2; // a tile just come over the horizon may be missing this long
 const IMAGE_PX = 256;
 const DETAIL_PX = 1.5; // a texel at most this many pixels across (at Detail 100%)
 const OFFSCREEN_DETAIL = 6; // ...and this many for tiles out of view
@@ -403,7 +405,7 @@ export class Globe {
   }
 
   /**
-   * Map → Night Lights: the night-lights image over `node` (a tile with a
+   * Layers → Night Lights: the night-lights image over `node` (a tile with a
    * mesh), at its zoom or the finest there is (NASA_LIGHTS.maxZoom), one
    * texture shared by every tile over it, set on the tile's material once loaded.
    */
@@ -469,7 +471,7 @@ export class Globe {
     }
   }
 
-  /** Map → Buildings: OpenStreetMap's buildings near the viewer (see buildings.js), shown or taken away. */
+  /** Layers → Buildings: OpenStreetMap's buildings near the viewer (see buildings.js), shown or taken away. */
   showBuildings(on) {
     if (on && !this.buildings) {
       this.buildings = new Buildings((message) => this.ask(message), (id) => this.cancelJob(id), (z, x, y) => this.imagesOver(z, x, y), this.renderer);
@@ -481,7 +483,7 @@ export class Globe {
     }
   }
 
-  /** Map → Location Markers: the names of places, peaks and waters near the viewer (see places.js), shown or taken away. */
+  /** Layers → Location Markers: the names of places, peaks and waters near the viewer (see places.js), shown or taken away. */
   showPlaces(on) {
     if (on && !this.places) {
       this.places = new Places((message) => this.ask(message), (id) => this.cancelJob(id));
@@ -510,7 +512,7 @@ export class Globe {
     this.jobs.delete(id);
   }
 
-  /** Map → Clouds (Layered or Surface): the clouds (their data, and whichever shows: see setOptions) made or taken away. */
+  /** Layers → Clouds (Layered or Surface): the clouds (their data, and whichever shows: see setOptions) made or taken away. */
   showClouds(on) {
     if (on && !this.clouds) {
       this.clouds = makeClouds(this.cloudWidth, (message) => this.analyseClouds(message), this.groundCapture.uniforms, (message) =>
@@ -529,7 +531,7 @@ export class Globe {
     }
   }
 
-  /** Map → Wind: 'off', 'surface' or 'all' (heights): the air and its waves (see wind.js) made, or taken away. */
+  /** Layers → Wind: 'off', 'surface' or 'all' (heights): the air and its waves (see wind.js) made, or taken away. */
   showWind(mode) {
     if (this.wind && (mode === 'surface' || mode === 'all')) {
       this.wind.setMode(mode); // (Surface ↔ All Heights: the ground's wind stays)
@@ -546,7 +548,7 @@ export class Globe {
     }
   }
 
-  /** Map → Precipitation: the rain and snow (see rain.js), shown or taken away. */
+  /** Layers → Precipitation: the rain and snow (see rain.js), shown or taken away. */
   showRain(on) {
     if (on && !this.rain) {
       this.rain = new Rain((message) => this.ask(message), (id) => this.cancelJob(id), this.groundCapture.uniforms, this.light);
@@ -558,7 +560,7 @@ export class Globe {
     }
   }
 
-  /** Map → Country Borders: the lines between countries (see borders.js), shown or taken away. */
+  /** Layers → Country Borders: the lines between countries (see borders.js), shown or taken away. */
   showBorders(on) {
     if (on && !this.borders) {
       this.borders = new Borders();
@@ -896,7 +898,7 @@ export class Globe {
   }
 
   /**
-   * The ground's images over tile (z, x, y), for Map → Buildings' colours: `base`, the finest
+   * The ground's images over tile (z, x, y), for Layers → Buildings' colours: `base`, the finest
    * loaded tile with an image covering the whole of it (that one or one coarser), or null; and
    * `parts`, the finer tiles inside it drawn this frame (each over its own part of it). Nodes:
    * their texture, z, x, y.
@@ -986,7 +988,9 @@ export class Globe {
     _sphere.center.copy(node.center ?? node.approxCenter).applyMatrix4(this.root.matrixWorld);
     _sphere.radius = (node.center ? node.radius + 50 : node.approxRadius) * v.scale;
     const inView = v.frustum.intersectsSphere(_sphere);
-    node.view = { culled, inView, distance, sse: (node.texelM / distance) * v.pixelsPerRadian };
+    // (would it still be over it, from RISE times as high?)
+    const soon = culled && facing + ((RISE - 1) * v.h * (v.ecef.x * n[0] + v.ecef.y * n[1] + v.ecef.z * n[2])) / v.ecef.length() > 0;
+    node.view = { culled, soon, inView, distance, sse: (node.texelM / distance) * v.pixelsPerRadian };
     return node.view;
   }
 
@@ -1030,14 +1034,23 @@ export class Globe {
 
   visit(node, v) {
     node.lastUsed = this.frame;
+    const was = node.split;
     node.split = false;
     if (this.look(node, v).culled) return;
     if (this.wantsSplit(node, v)) {
       const children = this.childrenOf(node);
-      const ready = children.every((c) => this.look(c, v).culled || c.state === 'ready');
-      if (ready) {
+      const late = children.filter((c) => !this.look(c, v).culled && c.state !== 'ready');
+      if (!late.length || (was && late.every((c) => this.mayWait(c, v)))) {
         node.split = true;
-        for (const c of children) this.visit(c, v);
+        for (const c of children) {
+          if (late.includes(c)) this.draw(c, v); // (what there is of it)
+          else this.visit(c, v);
+          // (still over the horizon, but not for long, going up as you are)
+          if (c.state !== 'ready' && c.view.culled && c.view.soon) {
+            c.lastUsed = this.frame;
+            this.want(c, v);
+          }
+        }
         return;
       }
       // not all there yet: this tile shows meanwhile, and the levels beneath it are all asked for at once
@@ -1045,6 +1058,18 @@ export class Globe {
       for (const c of children) this.lookAhead(c, v, LOOK_AHEAD);
     }
     this.draw(node, v);
+  }
+
+  /**
+   * May `node`, just come over the horizon as you rise and not loaded yet, be left out a moment? (Else the coarser tile it's a
+   * quarter of comes back in place of all four, the sharp ground beneath you blurred with it.)
+   */
+  mayWait(node, v) {
+    if (this.coverable(node, v)) return true;
+    const now = performance.now() / 1000;
+    if (!(node.lateFrame >= this.frame - 1)) node.lateSince = now;
+    node.lateFrame = this.frame;
+    return now - node.lateSince < LATE_S && this.look(node, v).distance > 1.5 * v.h;
   }
 
   childrenOf(node) {

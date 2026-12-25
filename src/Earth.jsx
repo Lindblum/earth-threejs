@@ -19,7 +19,7 @@ import { BodyFlight, bodyUnderRay, facingPoint, flightOnMap, flightTo } from './
 import { sky } from './sky.js';
 import { START_PITCH } from './EarthPose.js';
 import { apeWatch } from './apeMode.js';
-import { updateContext, zoomAim, zoomStep } from './context.js';
+import { inToSun, outToStars, updateContext, zoomAim, zoomStep } from './context.js';
 import { angleDiff } from './geo.js';
 import { makePin, placePin } from './pin.js';
 import { CURSORS } from './cursors.js';
@@ -119,10 +119,20 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     apeWatch(pose.body.id);
     if (pose.leaving) {
       pose.leaving = false;
-      if (!pose.flight && pose.body !== SKY) {
+      if (!xr && pose.galaxy && !pose.flight) {
+        // (with Layers → 3D Stars on, straight on out among them)
+        outToStars(pose, head);
+        camera.rotation.x = 0; // (the tilt taken into the turn of the stars, this frame's too)
+        camera.updateMatrixWorld();
+      } else if (!pose.flight && pose.body !== SKY) {
         pose.flight = flightTo(pose, SKY, null, null, xr, START_PITCH);
         pose.flight.itself = true;
       }
+    }
+    if (pose.arriving) {
+      pose.arriving = false;
+      if (xr) pose.comeBack();
+      else if (pose.out && !pose.flight) inToSun(pose, head);
     }
     // flying somewhere (Location → Search, or to another world and back): the pose set along the way (see flight.js)
     if (pose.flight) {
@@ -184,7 +194,7 @@ const ZOOM_RATE = 0.0015; // per wheel unit
 const WHEEL_EASE_S = 0.09; // the wheel's zoom eased in: what's left of it shrinks by e this often
 const LOOK_RATE = 0.0025; // rad per px, dragged with the right button at Orbit: User
 const SPIN_RATE = 0.01; // rad per px at most, dragged with the right button at Orbit: Object: the world spun round its centre
-const OUT_SPIN_RATE = 0.005; // rad per px: among the 3D stars (Map → 3D Stars), turned round the Sun or a star
+const OUT_SPIN_RATE = 0.005; // rad per px: among the 3D stars (Layers → 3D Stars), turned round the Sun or a star
 const CLICK_PX = 5; // a press that moves less than this and...
 const CLICK_S = 0.4; // ...is let go within this is a click (Tile Status: a tile asked for again), not a drag
 const TAP_PX = 12; // a finger's tap may move this much
@@ -241,13 +251,13 @@ function intersectSphere(o, d, radius) {
  * (or a tap) on another world in the sky flies there. WASD /
  * arrows move, Q / E turn, R / F (or + / -) zoom in and out.
  *
- * Out among the 3D stars there (Map → 3D Stars), a drag turns them round the Sun, or the star flown to, and the
+ * Out among the 3D stars there (Layers → 3D Stars), a drag turns them round the Sun, or the star flown to, and the
  * wheel goes nearer or further from it.
  *
  * A drag that starts on the minimap (minimap.js), with any button or a finger, spins the world with it, as Orbit: Object does;
  * a click or tap on it flies you over the place there.
  *
- * At the Sky (bodies.js SKY: you're inside its ball of stars) they're the same: a drag moves the stars under
+ * In Space (bodies.js SKY: you're inside its ball of stars) they're the same: a drag moves the stars under
  * the pointer, the wheel goes toward the ones under it, or back to the middle; Q / E roll the view, and WASD
  * fly through it.
  *
@@ -269,7 +279,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
   const zoomRef = useRef(null); // (Scale 1:1: the keys' zoom moves you, as the wheel does)
   const turning = useRef({ dx: 0, dy: 0, apply: null }); // a drag's turning still to come (px), and what it does with it
   const sticks = useRef({ x: 0, y: 0, keys: 0 }); // the turning's speeds now (the gamepad's right stick; Q / E), eased
-  const wheel = useRef({ restUntil: 0, log: 0, aim: null, body: null }); // the wheel's zoom still to come (its log), about what was under the pointer (context.js zoomAim)
+  const wheel = useRef({ log: 0, aim: null, body: null }); // the wheel's zoom still to come (its log), about what was under the pointer (context.js zoomAim)
 
   useEffect(() => {
     const canvas = gl.domElement;
@@ -414,7 +424,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       t.dy += dy;
       t.apply = applyTurn;
     };
-    /** The camera's height over the plain globe (m); null at the Sky. */
+    /** The camera's height over the plain globe (m); null in Space. */
     const heightNow = () => {
       if (pose.body === SKY) return null;
       const at = pose.toEcef(camera.getWorldPosition(_o), _d);
@@ -593,8 +603,6 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
       // (eased in over the next frames: see the frame below; a turn more adds to what's left)
       const w = wheel.current;
-      if (performance.now() < w.restUntil) return void (w.restUntil = performance.now() + 200); // (just back at the Sun: it goes on once the wheel's let be)
-      if (w.body !== pose.body && (w.body === SKY || pose.body === SKY)) w.log = 0;
       w.log += -e.deltaY * unit * ZOOM_RATE;
       w.body = pose.body;
       w.aim = aimAt(pose.realScale || minimapAt(e) ? null : e); // (Scale 1:1: toward the ground in the middle of the view)
@@ -737,16 +745,16 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     }
     // the wheel's zoom, eased in
     const w = wheel.current;
-    if (w.log && (pose.flight || (w.body !== pose.body && (w.body === SKY || pose.body === SKY)))) w.log = 0;
+    if (w.log && pose.flight) w.log = 0;
+    if (w.log && w.body !== pose.body && (w.body === SKY || pose.body === SKY)) {
+      // (gone over to the stars, or back at the Sun, meanwhile: on about the middle of the view)
+      w.body = pose.body;
+      w.aim = zoomRef.current?.centre();
+    }
     if (w.log) {
       const step = Math.abs(w.log) < 1e-4 ? w.log : w.log * (1 - Math.exp(-dt / WHEEL_EASE_S));
       w.log -= step;
-      const out = pose.out;
       zoomRef.current?.by(w.aim, Math.exp(step));
-      if (out && !pose.out) {
-        w.log = 0;
-        w.restUntil = performance.now() + 400;
-      }
     }
     const k = keys.current;
     if (!k.size && !sticks.current.keys) return;

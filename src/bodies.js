@@ -60,7 +60,7 @@ function sphere(id, name, radius, extra = {}) {
  * `landing`: flown to, the height over it (of its
  * radius) and the window's pitch, high enough to see all of it (in XR, lower: it's looked down at).
  */
-export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', parent: 'sky', reach: 1e4, giant: true, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
+export const SUN = sphere('sun', 'Sun', SUN_RADIUS, { color: '#ffd873', parent: 'sky', reach: 4e5, giant: true, landing: { window: { height: 1.9, pitch: -1.45 }, xr: { height: 0.15 } } });
 export const SUN_SMALL = 0.003; // rad: the Sun, from further out than it looks this big (its radius), a star again, though it's the world you're at
 export const MOON = sphere('moon', 'Moon', MOON_RADIUS, { color: '#e8e4dc', parent: 'earth' });
 export const MERCURY = sphere('mercury', 'Mercury', 2439400, { color: '#c9bfb2', parent: 'sun' });
@@ -86,7 +86,7 @@ export const NEPTUNE = sphere('neptune', 'Neptune', 24764e3, { color: '#7d9cf0',
  * frame the stars', J2000: longitude the right ascension, latitude the declination). `at` (ECEF): where
  * it's seen from, the Earth's centre once there; the worlds and the Sun are put on its wall as seen from there.
  */
-export const SKY = sphere('sky', 'Sky', 1, { color: '#8fa8d8', at: new THREE.Vector3() });
+export const SKY = sphere('sky', 'Space', 1, { color: '#8fa8d8', at: new THREE.Vector3() });
 /** A stand-in for a flight out of the sky to begin at: nothing there, at `at` (ECEF; flight.js). */
 export const emptySpace = (at) => sphere('space', 'Space', 1, { at });
 
@@ -99,7 +99,7 @@ export const planetOf = (body) => (body.parent && body.parent !== 'sun' && body.
 
 const REACH = 40; // × its diameter: a world left further behind than this, you're at its parent...
 const MOON_REACH = 0.4; // ...a moon's, no further than this share of the way to its planet
-/** How far from `body`'s centre (m) you're still at it (context.js); the Sun's (`reach`) well past Pluto. */
+/** How far from `body`'s centre (m) you're still at it (context.js); the Sun's (`reach`) far past Pluto (0.06 light years): its planets have shrunk into it by then. */
 export function reachOf(body) {
   const reach = 2 * body.radius * (body.reach ?? REACH);
   const planet = planetOf(body);

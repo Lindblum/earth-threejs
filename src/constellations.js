@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { MarkerFader, makeMarker, outgrown } from './places.js';
+import { MarkerFader, makeMarker, measureMarker, outgrown } from './places.js';
 import { fromRaDec } from './sky.js';
 import { inWindow, isWide, overlay } from './wideView.js';
 
-// Map → Constellations: the figures and names, from public/data/constellations.json (made from
+// Layers → Constellations: the figures and names, from public/data/constellations.json (made from
 // d3-celestial's files), loaded the first time they're wanted. The names are drawn as the location markers
 // are (places.js): the same sprites, the same size on screen however far zoomed, laid out every
 // LAYOUT_EVERY frames, the most prominent constellations (`rank` 1 to 3) first, each kept only if
@@ -79,16 +79,17 @@ export class SkyNames {
       if (!inWindow(_world, camera, _ndc)) continue;
       if (isWide() && this.covered?.(_world)) continue; // (drawn over the bent view: not over the ground)
       if (outgrown(m)) this.freeSprite(m);
+      const { w, h, anchorX } = m.sprite ? m : measureMarker(m);
+      const x = ((_ndc.x + 1) / 2) * width;
+      const y = ((1 - _ndc.y) / 2) * height;
+      const box = { x0: x - anchorX - GAP_PX, y0: y - h / 2 - GAP_PX, x1: x - anchorX + w + GAP_PX, y1: y + h / 2 + GAP_PX };
+      if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+      boxes.push(box);
       if (!m.sprite) {
         Object.assign(m, makeMarker({ name: m.name, style: m.style }));
         m.sprite.position.copy(m.at);
         this.prepare(m.sprite);
       }
-      const x = ((_ndc.x + 1) / 2) * width;
-      const y = ((1 - _ndc.y) / 2) * height;
-      const box = { x0: x - m.anchorX - GAP_PX, y0: y - m.h / 2 - GAP_PX, x1: x - m.anchorX + m.w + GAP_PX, y1: y + m.h / 2 + GAP_PX };
-      if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
-      boxes.push(box);
       shown.push(m);
     }
     this.fader.shift(this.shown, shown);
@@ -163,7 +164,7 @@ const AT_STAR = Math.cos(0.05 * DEG); // a line's end is at a star this near it 
 const NAKED_EYE = 7; // (the faintest looked for, from the Sun)
 const NAMED_OVER = 0.09; // a figure's named while it's wider than this, seen from where you are (its middle's reach over how far that is)
 // (light years from the Sun, log10) the figures fade out as they shrink to a knot round the Sun
-const FADE_LY = [2.2, 3.8];
+const FADE_LY = [1.7, 3.2];
 
 /**
  * The figures among the 3D stars (starCloud.js), each line from star to star where they really are, so from

@@ -3,7 +3,7 @@ import { SkyNames } from './constellations.js';
 import { SKY_LY } from './EarthPose.js';
 import { fromRaDec } from './sky.js';
 
-// Map → 3D Stars, at the Sky: the Milky Way's stars where they really are, a point each, from public/data/stars-3d.bin
+// Layers → 3D Stars, in Space: the Milky Way's stars where they really are, a point each, from public/data/stars-3d.bin
 // (made by scripts/make-star-cloud.py): AT-HYG's near us, a random sample of Gaia's giants out to where it can tell
 // how far they are, and beyond them the Cepheids and the globular clusters. No survey has the whole Galaxy: past
 // its centre there's little but those.
@@ -235,7 +235,8 @@ export class StarCloud {
     u.scale.value = scale;
     u.limit.value = limitFrom(ly);
     u.px.value = dpr;
-    u.strength.value = pose.out ? strengthFrom(ly, model) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
+    u.strength.value = pose.out ? strengthFrom(ly, model) * THREE.MathUtils.lerp(0.35, 1, THREE.MathUtils.smoothstep(Math.log10(Math.max(pose.sunDistance, 1e-3)), -1.3, 0)) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
+    // (^ coming in as they part from the Sky Map's own)
     if (pose.out) u.strength.value *= 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(1, pose.sunDistance)), ...GONE);
     this.points.visible = u.strength.value > 0.002;
     this.names.group.visible = named && pose.out && pose.sunDistance < NAMED_WITHIN;

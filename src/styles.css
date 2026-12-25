@@ -72,7 +72,7 @@ canvas { display: block; touch-action: none; }
   border-right: 1px solid var(--border);
 }
 .header-icons:empty { display: none; }
-.header-world { /* the world you're at, a divider after it as after the icons */
+.header-world, .header-scale { /* the world you're at and its scale, a divider after each as after the icons */
   display: flex;
   align-items: center;
   align-self: stretch;
@@ -80,8 +80,26 @@ canvas { display: block; touch-action: none; }
   padding-right: var(--ui-gap);
   border-right: 1px solid var(--border);
 }
+.header-scale button { /* (pressed: back to real size) */
+  pointer-events: auto;
+  align-self: stretch;
+  padding: 0 6px;
+  font: inherit;
+  line-height: 1;
+  color: inherit;
+  border-radius: 5px;
+}
 .sbs-eye > .header-label { pointer-events: none; }
-/* on a narrow screen (a phone, upright) with Text Size up: beneath the gear, not under it, and no wider than the screen */
+/* on a narrow screen (a phone, upright): beside the gear, small enough to fit there */
+@media (max-width: 520px) {
+  :root:not([data-large-text]) :not(.sbs-eye) > .header-label {
+    left: auto;
+    right: 8px;
+    transform: none;
+    font-size: min(calc(14px * var(--text-scale)), 3.2vw);
+  }
+}
+/* ...with Text Size up: beneath the gear, not under it, and no wider than the screen */
 @media (max-width: 640px) {
   :root[data-large-text] :not(.sbs-eye) > .header-label {
     top: calc(max(12px, env(safe-area-inset-top)) + var(--ui-field-h) + 2 * var(--ui-panel-pad, 10px) + 8px);
@@ -137,7 +155,6 @@ canvas { display: block; touch-action: none; }
 .stopped h1 { margin: 0; font-size: 22px; }
 .stopped p { margin: 0; max-width: 40em; opacity: 0.8; }
 .stopped .menu-btn { justify-self: center; width: auto; padding: 8px 24px; }
-.hud .corner { flex: none; padding: 2px 8px; font-size: calc(12px * var(--text-scale)); font-variant-numeric: tabular-nums; opacity: 0.85; }
 .hud .collapse { display: grid; place-items: center; width: var(--ui-field-h); height: var(--ui-field-h); padding: 0; }
 .hud.collapsed header { margin-bottom: 0; }
 
@@ -297,6 +314,27 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
 .menu-option:hover:not(:disabled), .menu-option[data-twin~='hover']:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
 .menu-option.selected { background: rgba(90, 160, 255, 0.28); border-color: rgba(90, 160, 255, 0.7); } /* (the focus ring's blue, #5aa0ff: physics-sandbox's) */
 .menu-option:disabled { opacity: 0.45; cursor: default; }
+/* a saved location's choice: an X at its right end, inside it, that deletes it (physics-sandbox-threejs's imported models') */
+.menu-choice { position: relative; display: flex; min-width: 0; }
+.menu-choice .menu-option { flex: 1; padding-right: calc(var(--ui-pad-x) + 20px * var(--text-scale)); }
+.menu-remove {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(22px * var(--text-scale));
+  height: calc(22px * var(--text-scale));
+  padding: 0;
+  transform: translateY(-50%);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: calc(12px * var(--text-scale));
+}
+.menu-remove:hover, .menu-remove[data-twin~='hover'] { color: var(--text); background: rgba(255, 90, 90, 0.35); border-color: rgba(255, 140, 140, 0.6); }
 .menu-option .option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .icon { display: inline-flex; flex: none; align-items: center; line-height: 0; }
 .icon svg { display: block; }

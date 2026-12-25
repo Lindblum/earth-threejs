@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { MERCATOR_MAX_LAT, angleDiff, geodeticToEcef, mercatorX, mercatorY, surfaceNormal } from './geo.js';
+import { MERCATOR_MAX_LAT, WGS84_A, angleDiff, geodeticToEcef, mercatorX, mercatorY, surfaceNormal } from './geo.js';
 import { BUILDINGS } from './sources.js';
 import { EARTH_ORDER } from './earthDepth.js';
 import { Storms } from './storms.js';
 import { inApe, onApe } from './apeMode.js';
 import { bendSprite, inWindow, overlay } from './wideView.js';
 
-// Map → Location Markers: the names of places (countries, cities, towns,
+// Layers → Location Markers: the names of places (countries, cities, towns,
 // villages…), peaks (with their heights) and waters on the ground, from
 // OpenFreeMap's vector tiles (OpenMapTiles' schema: see placeLabels.js, in
 // the tile worker). The tiles are taken at a zoom to suit your height over
@@ -37,6 +37,8 @@ const KEEP_TILES = 150; // loaded tiles kept (least recently wanted dropped firs
 const RETRY_S = 10;
 const LAYOUT_EVERY = 6; // frames between layouts
 const MAX_SHOWN = 80;
+const MAKE_MS = 5; // names measured, and sprites made, for so long a frame at most
+const SMALL_PX = [45, 130]; // the globe this wide on screen (its radius, px): its names gone, and all there
 const GAP_PX = 4; // between markers' boxes, at least
 const KEEP_SPRITES = 400; // sprites kept made (least recently shown dropped first)
 const FLAG_FONT = 'Twemoji Country Flags';
@@ -76,31 +78,49 @@ function styleOf(l) {
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
-let labelScale = 1; // (Accessibility → Text Size)
-/** Every marker's size from now on, a multiple of its usual: those there already are drawn again as they're next laid out (outgrown). */
-export const setLabelScale = (k) => (labelScale = k);
+const LABEL_SIZE = 1.15; // every label's size at Text Size 100%, a multiple of its style's px
+let labelScale = LABEL_SIZE; // (× Accessibility → Text Size)
+/** Every marker's size from now on, `k` its Text Size: those there already are drawn again as they're next laid out (outgrown). */
+export const setLabelScale = (k) => (labelScale = k * LABEL_SIZE);
 export const getLabelScale = () => labelScale;
 /** Whether marker `m`'s sprite was drawn at another size than Text Size now asks for. */
 export const outgrown = (m) => m.sprite && m.drawnAt !== labelScale;
 
-/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf). */
-export function makeMarker(l) {
+let measuring = null; // (one canvas to measure on: a new one each time has the fonts looked up again)
+const widths = new Map(); // a font and a text -> its width (px)
+function widthOf(font, text) {
+  const key = `${font}|${text}`;
+  let w = widths.get(key);
+  if (w === undefined) {
+    measuring ??= new OffscreenCanvas(1, 1).getContext('2d');
+    if (measuring.font !== font) measuring.font = font;
+    w = Math.ceil(measuring.measureText(text).width);
+    if (widths.size > 6000) widths.clear();
+    widths.set(key, w);
+  }
+  return w;
+}
+
+/** How marker `l` will be drawn, and how big: { style, text, font, ..., w, h, anchorX (screen px) }: enough to see whether there's room for it, before its sprite's made. */
+export function measureMarker(l) {
   const style = l.style ?? styleOf(l);
   const text = (style.caps ? l.name.toUpperCase() : l.name) + (l.kind === 'peak' && l.ele ? `  ${Math.round(l.ele).toLocaleString('en')} m` : '');
   const font = `${style.font} ${FONT_FAMILY}`;
-  const measure = new OffscreenCanvas(1, 1).getContext('2d');
-  measure.font = font;
   const size = parseFloat(/(\d+(?:\.\d+)?)px/.exec(style.font)[1]);
-  const textW = Math.ceil(measure.measureText(text).width);
   const flag = l.iso && flagsReady ? flagEmoji(l.iso) : null;
   const flagFont = `${size}px '${FLAG_FONT}'`;
-  if (flag) measure.font = flagFont;
-  const flagW = flag ? Math.ceil(measure.measureText(flag).width) + 5 : 0; // (the flag, and the space after it)
+  const flagW = flag ? widthOf(flagFont, flag) + 5 : 0; // (the flag, and the space after it)
   const markW = (style.mark ? 12 : 0) + flagW; // (the dot or triangle, and the space after it)
   const pad = 3; // (room for the text's dark edge)
-  const w = markW + textW + 2 * pad;
-  const h = Math.ceil(size * 1.4) + 2 * pad;
+  const w0 = markW + widthOf(font, text) + 2 * pad;
+  const h0 = Math.ceil(size * 1.4) + 2 * pad;
   const k = labelScale;
+  return { style, text, font, flag, flagFont, flagW, markW, pad, w0, h0, k, w: w0 * k, h: h0 * k, anchorX: (style.mark ? pad + 4 : w0 / 2) * k };
+}
+
+/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf). */
+export function makeMarker(l) {
+  const { style, text, font, flag, flagFont, flagW, markW, pad, w0: w, h0: h, k } = measureMarker(l);
   const canvas = new OffscreenCanvas(Math.ceil(w * DPR * k), Math.ceil(h * DPR * k));
   const ctx = canvas.getContext('2d');
   ctx.scale(canvas.width / w, canvas.height / h);
@@ -242,6 +262,9 @@ export class MarkerFader {
   }
 }
 
+/** How much of a world's names show, its globe (`radius`, m) seen from `v` (Globe.update's viewer): all, till it's too small on screen for them. */
+export const smallGlobe = (radius, v) => THREE.MathUtils.smoothstep(Math.asin(Math.min(1, radius / v.ecef.length())) * v.pixelsPerRadian, ...SMALL_PX);
+
 export class Places {
   /** `ask(message)`: a job for the tile worker, { id, promise } (see Globe). `cancel(id)`. */
   constructor(ask, cancel) {
@@ -337,6 +360,7 @@ export class Places {
     }
     // the size on screen kept, whatever the Earth's scale: px over px per radian (the sprite's size at a distance of 1), undone of the Earth's scale
     const scale = this.group.matrixWorld.getMaxScaleOnAxis() || 1;
+    this.fader.dim = smallGlobe(WGS84_A, v);
     this.fader.step(this.shown, (m) => m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1));
     if (this.frame % 60 === 0) this.housekeep();
   }
@@ -410,13 +434,28 @@ export class Places {
     candidates.sort((a, b) => a.priority - b.priority);
     const boxes = [];
     const shown = [];
+    const began = performance.now();
     for (const m of candidates) {
       if (shown.length >= MAX_SHOWN) break;
       if (outgrown(m)) this.freeSprite(m);
-      if (!m.sprite) Object.assign(m, makeMarker(inApe(m.label)));
-      const box = { x0: m.sx - m.anchorX - GAP_PX, y0: m.sy - m.h / 2 - GAP_PX, x1: m.sx - m.anchorX + m.w + GAP_PX, y1: m.sy + m.h / 2 + GAP_PX };
+      // (a new name takes a while to measure, in some scripts: only so many a frame, the rest the next)
+      if (!m.sprite && m.measuredAt !== labelScale && performance.now() - began > MAKE_MS) {
+        this.sourcesKey = '';
+        continue;
+      }
+      const { w, h, anchorX } = m.sprite ? m : measureMarker(inApe(m.label));
+      m.measuredAt = labelScale;
+      const box = { x0: m.sx - anchorX - GAP_PX, y0: m.sy - h / 2 - GAP_PX, x1: m.sx - anchorX + w + GAP_PX, y1: m.sy + h / 2 + GAP_PX };
       if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
       boxes.push(box);
+      if (!m.sprite) {
+        // (no more than so many at once, or the view stops a moment: its place kept, it's made the next frame)
+        if (performance.now() - began > MAKE_MS) {
+          this.sourcesKey = '';
+          continue;
+        }
+        Object.assign(m, makeMarker(inApe(m.label)));
+      }
       shown.push(m);
     }
     for (const m of shown) {

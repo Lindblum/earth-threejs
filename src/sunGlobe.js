@@ -13,8 +13,8 @@ import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from '
 // prominences and the corona, is drawn where it's known to be: on the plane through its middle facing the Earth, fading
 // as that's come at edge on, and gone where it'd cross in front of the ball.
 //
-// Map → Time-Lapse plays the pictures of the last hours, each put on from where the Earth was then, one fading into
-// the next. Map → Solar Features lays SUVI's own map of what's what over it.
+// Layers → Time-Lapse plays the pictures of the last hours, each put on from where the Earth was then, one fading into
+// the next. Layers → Solar Features lays SUVI's own map of what's what over it.
 
 const PICTURE_S = 240; // a new picture's looked for this often
 const REPORTS_S = 300;
@@ -194,7 +194,7 @@ export class SunGlobe {
     this.last = performance.now();
   }
 
-  /** { worldImagery, solarMotion, solarFeatures, locationMarkers } (Map → Imagery, Time-Lapse, Solar Features, Location Markers). */
+  /** { worldImagery, solarMotion, solarFeatures, locationMarkers } (Layers → Imagery, Time-Lapse, Solar Features, Location Markers). */
   setOptions(options) {
     const map = worldMap('sun', options.worldImagery);
     const motion = options.solarMotion ?? 'off';

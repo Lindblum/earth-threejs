@@ -6,7 +6,7 @@ import { SKY_LY } from './EarthPose.js';
 import { fromRaDec, J2000_FROM_GALACTIC } from './sky.js';
 import { pointMaterial, skyLeft } from './starCloud.js';
 
-// Map → Galaxies, with 3D Stars at the Sky: past the Milky Way, the galaxies round it where they really are, a point each, from
+// Layers → Galaxies, with 3D Stars in Space: past the Milky Way, the galaxies round it where they really are, a point each, from
 // public/data/galaxies-near.json (made by scripts/make-near-galaxies.py from the Local Volume Database): each as bright as it would
 // look from where you are, by the stars' own rule (starCloud.js). The biggest near us (SHAPES) are soft glows of their real size and tilt,
 // turning to points as they shrink. Only galaxies found and measured are here: past 10 million light years, few but the bright ones' surroundings. Further out they

@@ -27,6 +27,7 @@ import {
   GYRO_SENSITIVITY,
   MENU_TOGGLE,
   PICK_PREFIX,
+  UNSAVE_PREFIX,
   SCALE_RESET,
   TEXT_SIZE,
   TILE_MEMORY,
@@ -68,6 +69,7 @@ import {
   WIND_MODES,
   CLOUD_MODES,
   VIEW_ICONS,
+  headerScale,
   starScaleLabel,
 } from './menu.js';
 import { apeMode } from './apeMode.js';
@@ -370,7 +372,7 @@ const MENU_KEYS = {
   Space: 'press',
   Backspace: 'back',
 };
-const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud input[type="range"], .hud input[type="search"], .hud button.search-mic';
+const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud .menu-remove, .hud input[type="range"], .hud input[type="search"], .hud button.search-mic';
 
 /** The keys that move you work the panel under the mouse instead (see above); `selectRef`: ref to onSelect. */
 function useMenuKeys(selectRef) {
@@ -699,21 +701,43 @@ function MenuList({ items, onSelect }) {
         )}
         {item.dropdown?.open && (
           <div className={`menu-options${item.dropdown.wide ? ' wide' : ''}`} role="listbox">
-            {item.dropdown.options.map((option) => (
-              <button
-                key={option.id}
-                className={`menu-option${option.selected ? ' selected' : ''}`}
-                role="option"
-                aria-selected={option.selected}
-                disabled={option.disabled}
-                title={option.title}
-                onClick={() => onSelect(option.id)}
-              >
-                {option.icon && <Icon name={option.icon} />}
-                <span className="option-label">{option.label}</span>
-                {option.selected && <Icon name="check" />}
-              </button>
-            ))}
+            {item.dropdown.options.map((option) => {
+              const button = (
+                <button
+                  key={option.id}
+                  className={`menu-option${option.selected ? ' selected' : ''}`}
+                  role="option"
+                  aria-selected={option.selected}
+                  disabled={option.disabled}
+                  title={option.title}
+                  onClick={() => onSelect(option.id)}
+                >
+                  {option.icon && <Icon name={option.icon} />}
+                  <span className="option-label">{option.label}</span>
+                  {option.selected && <Icon name="check" />}
+                </button>
+              );
+              if (!option.remove) return button;
+              // a saved location: an X at its right end deletes it
+              return (
+                <div key={option.id} className="menu-choice">
+                  {button}
+                  <button
+                    className="menu-remove"
+                    title={option.remove.title}
+                    aria-label={option.remove.title}
+                    onClick={(e) => {
+                      // (the last in the list, stepped to by the keys: the focus to the one above it, or the group's button, not lost with it)
+                      const row = e.currentTarget.parentElement;
+                      if (!row.nextElementSibling) (row.previousElementSibling?.querySelector('.menu-remove') ?? row.closest('.menu-group')?.previousElementSibling)?.focus({ focusVisible: e.currentTarget.matches(':focus-visible') });
+                      onSelect(option.remove.id);
+                    }}
+                  >
+                    <Icon name="remove" />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </Fragment>
@@ -820,10 +844,10 @@ function useMirroredLight(ref, active) {
 
 /**
  * The Header Label (headerLabel.js), at the top in the middle: the mode icons (the View Mode, Orbit: User / Object,
- * Gyro Turning while it's on), then `world`, the one you're at, and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
+ * Gyro Turning while it's on), then `world`, the one you're at, its `scale` (menu.js headerScale: a button, back to real size), and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
  * Shift's held with the mouse and keyboard (Shift + right-drag: the other orbit mode). One in each eye in 3D: SBS (`sbs`).
  */
-function HeaderLabel({ world, text, view, orbit, gyro, ape, sbs }) {
+function HeaderLabel({ world, scale, onSelect, text, view, orbit, gyro, ape, sbs }) {
   // (drawn again as Shift goes down or up: shownOrbit reads it)
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -845,6 +869,12 @@ function HeaderLabel({ world, text, view, orbit, gyro, ape, sbs }) {
         ))}
       </span>
       <span className="header-world">{world}</span>
+      <span className="header-scale">
+        {/* (not taking the keys' focus from the world or the menu) */}
+        <button onMouseDown={(e) => e.preventDefault()} onClick={() => onSelect(scale.id)} title={scale.title} tabIndex={-1}>
+          {scale.label}
+        </button>
+      </span>
       <span className="header-text">{text}</span>
     </div>
   );
@@ -952,11 +982,6 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
       <header>
         {button}
         <h1>{panel.title}</h1>
-        {panel.corner && (
-          <button className="corner" onClick={() => onSelect(panel.corner.id)} title={panel.corner.title}>
-            {panel.corner.label}
-          </button>
-        )}
       </header>
       <div className="hud-body">
         {status.map((line) => (
@@ -979,8 +1004,8 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
 /** How many times nearer the stars you are than from the Sky's middle: "4.0×", "250×". */
 const magnification = (n) => `${n >= 9.95 ? Math.round(n) : n.toFixed(1)}×`;
 
-/** "4.2 light years from the Sun", "26,700 light years from the Sun". */
-const fromTheSun = (ly) => `${lightYears(ly)} from the Sun`;
+/** "4.2 LY from Sun", "2.7 × 10⁴ LY from Sun". */
+const fromTheSun = (ly) => `${lightYears(ly)} from Sun`;
 
 /** "3.2 km above the ground", "450 m...", "1.7 m...": the viewer's height over the ground, in real metres. */
 function heightLabel(clearance, scale) {
@@ -1231,7 +1256,7 @@ export default function App() {
     if (!body || body === pose.body) return;
     pose.flight = flightTo(pose, body, null, null, inXR, START_PITCH);
   };
-  // Location → Saved Locations: views kept in this browser (savedLocations.js), and Save / Forget This Location
+  // Location → Saved Locations: views kept in this browser (savedLocations.js), and Save / Forget Location; an X beside each in the list deletes it
   const [saved, setSaved] = useState(readSavedLocations);
   const keepSaved = (list) => {
     writeSavedLocations(list);
@@ -1245,7 +1270,10 @@ export default function App() {
     const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id !== 'earth' ? `${pose.body.name}, ${at}` : at;
     keepSaved([{ ...view, name: uniqueName(name, saved) }, ...saved]);
   };
-  const forgetSaved = (i) => keepSaved(saved.filter((_, k) => k !== i));
+  const forgetSaved = (i) => {
+    if (saved.length === 1) actions.closeDropdown('savedLocations'); // (none left to list)
+    keepSaved(saved.filter((_, k) => k !== i));
+  };
   /** Flies back to saved view `s`: there, as high, facing and tilted as it was (on the other body, flown there as a click does). */
   const flyToSaved = (s) => {
     if (!s) return;
@@ -1448,7 +1476,7 @@ export default function App() {
         ]
       : [];
   // Location's well: where you are, how high, the address there, the imagery's date
-  const nearer = where ? 1 / (where.clearance / where.scale) : 1; // (at the Sky: how many times nearer the stars than from its middle)
+  const nearer = where ? 1 / (where.clearance / where.scale) : 1; // (in Space: how many times nearer the stars than from its middle)
   const among = inSky ? where?.away : null; // (out among the 3D stars)
   const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where?.body === 'sun' ? formatSolar(where.lat, where.lon) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
   const locationInfo = among ? [
@@ -1482,6 +1510,7 @@ export default function App() {
     else if (slide) slideTo(slide.id, slide.value);
     else if (parseSlideEnd(id) === 'textSize') actions.commitTextSize();
     else if (parseSlideEnd(id) === 'xrResolution') setRestartWanted(true);
+    else if (id.startsWith(UNSAVE_PREFIX)) forgetSaved(Number(id.slice(UNSAVE_PREFIX.length)));
     else if (id.startsWith(PICK_PREFIX)) {
       const choice = pickedChoice(items, id);
       if (!choice) return;
@@ -1585,8 +1614,9 @@ export default function App() {
   const labels = useMemo(() => possibleLabels({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const sliderNames = useMemo(() => possibleSliderNames({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const halves = useMemo(() => possibleHalves({ passthroughAvailable, views }), [passthroughAvailable, views]);
+  const scale = headerScale({ scale: state.scale, realScale: state.realScale, magnified: inSky ? magnification(nearer) : null, among: among ? starScaleLabel(among.round) : null });
   const panels = {
-    options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves, scale: state.scale, realScale: state.realScale, magnified: inSky ? magnification(nearer) : null, among: among ? starScaleLabel(among.round) : null }),
+    options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves }),
     view: views.includes('hmd') ? viewPanel(inXR) : null,
   };
   const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
@@ -1630,6 +1660,7 @@ export default function App() {
               onScale={actions.setScale}
               header={coordinate}
               world={worldHere.name}
+              worldScale={scale}
               inSky={inSky}
             />
           </Suspense>
@@ -1665,7 +1696,7 @@ export default function App() {
           {/* a menu has the controls' focus (Options open to the gamepad): the rest of the window dims (threejs-ui) */}
           <div className={`menu-dim${state.menuOpen && input === 'pad' ? ' on' : ''}`} aria-hidden="true" />
           <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
-          <HeaderLabel world={worldHere.name} text={coordinate} view={state.view} orbit={state.orbit === 'object'} gyro={gyroUse.on} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} gyro={gyroUse.on} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
         </>
       )}
     </>

@@ -48,7 +48,7 @@ import { START_PITCH } from './EarthPose.js';
 // panel, its thumbstick pushes it away or reels it in (up / down) and rolls
 // it (left / right).
 //
-// The minimap (Map → Minimap) docks, comes off and is held the same way, a globe
+// The minimap (Layers → Minimap) docks, comes off and is held the same way, a globe
 // beside the panels' stack; pointing at it leaves the sticks alone, and the
 // trigger, pressed and let go, flies you over the place there.
 //
@@ -67,6 +67,8 @@ const PULSE = { grab: [0.6, 50], detach: [0.4, 30], dock: [0.9, 80], zone: [0.25
 
 /** Docked on one controller, the panels stand stacked upward in this order (the first nearest it). */
 const DOCK_STACK = ['view', 'menu'];
+/** The Header Label's plaque (Scene.jsx): `at(raycaster)`, whether a ray's on its scale, which the trigger presses. */
+export const headerPlaque = { at: null };
 const MINIMAP = 'minimap'; // (docked beside the stack, on its left, level with its foot)
 /** Where each panel docks at first. */
 const FIRST_DOCK = { menu: 'left', view: 'left', [MINIMAP]: 'left' };
@@ -502,6 +504,9 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
         const place = groupOf(MINIMAP)?.userData.placeAt(ray);
         return place ? { place } : null;
       }
+      raycaster.ray.copy(ray);
+      raycaster.far = Infinity;
+      if (headerPlaque.at?.(raycaster)) return null;
       const body = bodyUnderRay(pose, ray);
       if (body) return body;
       const stars = (pose.body === SKY || !globeRef?.current?.ground(pose).raycast(ray, pose)) && skyNameAt(ray);

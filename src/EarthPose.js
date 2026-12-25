@@ -28,26 +28,28 @@ import { EARTH, SKY, reachOf, turnFromEcef } from './bodies.js';
 // followed as finer heights load.
 
 //
-// At the Sky (bodies.js SKY) you're inside it: a ball of stars, its wall at 1 from its middle, `eye`
+// In Space (bodies.js SKY) you're inside it: a ball of stars, its wall at 1 from its middle, `eye`
 // where you are in it. It's drawn SKY_SIZE across the world, so nothing a head does shows against it.
 // There's no ground nor up there: moving takes you through it (fly), zooming toward its wall and back
 // to its middle, turning turns it round you, and nothing's levelled or followed (stay).
 
 const SKY_SIZE = 1e5; // world m: the ball's radius
-// With Map → 3D Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
+// With Layers → 3D Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
 // they really are (`out`; starCloud.js): the ball's then so many light years across that the whole Milky Way's inside it, and
-// (Map → Galaxies: galaxyCloud.js) the galaxies far beyond. How far out you can go is `reach`.
+// (Layers → Galaxies: galaxyCloud.js) the galaxies far beyond. How far out you can go is `reach`.
 // Zooming's about what you're going round (`focus`: the Sun, or a star flown to), and so is turning at Orbit: Object.
 /** The ball's radius, in light years. */
 export const SKY_LY = 3.5e9;
-/** How far from the Sun you can go (light years): round the Milky Way, and with Map → Galaxies on, among them. */
+/** How far from the Sun you can go (light years): round the Milky Way, and with Layers → Galaxies on, among them. */
 export const REACH_LY = { stars: 190000, galaxies: 2e9 };
+const SUN_BACK_LY = 0.05; // back this near the Sun, you're at it as a world (its reach, bodies.js, a little further)
 const NEAREST_LY = 0.1; // no nearer what you're going round; at the Sun, back in the middle
 const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near the Sun is toward the Sun
 const LANDMARK_NEAR = 5; // ...and near a big galaxy, toward that, while it's no more times further than what you're going round
 const OUT_CLEARANCE = 100; // world m: what moving takes your height to be there: so its speed goes with how far you are from what you're going round
 export const SCALE = Object.freeze({ max: 10 }); // the biggest the world gets (the smallest: see leastScale)
 const SETTLE = [0.7, 1.5]; // levelling after a hand-over takes this long (s), and so long more at this many rad a second
+const ZOOMING_MS = 450; // this soon after the last zoom, you're zooming still
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
 // A head that goes nearer the ground than this (or under it) is pushed back
@@ -112,13 +114,16 @@ export class EarthPose {
     this.regrounded = true; // scaled or turned since: groundY taken afresh
     this.beneath = { lat: 0, lon: 0 }; // the point on the ground beneath the viewer's head (rad; see follow)
     this.head = new THREE.Vector3(0, 1.6, 0); // the viewer's head (world), as last followed
-    this.eye = new THREE.Vector3(); // at the Sky: where you are in it (its frame, within 1 of its middle)
-    this.galaxy = false; // Map → 3D Stars
+    this.eye = new THREE.Vector3(); // in Space: where you are in it (its frame, within 1 of its middle)
+    this.galaxy = false; // Layers → 3D Stars
     this.reach = REACH_LY.stars; // ...and how far out among them, or among the galaxies, you can go (light years from the Sun)
     this.landmarks = []; // ...the big galaxies there (the Sky's frame): zoomed toward near one, it's toward it (galaxyCloud.js)
     this.away = false; // ...and you're out among them (see `out`)
     this.focus = new THREE.Vector3(); // ...going round this (the Sky's frame; the Sun: its middle)
     this.leaving = false; // past the Sun's reach: to be left for the Sky (context.js; Earth.jsx flies there)
+    this.arriving = false; // ...and come back to the Sun from among the 3D stars (context.js inToSun)
+    this.hub = null; // the world last left for its parent: zooming out goes on away from it (context.js)
+    this.zoomedAt = -Infinity; // when last zoomed (performance.now())
     this.nearby = null; // the nearest world but the one you're at: { body, distance (m) } (context.js)
     this.settling = null; // just handed over to another world, not level yet (see settle)
     this.skyNearest = 0.001; // ...and how near its wall you can go (by how fine the Sky Map is)
@@ -320,7 +325,7 @@ export class EarthPose {
   /**
    * Just handed over to another world (context.js), its up another way: each frame, in follow's place, the view rolled
    * nearer level, about the line `camera` looks along (its turn, world), or in XR (`upright`) the world turned nearer
-   * straight beneath you, about `head`. Once level, returns the turn to add to the window's pitch; till then, null.
+   * straight beneath you, about `head`. While you zoom, it waits (windowed). Once level, returns the turn to add to the window's pitch; till then, null.
    */
   settle(head, camera, dt, upright = false) {
     const s = this.settling;
@@ -344,6 +349,10 @@ export class EarthPose {
       const right = up.dot(_v.set(1, 0, 0).applyQuaternion(camera));
       const above = up.dot(_v.set(0, 1, 0).applyQuaternion(camera));
       angle = Math.hypot(right, above) < 1e-4 ? 0 : Math.atan2(right, above);
+    }
+    if (!upright && performance.now() - this.zoomedAt < ZOOMING_MS) {
+      s.t = s.seconds = 0;
+      return null;
     }
     s.seconds ||= SETTLE[0] + Math.abs(angle) / SETTLE[1];
     const { smootherstep } = THREE.MathUtils;
@@ -488,7 +497,7 @@ export class EarthPose {
     this.update();
   }
 
-  // --- at the Sky ---
+  // --- in Space ---
 
   /** How far its wall is, at its nearest (1: you're in its middle). */
   get skyDistance() {
@@ -498,6 +507,11 @@ export class EarthPose {
   /** Out among the 3D stars, away from the Sun. */
   get out() {
     return this.away && this.body === SKY;
+  }
+
+  /** The Sky's ball's radius, in light years. */
+  get skyLy() {
+    return SKY_LY;
   }
 
   /** Light years from the Sun (0, but out among the 3D stars). */
@@ -608,7 +622,7 @@ export class EarthPose {
   /**
    * Out among the 3D stars, toward (a factor over 1) or away from the point along `line` (the Sky's frame) about as far as what
    * you're going round: so what's there under the pointer stays under it. Gone toward, that's what you go round from then on: the Sun,
-   * if the line's near enough it (and, close to, back in the middle). Returns the factor.
+   * if the line's near enough it (and, close to, back at it: `arriving`). Returns the factor.
    */
   zoomOut(line, factor) {
     const nearest = NEAREST_LY / SKY_LY;
@@ -632,8 +646,9 @@ export class EarthPose {
     if (to.length() > Math.max(this.reach / SKY_LY, sun)) return 1; // (`sun`: how far you are from it now)
     if (factor > 1) {
       this.focus.copy(at);
-      if (to.distanceTo(at) < nearest) {
-        if (at.lengthSq() === 0) this.comeBack();
+      const sunward = at.lengthSq() === 0;
+      if (to.distanceTo(at) < (sunward ? SUN_BACK_LY / SKY_LY : nearest)) {
+        if (sunward) this.arriving = true;
         return 1;
       }
     } else if (this.focus.length() < 0.02 * to.length()) this.focus.set(0, 0, 0); // (so far out, round the Sun again)

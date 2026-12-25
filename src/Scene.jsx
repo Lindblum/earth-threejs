@@ -6,7 +6,7 @@ import { CameraBackground, CardboardRig } from './Cardboard.jsx';
 import { GazeReticle } from './Gaze.jsx';
 import { ControllerGuide } from './ControllerGuide.jsx';
 import { XRPanel } from './XRMenuPanel.jsx';
-import { Probes, useControllers } from './Grab.jsx';
+import { Probes, headerPlaque, useControllers } from './Grab.jsx';
 import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND, VIEW_ICONS } from './menu.js';
 import { apeMode } from './apeMode.js';
 import { EARTH } from './bodies.js';
@@ -137,7 +137,7 @@ const MINIMAP_PX = 150; // windowed, across, at Text Size 100%...
 const MINIMAP_SHARE = 0.28; // ...and at most this much of the window's shorter side
 const MINIMAP_GAP = 6; // px between it and the panels' lowest reach
 
-/** Map → Minimap's globe (minimap.js), kept up with the pose each frame. */
+/** Layers → Minimap's globe (minimap.js), kept up with the pose each frame. */
 function useMinimap(pose, windowed) {
   const minimap = useMemo(() => new Minimap(), []);
   if (import.meta.env.DEV) window.__minimap = minimap; // (for tests)
@@ -270,27 +270,34 @@ function RestoreViewAfterXR({ fov }) {
 const LABEL_AHEAD = 0.3; // the Header Label in XR, by the chest: m before the head...
 const LABEL_DOWN = 0.5; // ...m below the eyes...
 const LABEL_FOLLOW = 4; // ...swinging round after the way the head faces, this much per second (archery-threejs's plaque)
-const LABEL_SIZE = [0.2, 0.075]; // m
+const LABEL_SIZE = [0.24, 0.075]; // m
+const LABEL_PX = 2560; // its canvas's, a metre
 const _lblHead = new THREE.Vector3();
 const _lblDir = new THREE.Vector3();
 
+/** Whether a ray's hit on the plaque is on its upper line, the scale's. */
+const onScaleLine = (hit) => Boolean(hit?.uv && hit.uv.y > 0.5);
+
 /**
- * The Header Label in XR (headerLabel.js): the View Mode's icon (`view`), then the `world` you're at over `text` (the Coordinate), on a small
+ * The Header Label in XR (headerLabel.js): the View Mode's icon (`view`), then the `world` you're at and its `scale` (menu.js headerScale; a trigger on that line: `onSelect`) over `text` (the Coordinate), on a small
  * plaque low in front of the chest, turned to the eyes, as physics-sandbox-threejs's and archery-threejs's.
  */
-function XRHeaderLabel({ world, text, view }) {
+function XRHeaderLabel({ world, scale, onSelect, text, view }) {
   const gl = useThree((s) => s.gl);
   const plaque = useMemo(() => {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = Math.round((512 * LABEL_SIZE[1]) / LABEL_SIZE[0]);
+    canvas.width = Math.round(LABEL_PX * LABEL_SIZE[0]);
+    canvas.height = Math.round(LABEL_PX * LABEL_SIZE[1]);
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(...LABEL_SIZE), new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false, depthTest: false, toneMapped: false }));
     mesh.renderOrder = 10;
-    mesh.raycast = () => null;
     return { canvas, texture, mesh, text: null, yaw: null };
   }, []);
+  useEffect(() => {
+    headerPlaque.at = (raycaster) => onScaleLine(raycaster.intersectObject(plaque.mesh, false)[0]);
+    return () => (headerPlaque.at = null);
+  }, [plaque]);
   useEffect(
     () => () => {
       plaque.texture.dispose();
@@ -302,10 +309,10 @@ function XRHeaderLabel({ world, text, view }) {
   useFrame((_, delta) => {
     if (!gl.xr.isPresenting) return;
     const icons = [...headerIcons({ view }), ...(apeMode.on && world === EARTH.name ? ['ape'] : [])]; // (Gyro Turning is windowed only)
-    const key = `${icons.join()}|${world}|${text}`;
+    const key = `${icons.join()}|${world}|${scale.label}|${text}`;
     if (key !== plaque.text) {
       plaque.text = key;
-      drawHeaderLabel(plaque.canvas, { icons, lines: [world, text], mainPx: 52 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
+      drawHeaderLabel(plaque.canvas, { icons, lines: [`${world} · ${scale.label}`, text], mainPx: 52 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
       plaque.texture.needsUpdate = true;
     }
     const cam = gl.xr.getCamera();
@@ -317,7 +324,16 @@ function XRHeaderLabel({ world, text, view }) {
     plaque.mesh.position.set(_lblHead.x - Math.sin(plaque.yaw) * LABEL_AHEAD, _lblHead.y - LABEL_DOWN, _lblHead.z - Math.cos(plaque.yaw) * LABEL_AHEAD);
     plaque.mesh.lookAt(_lblHead);
   });
-  return <primitive object={plaque.mesh} />;
+  return (
+    <primitive
+      object={plaque.mesh}
+      onClick={(e) => {
+        if (!onScaleLine(e)) return;
+        e.stopPropagation();
+        onSelect(scale.id);
+      }}
+    />
+  );
 }
 
 function Player({ globeRef, origin, pose, panels, menus, onSelect, onFocus, textSize, homeScale, children }) {
@@ -338,10 +354,10 @@ function Player({ globeRef, origin, pose, panels, menus, onSelect, onFocus, text
  * headset can be used; see menu.js), `onSelect(id)` for their buttons.
  * `pose`: the Earth's place (EarthPose); `globeRef`: the Globe, once made;
  * `globeOptions`: its settings; `onStatus`: where you are, now and then.
- * `inSky`: you're at the Sky (bodies.js SKY): its stars show whatever the Background.
+ * `inSky`: you're in Space (bodies.js SKY): its stars show whatever the Background.
  * `menuOverlay`: the page shows Options over the scene (Phone AR), so no panel in it.
  */
-export default function Scene({ state, panels, onSelect, menuOverlay, phone, pose, globeRef, globeOptions, onStatus, header, world, inSky }) {
+export default function Scene({ state, panels, onSelect, menuOverlay, phone, pose, globeRef, globeOptions, onStatus, header, world, worldScale, inSky }) {
   const inSession = useXR((s) => s.mode === 'immersive-vr' || s.mode === 'immersive-ar');
   const inAR = useXR((s) => s.mode === 'immersive-ar');
   const phoneStereo = phone && inAR && state.stereo;
@@ -419,7 +435,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       )}
       {inSession && hasControllers && state.controllerGuide && <ControllerGuide textSize={state.textSize} />}
       {immersive && !hasControllers && <GazeReticle />}
-      {inSession && <XRHeaderLabel world={world} text={header} view={VIEW_ICONS[state.view] && state.view.startsWith('phone') ? VIEW_ICONS[state.view] : 'vr'} />}
+      {inSession && <XRHeaderLabel world={world} scale={worldScale} onSelect={onSelect} text={header} view={VIEW_ICONS[state.view] && state.view.startsWith('phone') ? VIEW_ICONS[state.view] : 'vr'} />}
       {state.handheld && <CardboardRig split={state.stereo} />}
     </>
   );
