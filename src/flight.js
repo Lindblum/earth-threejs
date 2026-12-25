@@ -666,9 +666,12 @@ export class StarFlight {
     } else this.to = new THREE.Vector3();
     // the way goes by powers of the distance: closing on what you're bound for (its star, or the place), or, bound further out, drawing off from where you were
     const near = to?.star ?? this.to;
-    this.closing = Boolean(to?.star) || this.from.length() >= this.to.length();
+    // (a wall or void you're in or near: backed off, till it's whole in view)
+    const back = to?.star?.whole && this.from.distanceTo(to.star) < 2 * to.star.view;
+    if (back) this.to.copy(to.star).addScaledVector(forwardOf(this.C1, new THREE.Vector3()), -to.star.view);
+    this.closing = !back && (Boolean(to?.star) || this.from.length() >= this.to.length());
     this.hub = this.closing ? near.clone() : this.from.clone();
-    const [a, b] = [this.from.distanceTo(this.hub), this.to.distanceTo(this.hub)].map((d) => Math.max(d, STAR_LY));
+    const [a, b] = [this.from.distanceTo(this.hub), this.to.distanceTo(this.hub)].map((d) => Math.max(d, back ? 0.003 * pose.orbitDistance : 0, STAR_LY));
     this.span = [Math.log(a), Math.log(b)];
     this.way = (this.closing && this.from.distanceTo(this.hub) > STAR_LY ? this.from : this.to).clone().sub(this.hub).normalize();
     const apart = this.from.distanceTo(near);

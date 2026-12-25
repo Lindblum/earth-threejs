@@ -74,6 +74,8 @@ import { apeMode } from './apeMode.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
+import { setLabelScale } from './places.js';
+import { lightYears } from './cosmicNames.js';
 import { REACH_LY, SKY_LY } from './EarthPose.js';
 import { searchWorlds } from './moonPlaces.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
@@ -248,6 +250,8 @@ function useViewerState() {
   }, [textSizeDragged != null]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     document.documentElement.style.setProperty('--text-scale', String(accessibility.textSize));
+    document.documentElement.toggleAttribute('data-large-text', accessibility.textSize > 1); // (styles.css: the header label on a phone)
+    setLabelScale(accessibility.textSize); // (the names of places, stars…)
   }, [accessibility.textSize]);
 
   const actions = useMemo(
@@ -432,9 +436,10 @@ function useMenuKeys(selectRef) {
       let at = list.indexOf(document.activeElement);
       // the mouse has moved onto another control since: the keys go on from there
       if (hovered && hovered !== started && list.includes(hovered)) {
+        const litAlready = hovered === document.activeElement; // (then this step's already on from it)
         at = list.indexOf(hovered);
         started = hovered;
-        if (action === 'up' || action === 'down') {
+        if (!litAlready && (action === 'up' || action === 'down')) {
           hovered.focus({ focusVisible: true });
           playTick();
           return;
@@ -478,7 +483,10 @@ function useMenuKeys(selectRef) {
       }
     };
     menuNav.act = act;
-    menuNav.select = (id) => selectRef.current?.(id);
+    menuNav.select = (id) => {
+      started = hovered; // (Options opened by the pad: on from its button, not from wherever the mouse was left)
+      selectRef.current?.(id);
+    };
     window.addEventListener('pointermove', onMove, true);
     document.documentElement.addEventListener('pointerleave', onLeave);
     window.addEventListener('keydown', onKey, true);
@@ -972,8 +980,6 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
 const magnification = (n) => `${n >= 9.95 ? Math.round(n) : n.toFixed(1)}×`;
 
 /** "4.2 light years from the Sun", "26,700 light years from the Sun". */
-/** (past a million, "2.54 million light years") */
-const lightYears = (ly) => ly >= 999500 ? `${+(ly / (ly >= 9.995e8 ? 1e9 : 1e6)).toPrecision(3)} ${ly >= 9.995e8 ? 'billion' : 'million'} light years` : `${ly < 10 ? ly.toFixed(1) : (+ly.toPrecision(3)).toLocaleString('en-US')} light years`;
 const fromTheSun = (ly) => `${lightYears(ly)} from the Sun`;
 
 /** "3.2 km above the ground", "450 m...", "1.7 m...": the viewer's height over the ground, in real metres. */
@@ -1156,7 +1162,7 @@ export default function App() {
     // the Earth's places (Nominatim) and the other worlds' (the IAU's names): the body you're at first, a few of the others' after
     const home = pose.body.id;
     const atEarth = home === 'earth';
-    Promise.allSettled([searchPlaces(query, abort.signal), searchWorlds(query, atEarth ? 3 : 6, home)]).then(([earth, worlds]) => {
+    Promise.allSettled([searchPlaces(query, abort.signal), searchWorlds(query, atEarth ? 3 : 6, home, pose.out)]).then(([earth, worlds]) => {
       if (abort.signal.aborted) return;
       const earthFound = earth.status === 'fulfilled' ? earth.value.slice(0, atEarth ? 6 : 3).map((r) => ({ ...r, body: 'earth' })) : [];
       const worldsFound = worlds.status === 'fulfilled' ? worlds.value : [];
@@ -1207,6 +1213,10 @@ export default function App() {
     setSearch((s) => ({ ...s, results: [] }));
     searchField.current?.blur();
     if (found.whole) return void goToWorld(BODIES[found.body]); // (a world's own name: to it)
+    if (found.star) {
+      actions.setMap({ stars3d: true, galaxies: true }); // (a galaxy, or the cosmic web's: there to see only with these)
+      return void (pose.flight = flightTo(pose, SKY, 0, 0, inXR, START_PITCH, undefined, found.star));
+    }
     if (found.body === 'sky') return void (pose.flight = flightTo(pose, SKY, found.lat * DEG, found.lon * DEG, inXR, START_PITCH, found.distance)); // (named there: no pin)
     pose.pin = { body: found.body ?? 'earth', lat: found.lat * DEG, lon: found.lon * DEG };
     if ((found.body ?? 'earth') !== pose.body.id) {
@@ -1396,7 +1406,7 @@ export default function App() {
   const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
   if (inSky && state.stars3d) groundCredits.push(creditRow('Stars in 3D: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
   if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('The Galaxy: a model, after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
-  if (inSky && state.stars3d && state.galaxies) groundCredits.push(creditRow('Galaxies: the Local Volume Database (A. Pace, CC0)'));
+  if (inSky && state.stars3d && state.galaxies) groundCredits.push(creditRow('Galaxies: the Local Volume Database (A. Pace, CC0); further out, the NASA/IPAC Extragalactic Database’s Local Volume Sample (Cook et al. 2023), clusters pulled back to round, brighter where they’re crowded'));
   if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('The minimap: NASA Blue Marble, via NASA GIBS'));
   if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
   const minimapOf = state.minimap && !inSky && atMoon && worldHere.id !== 'sun' ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)

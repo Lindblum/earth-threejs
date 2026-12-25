@@ -9,6 +9,7 @@ import { SKY_MAPS } from './sources.js';
 import { SkyMap } from './skyMap.js';
 import { skyMarkers } from './skyMarkers.js';
 import { StarCloud, limitFrom, seenFrom, skyLeft, starScale } from './starCloud.js';
+import { getLabelScale } from './places.js';
 import { GalaxyCloud } from './galaxyCloud.js';
 import { GalaxyModel } from './galaxyModel.js';
 import { SKY_LY } from './EarthPose.js';
@@ -567,7 +568,7 @@ function placeName(mesh, i, dir, radius, shown, dt) {
   const fades = mesh.userData.fade;
   fades[i] = THREE.MathUtils.clamp(fades[i] + (shown ? 1 : -1) * Math.min(0.1, dt) / BODY_NAME_FADE_S, 0, 1);
   const on = fades[i] > 0;
-  const [w, h] = mesh.userData.size[i];
+  const [w, h] = mesh.userData.size[i].map((v) => v * getLabelScale());
   const x0 = radius + BODY_NAME_GAP;
   for (let k = 0; k < 4; k++) {
     p.setXYZ(i * 4 + k, dir.x, dir.y, dir.z);
@@ -809,7 +810,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       cloud.group.quaternion.copy(starsToWorld);
       cloud.update(pose, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, among?.group.visible ? among.names : c.visible && left > 0.3 ? c.userData.names : null, things.galaxy.mesh.visible);
       const starNames = cloud.names?.group.visible ? cloud.names : null;
-      things.galaxies.update(pose.out && galaxies, _eyeLy, starScale(pose), pose.sunDistance, limitFrom(seenFrom(pose)), camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, starNames);
+      things.galaxies.update(pose.out && galaxies, gl.xr.isPresenting, seenFrom(pose), _eyeLy, starScale(pose), pose.sunDistance, limitFrom(seenFrom(pose)), camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, starNames);
     }
     pose.landmarks = galaxies ? things.galaxies.landmarks : [];
 
@@ -847,7 +848,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       names.covered = home === SKY ? null : (at) => blocked(_viewer, _coveredDir.copy(at).sub(_cam).normalize().applyQuaternion(_coveredTurn.copy(ecefToWorld).invert()), bodyCentre(home), home.radius, Infinity);
     }
     things.names.userData.wideHidden = !dark;
-    skyNames.shown = dark ? [...[c, k].flatMap((g) => (g.visible && left > 0.3 && g.userData.names) || []), ...(among?.group.visible ? [among.names] : []), ...(cloud.group.visible && cloud.names?.group.visible ? [cloud.names] : []), ...(cloud.group.visible && things.galaxies.group.visible && things.galaxies.names?.group.visible ? [things.galaxies.names] : [])] : [];
+    skyNames.shown = dark ? [...[c, k].flatMap((g) => (g.visible && left > 0.3 && g.userData.names) || []), ...(among?.group.visible ? [among.names] : []), ...(cloud.group.visible && cloud.names?.group.visible ? [cloud.names] : []), ...(cloud.group.visible && things.galaxies.group.visible && things.galaxies.group.visible ? [things.galaxies.farNames, things.galaxies.names].filter((n) => n?.group.visible) : [])] : [];
     // (the quad's four corners all at the Sun's direction; `corner` spreads them)
     const p = things.sun.geometry.attributes.position;
     for (let i = 0; i < 4; i++) p.setXYZ(i, _sun.x, _sun.y, _sun.z);

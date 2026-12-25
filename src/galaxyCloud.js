@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { SkyNames } from './constellations.js';
+import { CosmicNames, cosmicPlaces } from './cosmicNames.js';
+import { CosmicWeb } from './cosmicWeb.js';
 import { SKY_LY } from './EarthPose.js';
 import { fromRaDec, J2000_FROM_GALACTIC } from './sky.js';
 import { pointMaterial, skyLeft } from './starCloud.js';
@@ -7,11 +9,13 @@ import { pointMaterial, skyLeft } from './starCloud.js';
 // Map → Galaxies, with 3D Stars at the Sky: past the Milky Way, the galaxies round it where they really are, a point each, from
 // public/data/galaxies-near.json (made by scripts/make-near-galaxies.py from the Local Volume Database): each as bright as it would
 // look from where you are, by the stars' own rule (starCloud.js). The biggest near us (SHAPES) are soft glows of their real size and tilt,
-// turning to points as they shrink. Only galaxies found and measured are here: past 10 million light years, few but the bright ones' surroundings.
+// turning to points as they shrink. Only galaxies found and measured are here: past 10 million light years, few but the bright ones' surroundings. Further out they
+// go, and the cosmic web comes (cosmicWeb.js).
 
 const DEG = Math.PI / 180;
 const KPC = 3261.564; // light years
 const LOOK = 0.8; // how strong the points are
+const GOES = [7.7, 8.4]; // light years from the Sun (log10): from here to here they go, a knot in the middle of the web by then
 /** The Milky Way itself, once it's small: at its centre. (starCloud.js's Galactic Centre) */
 const HOME = { name: 'Milky Way', ly: new THREE.Vector3(26670, 0, 0).applyQuaternion(J2000_FROM_GALACTIC), mag: -20.9, wide: 50000, view: 220000 };
 
@@ -149,12 +153,13 @@ class GalaxyNames extends SkyNames {
   }
 
   /** As starCloud.js's StarNames.see. */
-  see(eye, scale, sun, limit) {
+  see(eye, scale, sun, limit, homeOnly) {
     if (this.count++ % NAME_EVERY === 0) {
       const wanted = [];
       for (const m of this.all) {
         const home = m.kind === 'home';
         m.first = home ? (sun > HOME_FROM ? -1000 : Infinity) : m.mag + 5 * Math.log10(Math.max(m.ly.distanceTo(eye), 1) / 32.61564);
+        if (homeOnly && !home) continue;
         if (m.first < limit) wanted.push(m);
       }
       this.names = wanted.sort((a, b) => a.first - b.first).slice(0, NAMED);
@@ -177,6 +182,28 @@ class GalaxyNames extends SkyNames {
   }
 }
 
+let near = null;
+/** A promise of the Milky Way and the galaxies near it: [{ name, ly (THREE.Vector3, light years), mag, kind, view, shape (SHAPES') }], fetched once. */
+export function nearGalaxies() {
+  near ??= fetch(`${import.meta.env.BASE_URL}data/galaxies-near.json`)
+    .then((r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    })
+    .then(({ galaxies }) => [
+      { ...HOME, kind: 'home' },
+      ...galaxies.map(([name, ra, dec, ly, mag, half]) => {
+        const shape = SHAPES[name];
+        return { name, ly: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(ly), mag, kind: mag < -16.5 ? 'big' : 'dwarf', view: shape?.view ?? (mag < -18.5 ? 150000 : viewOf(half)), shape };
+      }),
+    ])
+    .catch((e) => {
+      near = null; // (asked again next time)
+      throw e;
+    });
+  return near;
+}
+
 const RETRY_MS = 20000;
 const _c = new THREE.Color();
 
@@ -188,9 +215,12 @@ export class GalaxyCloud {
     this.group = new THREE.Group();
     this.group.name = 'galaxyCloud';
     this.group.visible = false;
+    this.web = new CosmicWeb(order);
+    this.group.add(this.web.group);
     this.askAt = 0;
     this.points = null;
     this.names = null;
+    this.farNames = null; // (the cosmic web's)
     this.glows = [];
     this.landmarks = []; // (the big ones' places, in the Sky's ball: EarthPose.zoomOut)
     this.gone = false;
@@ -199,20 +229,10 @@ export class GalaxyCloud {
   load() {
     if (performance.now() < this.askAt) return;
     this.askAt = Infinity;
-    fetch(`${import.meta.env.BASE_URL}data/galaxies-near.json`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then(({ galaxies }) => {
+    Promise.all([nearGalaxies(), cosmicPlaces()])
+      .then(([all, far]) => {
         if (this.gone) return;
-        const all = [{ ...HOME, kind: 'home' }];
-        for (const [name, ra, dec, ly, mag, half] of galaxies) {
-          const at = fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(ly);
-          const shape = SHAPES[name];
-          all.push({ name, ly: at, mag, kind: mag < -16.5 ? 'big' : 'dwarf', view: shape?.view ?? (mag < -18.5 ? 150000 : viewOf(half)) });
-          if (shape) this.glows.push(Object.assign(new Glow(shape, at, this.order), { index: all.length - 1 }));
-        }
+        all.forEach(({ shape, ly }, index) => shape && this.glows.push(Object.assign(new Glow(shape, ly, this.order), { index })));
         this.home = { ly: HOME.ly, wide: HOME.wide, index: 0 };
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(all.flatMap((g) => g.ly.toArray()), 3));
@@ -226,9 +246,10 @@ export class GalaxyCloud {
         this.points.renderOrder = this.order;
         this.points.raycast = () => {};
         this.all = all;
-        this.landmarks = all.filter((g) => g.kind !== 'dwarf').map((g) => g.ly.clone().divideScalar(SKY_LY));
+        this.landmarks = [...all.filter((g) => g.kind !== 'dwarf'), ...far.filter((g) => g.kind === 'cluster' || g.kind === 'super')].map((g) => g.ly.clone().divideScalar(SKY_LY));
+        this.farNames = new CosmicNames(far, this.prepare);
         this.names = new GalaxyNames(all.map((g) => ({ ...g, style: STYLES[g.kind], at: new THREE.Vector3() })), this.prepare);
-        this.group.add(...this.glows.map((g) => g.mesh), this.points, this.names.group);
+        this.group.add(...this.glows.map((g) => g.mesh), this.points, this.names.group, this.farNames.group);
       })
       .catch((e) => {
         this.askAt = performance.now() + RETRY_MS;
@@ -237,15 +258,18 @@ export class GalaxyCloud {
   }
 
   /**
-   * Per frame: `shown`; from `eye` (light years), at `scale` (world m a light year); `sun`, how far that is from the Sun; `limit`, the faintest magnitude shown;
+   * Per frame: `shown`; `xr`; `from`, how far off what's looked at is (light years); from `eye` (light years), at `scale` (world m a light year); `sun`, how far that is from the Sun; `limit`, the faintest magnitude shown;
    * `camera`; `height`, the view's (px); `dpr`; `named`: their names too; `others`: names to keep clear of.
    */
-  update(shown, eye, scale, sun, limit, camera, height, dpr, named, others) {
+  update(shown, xr, from, eye, scale, sun, limit, camera, height, dpr, named, others) {
     this.group.visible = shown;
     if (!shown) return;
+    this.web.update(eye, scale, sun, from, dpr, xr);
     this.load();
     if (!this.points) return;
-    const strength = LOOK * (1 - skyLeft(sun)); // (they're in the Sky Map too)
+    const left = 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(1, sun)), ...GOES);
+    const strength = LOOK * (1 - skyLeft(sun)) * left; // (they're in the Sky Map too)
+    this.points.visible = left > 0;
     const u = this.points.material.uniforms;
     u.eye.value.copy(eye);
     u.scale.value = scale;
@@ -263,20 +287,30 @@ export class GalaxyCloud {
         this.mag.needsUpdate = true;
       }
       if (!g.mesh) continue;
+      if (!left) {
+        g.mesh.visible = false;
+        continue;
+      }
       g.mesh.visible = small < 0.99;
       g.mesh.material.uniforms.strength.value = strength * (1 - small);
       g.mesh.position.copy(g.ly).sub(eye).multiplyScalar(scale);
       g.mesh.scale.setScalar(scale * KPC);
     }
     this.names.group.visible = named && sun > NAMED_FROM;
-    if (this.names.group.visible) {
-      this.names.see(eye, scale, sun, limit - 2.5);
-      this.names.update(camera, height, 0, others);
+    this.farNames.group.visible = named && this.farNames.see(eye, scale, sun);
+    // (near, the web's before the small galaxies'; far off, only the Milky Way's left of theirs, and it's first)
+    const taken = [...(others?.boxes ?? [])];
+    for (const names of left < 0.5 ? [this.names, this.farNames] : [this.farNames, this.names]) {
+      if (!names.group.visible) continue;
+      if (names === this.names) names.see(eye, scale, sun, limit - 2.5, left < 0.5);
+      names.update(camera, height, 0, { boxes: taken });
+      taken.push(...names.boxes);
     }
   }
 
   dispose() {
     this.gone = true;
+    this.web.dispose();
     for (const { mesh } of this.glows) {
       mesh.geometry.dispose();
       mesh.material.dispose();
@@ -284,5 +318,6 @@ export class GalaxyCloud {
     this.points?.geometry.dispose();
     this.points?.material.dispose();
     this.names?.dispose();
+    this.farNames?.dispose();
   }
 }

@@ -76,6 +76,13 @@ function styleOf(l) {
 
 const FONT_FAMILY = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
+let labelScale = 1; // (Accessibility → Text Size)
+/** Every marker's size from now on, a multiple of its usual: those there already are drawn again as they're next laid out (outgrown). */
+export const setLabelScale = (k) => (labelScale = k);
+export const getLabelScale = () => labelScale;
+/** Whether marker `m`'s sprite was drawn at another size than Text Size now asks for. */
+export const outgrown = (m) => m.sprite && m.drawnAt !== labelScale;
+
 /** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf). */
 export function makeMarker(l) {
   const style = l.style ?? styleOf(l);
@@ -93,9 +100,10 @@ export function makeMarker(l) {
   const pad = 3; // (room for the text's dark edge)
   const w = markW + textW + 2 * pad;
   const h = Math.ceil(size * 1.4) + 2 * pad;
-  const canvas = new OffscreenCanvas(w * DPR, h * DPR);
+  const k = labelScale;
+  const canvas = new OffscreenCanvas(Math.ceil(w * DPR * k), Math.ceil(h * DPR * k));
   const ctx = canvas.getContext('2d');
-  ctx.scale(DPR, DPR);
+  ctx.scale(canvas.width / w, canvas.height / h);
   ctx.font = font;
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -173,7 +181,7 @@ export function makeMarker(l) {
   sprite.raycast = () => {};
   sprite.frustumCulled = false; // (laid out in view; a bent view sees past the camera's own: wideView.js)
   material.onBeforeCompile = bendSprite;
-  return { sprite, w, h, anchorX: style.mark ? mx : w / 2 };
+  return { sprite, w: w * k, h: h * k, anchorX: (style.mark ? mx : w / 2) * k, drawnAt: k };
 }
 
 const _p = [0, 0, 0];
@@ -404,6 +412,7 @@ export class Places {
     const shown = [];
     for (const m of candidates) {
       if (shown.length >= MAX_SHOWN) break;
+      if (outgrown(m)) this.freeSprite(m);
       if (!m.sprite) Object.assign(m, makeMarker(inApe(m.label)));
       const box = { x0: m.sx - m.anchorX - GAP_PX, y0: m.sy - m.h / 2 - GAP_PX, x1: m.sx - m.anchorX + m.w + GAP_PX, y1: m.sy + m.h / 2 + GAP_PX };
       if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;

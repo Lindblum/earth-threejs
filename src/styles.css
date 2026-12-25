@@ -81,6 +81,16 @@ canvas { display: block; touch-action: none; }
   border-right: 1px solid var(--border);
 }
 .sbs-eye > .header-label { pointer-events: none; }
+/* on a narrow screen (a phone, upright) with Text Size up: beneath the gear, not under it, and no wider than the screen */
+@media (max-width: 640px) {
+  :root[data-large-text] :not(.sbs-eye) > .header-label {
+    top: calc(max(12px, env(safe-area-inset-top)) + var(--ui-field-h) + 2 * var(--ui-panel-pad, 10px) + 8px);
+    font-size: min(calc(14px * var(--text-scale)), 4.7vw);
+    max-width: calc(100vw - 16px);
+    min-height: 0;
+    padding-block: 6px;
+  }
+}
 
 /* Options, and the View panel beneath it, in the top-left corner */
 .hud-stack {

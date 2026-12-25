@@ -59,7 +59,7 @@ function activePad() {
   const used = pads.find((p) => p.index !== activeIndex && inUse(p));
   if (used) {
     activeIndex = used.index;
-    was = used.buttons.map((b) => b.pressed); // (its held buttons aren't fresh presses)
+    was = buttonsOf(used); // (its held buttons aren't fresh presses)
   }
   const current = pads.find((p) => p.index === activeIndex);
   if (current) return current;
@@ -82,6 +82,32 @@ const DPAD_ARROWS = [['ArrowUp', UP], ['ArrowDown', DOWN], ['ArrowLeft', LEFT], 
 const dpadHeld = new Set();
 export const padHoldsArrow = (code) => dpadHeld.has(code);
 
+// ...and its A, B or Start as Enter, Esc or Backspace: one press then does the same thing twice (B closing Options, its Esc opening it again).
+// Whichever's first counts: those keys are ignored just after such a button, and such a button just after one of the keys.
+const SAME_PRESS_MS = 300;
+let buttonAt = -Infinity;
+let keyAt = -Infinity;
+const PRESS_KEYS = ['Enter', 'NumpadEnter', 'Escape', 'Backspace', 'Space'];
+let padsKey = null; // (the last one ignored: its repeats, held, are too)
+window.addEventListener('keydown', (e) => {
+  if (!PRESS_KEYS.includes(e.code)) return;
+  if (e.repeat ? e.code === padsKey : e.timeStamp - buttonAt < SAME_PRESS_MS) { // (when it was pressed: a busy page hears of it late)
+    padsKey = e.code;
+    e.preventDefault(); // (nor the browser's own press of what has the focus)
+    e.stopImmediatePropagation();
+    return;
+  }
+  padsKey = null;
+  if (!e.repeat && (e.code.endsWith('Enter') || e.code === 'Escape')) keyAt = e.timeStamp; // (these open and close Options)
+}, true);
+
+/** The pad's buttons, in the standard mapping's order: a PlayStation pad the browser doesn't know gives Square, Cross, Circle, Triangle, not Cross, Circle, Square, Triangle. */
+function buttonsOf(pad) {
+  const pressed = pad.buttons.map((b) => b.pressed);
+  if (pad.mapping !== 'standard' && /054c|wireless controller|dualshock|dualsense/i.test(pad.id)) [pressed[0], pressed[1], pressed[2]] = [pressed[1], pressed[2], pressed[0]];
+  return pressed;
+}
+
 export function readGamepad(dt) {
   const pad = activePad();
   if (!pad) {
@@ -90,11 +116,14 @@ export function readGamepad(dt) {
     dpadHeld.clear();
     return null;
   }
-  const pressed = pad.buttons.map((b) => b.pressed);
+  const pressed = buttonsOf(pad);
   dpadHeld.clear();
   for (const [code, i] of DPAD_ARROWS) if (pressed[i]) dpadHeld.add(code);
   const before = was;
-  const down = (i) => pressed[i] && !before[i]; // (pressed this frame)
+  const fresh = (i) => pressed[i] && !before[i];
+  const sentAlready = performance.now() - keyAt < SAME_PRESS_MS; // (as a key: see PRESS_KEYS)
+  const down = (i) => fresh(i) && !(sentAlready && (i === A || i === B || i === START)); // (pressed this frame)
+  if (fresh(A) || fresh(B) || fresh(START)) buttonAt = performance.now();
   was = pressed;
   if (down(START)) menuNav.select?.(MENU_TOGGLE);
   const [lx = 0, ly = 0, rx = 0, ry = 0] = pad.axes;

@@ -41,7 +41,7 @@ const SKY_SIZE = 1e5; // world m: the ball's radius
 /** The ball's radius, in light years. */
 export const SKY_LY = 3.5e9;
 /** How far from the Sun you can go (light years): round the Milky Way, and with Map → Galaxies on, among them. */
-export const REACH_LY = { stars: 190000, galaxies: 6e7 };
+export const REACH_LY = { stars: 190000, galaxies: 2e9 };
 const NEAREST_LY = 0.1; // no nearer what you're going round; at the Sun, back in the middle
 const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near the Sun is toward the Sun
 const LANDMARK_NEAR = 5; // ...and near a big galaxy, toward that, while it's no more times further than what you're going round

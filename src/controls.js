@@ -81,7 +81,7 @@ export const CONTROLS = {
 In Options: step;
 ← / →: set a slider`,
     A: 'In Options: press',
-    B: 'In Options: back a level / close',
+    B: 'In Options: back a level / close', // (Circle on a PlayStation pad)
   },
   xr: XR_CONTROLS,
 };

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MarkerFader, makeMarker } from './places.js';
+import { MarkerFader, makeMarker, outgrown } from './places.js';
 import { fromRaDec } from './sky.js';
 import { inWindow, isWide, overlay } from './wideView.js';
 
@@ -78,6 +78,7 @@ export class SkyNames {
       _world.copy(m.at).applyMatrix4(this.group.matrixWorld);
       if (!inWindow(_world, camera, _ndc)) continue;
       if (isWide() && this.covered?.(_world)) continue; // (drawn over the bent view: not over the ground)
+      if (outgrown(m)) this.freeSprite(m);
       if (!m.sprite) {
         Object.assign(m, makeMarker({ name: m.name, style: m.style }));
         m.sprite.position.copy(m.at);

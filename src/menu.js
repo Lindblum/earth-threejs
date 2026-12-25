@@ -156,7 +156,7 @@ export const VOLUME = Object.freeze({ min: 0, max: 1, step: 0.1, default: 1 });
 /** Accessibility → Vibration: every buzz's strength, 0 (off) to 200% (above 100%: stronger, up to the controller's most; as in grid-game-threejs). */
 export const VIBRATION = Object.freeze({ min: 0, max: 2, step: 0.1, default: 1 });
 
-/** Accessibility → Text Size: a multiplier on the panels' text and icons, 75% to 200% (as in grid-game-threejs). */
+/** Accessibility → Text Size: a multiplier on the panels' text and icons and the labels of places, stars…, 75% to 200% (as in grid-game-threejs). */
 export const TEXT_SIZE = Object.freeze({ min: 0.75, max: 2, step: 0.25, default: 1 });
 
 /** Controls → Gyro Sensitivity: how far the view turns for a turn of the controller (as archery-threejs's). */
@@ -465,7 +465,7 @@ function settingsById(state, env) {
       dropdown: search.results.length
         ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
         : undefined,
-      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap), the other worlds by name, and the names on them (the IAU’s: seas, craters, mountains, valleys, landing sites…), and the sky’s stars, constellations, nebulae and galaxies, flying to another world if need be',
+      title: (env.voice ? 'Type a place and press Enter, or press the microphone and say it; ' : 'Type a place and press Enter; ') + 'choose one found to fly there, a red pin marking it. Finds the Earth’s places (OpenStreetMap), the other worlds by name, and the names on them (the IAU’s: seas, craters, mountains, valleys, landing sites…), and the sky’s stars, constellations, nebulae, galaxies and superclusters, flying to another world if need be',
     },
     // views kept in this browser (savedLocations.js): choosing one flies there
     {
@@ -626,7 +626,7 @@ function settingsById(state, env) {
       label: `Galaxies: ${state.galaxies ? 'On' : 'Off'}`,
       icon: state.galaxies ? 'galaxiesOn' : 'galaxiesOff',
       disabled: !state.stars3d,
-      title: state.stars3d ? 'The galaxies round the Milky Way where they really are: zoom out past its edge to go among them, or click a name to fly there' : 'Needs 3D Stars',
+      title: state.stars3d ? 'The galaxies round the Milky Way where they really are: zoom out past its edge to go among them, or click a name to fly there; further out, the cosmic web: 300,000 of them in threads and clusters round great voids, drawn brighter where they are crowded, its superclusters, voids and clusters named' : 'Needs 3D Stars',
     },
     {
       id: 'constellations',

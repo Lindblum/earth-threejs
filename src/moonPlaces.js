@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { BODIES, SKY, WORLDS } from './bodies.js';
+import { cosmicPlaces, lightYears } from './cosmicNames.js';
+import { nearGalaxies } from './galaxyCloud.js';
 import { distanceFor, skyNamesToSearch } from './skyMarkers.js';
-import { MarkerFader, makeMarker } from './places.js';
+import { MarkerFader, makeMarker, outgrown } from './places.js';
 import { inWindow, overlay } from './wideView.js';
 
 // Map → Location Markers, at the Moon or another world (bodies.js): the IAU's
@@ -43,9 +45,17 @@ export function worldNames(id) {
 // (the Gazetteer's descriptor terms, as a search result names them)
 const KINDS = {
   interstellar: 'interstellar object', constellation: 'constellation', star: 'star', nebula: 'nebula', remnant: 'supernova remnant', dark: 'dark nebula', planetary: 'planetary nebula', cluster: 'star cluster', globular: 'globular cluster', galaxy: 'galaxy', galaxies: 'group of galaxies', other: 'catalogue entry', object: 'group of stars',
+  gcluster: 'galaxies', super: null, wall: 'galaxies', void: null, // (null: its name says it)
+  attractor: 'where the galaxies round us are drawn',
   AA: 'crater', SF: 'crater', ME: 'mare', OC: 'ocean', LC: 'lake', SI: 'bay', PA: 'marsh', MO: 'mountain', RI: 'rille', DO: 'ridge', CA: 'crater chain', VA: 'valley', RU: 'scarp', PR: 'cape', PL: 'plain', AL: 'albedo feature', ST: 'landing site', LF: 'Apollo-named feature',
   CR: 'corona', PE: 'patera', TH: 'tholus', CM: 'chasma', FL: 'lava flow', SU: 'grooves', LI: 'linea', TE: 'tessera', MN: 'mesa', PM: 'plateau', RE: 'region', FA: 'bright spot', CH: 'chaos', CO: 'hill', CB: 'hollow', TA: 'highland', ER: 'eruptive centre', SC: 'scarp', LA: 'landslide', FR: 'pancake dome', UN: 'dunes', LB: 'labyrinth', MA: 'dark spot', LN: 'tongue', SE: 'sinuous ridge', FE: 'cycloid ridge', LG: 'ringed feature', VS: 'lowland', FO: 'trough',
 };
+/** What's out among the 3D Stars and beyond (Map → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, then the galaxies, `km` putting them after the Sky's own. */
+async function farNames() {
+  const [far, near] = await Promise.all([cosmicPlaces(), nearGalaxies()]);
+  const row = (g, code, km) => [g.name, 0, 0, km, code, 0, g.others, `${lightYears(g.ly.length())} away`, Object.assign(g.ly.clone(), { view: g.view ?? g.ly.view, whole: g.ly.whole })];
+  return [...far.filter((g) => g.kind !== 'hidden').map((g) => row(g, g.kind === 'cluster' ? 'gcluster' : g.kind, 3)), ...near.map((g) => row(g, 'galaxy', 0.001 * -g.mag))];
+}
 const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); // (accents and case ignored: "tsiolkovskiy", "Tsiolkovskiy")
 
 /**
@@ -53,9 +63,10 @@ const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCa
  * Nominatim's) and the names on them matching `query`, at most `limit`: a world's own name first,
  * then the whole name, then names starting with it, then a word starting with it, then any part;
  * within each, those on world `home` first, then the biggest. [{ name ("Tycho, crater, Moon"), lat,
- * lon (degrees), km, body (its id), whole (a world's own name) }]. A world whose names won't load is left out.
+ * lon (degrees), km, body (its id), whole (a world's own name), star (out among the galaxies: flight.js StarFlight's) }]. With
+ * `out` (you're out there), those before the Sky's. A world whose names won't load is left out.
  */
-export async function searchWorlds(query, limit = 6, home = 'moon') {
+export async function searchWorlds(query, limit = 6, home = 'moon', out = false) {
   const q = fold(query.trim()).replace(/^(?:messier|m)\s*(\d+)$/, 'm$1').replace(/^ngc\s*0*(?=\d)/, 'ngc '); // ("M 6", "Messier 6": "M6"; "NGC6405": "NGC 6405")
   if (!q) return [];
   const found = [];
@@ -63,11 +74,11 @@ export async function searchWorlds(query, limit = 6, home = 'moon') {
   const others = [...WORLDS.filter((w) => w.id !== 'earth'), SKY]; // (the Sky's: the stars, constellations, nebulae…)
   for (const w of others) if (fold(w.name) === q || fold(`the ${w.name}`) === q) found.push({ rank: -1, name: `The ${w.name}`.replace(/^The (?!Moon|Sun)/, ''), lat: 0, lon: 0, km: (2 * w.radius) / 1000, code: '', body: w.id });
   const named = others.filter((w) => !w.giant); // (the giants' clouds have no names)
-  const lists = await Promise.allSettled(named.map((w) => worldNames(w.id)));
+  const lists = await Promise.allSettled([...named.map((w) => worldNames(w.id)), farNames()]);
   lists.forEach((list, i) => {
     if (list.status !== 'fulfilled') return;
-    const body = named[i].id;
-    for (const [name, lat, lon, km, code, size, also, note] of list.value) {
+    const body = named[i]?.id ?? 'sky';
+    for (const [name, lat, lon, km, code, size, also, note, star] of list.value) {
       const n = fold(name);
       const [first, second] = n.split(/ \(|\)$/); // ("Butterfly Cluster (M6)": either name is a whole one)
       let rank = n === q || first === q || second === q ? 0 : n.startsWith(q) || second?.startsWith(q) ? 1 : n.includes(` ${q}`) ? 2 : n.includes(q) ? 3 : 4;
@@ -75,13 +86,13 @@ export async function searchWorlds(query, limit = 6, home = 'moon') {
       for (const o of also ?? []) {
         const f = fold(o);
         const r = f === q ? 0 : f.startsWith(q) ? 1 : f.includes(` ${q}`) ? 2 : 4;
-        if (r < rank) [rank, as] = [r, `, ${o}`];
+        if (r < rank) [rank, as] = [r, n.includes(f) ? '' : `, ${o}`];
       }
-      if (rank < 4) found.push({ rank, note, name: code === 'interstellar' ? name : name + as, lat, lon, km, code, body, distance: body === 'sky' ? (code === 'constellation' ? 0.45 : distanceFor(size, km)) : undefined });
+      if (rank < 4) found.push({ rank, note, star, name: code === 'interstellar' ? name : name + as, lat, lon, km, code, body, distance: body === 'sky' ? (code === 'constellation' ? 0.45 : distanceFor(size, km)) : undefined });
     }
   });
-  found.sort((a, b) => a.rank - b.rank || (b.body === home) - (a.body === home) || b.km - a.km);
-  return found.slice(0, limit).map((f) => ({ name: f.code ? `${f.name}, ${KINDS[f.code] ?? 'feature'}, ${f.note ?? BODIES[f.body].name}` : f.name, lat: f.lat, lon: f.lon, km: f.km, body: f.body, distance: f.distance, whole: f.rank < 0, first: f.body === 'sun' || (f.code === 'interstellar' && f.rank === 0) }));
+  found.sort((a, b) => a.rank - b.rank || (b.body === home) - (a.body === home) || (out && Boolean(b.star) - Boolean(a.star)) || b.km - a.km);
+  return found.slice(0, limit).map((f) => ({ name: f.code ? [f.name, KINDS[f.code] === undefined ? 'feature' : KINDS[f.code], f.note ?? BODIES[f.body].name].filter(Boolean).join(', ') : f.name, lat: f.lat, lon: f.lon, km: f.km, body: f.body, distance: f.distance, star: f.star, whole: f.rank < 0, first: f.body === 'sun' || (f.code === 'interstellar' && f.rank === 0) }));
 }
 const MIN_ANGLE = 0.035; // rad: a feature named once its diameter over its distance is this much
 const LANDING_KM = 400; // landing sites (Statio …) count as this wide
@@ -186,6 +197,7 @@ export class MoonPlaces {
       if (!inWindow(_world, camera, _ndc)) continue;
       const sx = ((_ndc.x + 1) / 2) * viewport.width;
       const sy = ((1 - _ndc.y) / 2) * viewport.height;
+      if (outgrown(f)) this.freeSprite(f);
       if (!f.sprite) Object.assign(f, makeMarker({ name: f.name, style: f.style ?? styleOf(f.code, f.km) }));
       const box = { x0: sx - f.anchorX - GAP_PX, y0: sy - f.h / 2 - GAP_PX, x1: sx - f.anchorX + f.w + GAP_PX, y1: sy + f.h / 2 + GAP_PX };
       if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
