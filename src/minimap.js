@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BODIES, EARTH, SKY, bodyCentre, turnFromEcef } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
 import { EARTH_DAY_URL, SKYBOX_TO_J2000 } from './SkyLayer.jsx';
+import { overhead } from './lighting.js';
 import { RINGS, placeRings, ringSpan, ringsMesh } from './rings.js';
 import { sky } from './sky.js';
 
@@ -72,7 +73,7 @@ export class Minimap {
     this.shell.scale.setScalar(SHELL);
     this.turned = new THREE.Group(); // (the world's own frame)
     this.scaled.add(this.turned);
-    this.uniforms = { map: { value: null }, pictured: { value: 0 }, color: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(1, 0, 0) }, inside: { value: 0 }, glows: { value: 0 } };
+    this.uniforms = { map: { value: null }, pictured: { value: 0 }, color: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(1, 0, 0) }, inside: { value: 0 }, glows: { value: 0 }, overhead };
     this.ball = new THREE.Mesh(
       this.sphere,
       new THREE.ShaderMaterial({
@@ -98,6 +99,7 @@ export class Minimap {
           uniform vec3 sun;
           uniform float inside;
           uniform float glows;
+          uniform float overhead; // 1: Layers → Lighting: Overhead
           varying vec2 vUv;
           varying vec3 vAt;
           varying float vFacing;
@@ -105,7 +107,7 @@ export class Minimap {
             vec3 c = pictured > 0.5 ? texture2D(map, vUv).rgb : color;
             // (night's dim, not dark: it's a map)
             float light = mix(0.22, 1.15, smoothstep(-0.12, 0.35, dot(normalize(vAt), sun)));
-            light = mix(light, 1.0, glows); // (the Sun)
+            light = mix(light, 1.0, max(glows, overhead)); // (the Sun)
             c *= mix(light * mix(0.5, 1.0, smoothstep(0.0, 0.4, vFacing)), 1.6, inside);
             gl_FragColor = vec4(c, 1.0);
             #include <colorspace_fragment>

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { J2000_FROM_GALACTIC } from './sky.js';
 import { skyLeft } from './starCloud.js';
 
-// Layers → Galaxy Model, with 3D Stars in Space: the whole Milky Way as a soft glow, for the most of it no survey has
+// Layers → Milky Way Model, with Milky Way Stars in Space: the whole Milky Way as a soft glow, for the most of it no survey has
 // star by star. It's a model, not a map, from measurements:
 //   - the arms: Reid et al. 2019 (https://arxiv.org/abs/1910.03357, table 2), log spirals fitted to young stars' radio
 //     parallaxes, over the stretch each was fitted on (`from`, `to`: the stars', and round to where we look along the arm, at -60°). Past that, the far side above all, they're carried on

@@ -67,10 +67,10 @@ export function angleDiff(a, b) {
 }
 
 /**
- * "47.6062° N, 122.3321° W". The side's letter goes by the figure as shown: one that rounds to 0 is N or E (not S or W
+ * "47.606° N, 122.332° W". The side's letter goes by the figure as shown: one that rounds to 0 is N or E (not S or W
  * by a hair, flickering as you sit on the Equator or the prime meridian), and 180° is E.
  */
-export function formatLatLon(lat, lon, digits = 4) {
+export function formatLatLon(lat, lon, digits = 3) {
   const la = Number((lat / DEG).toFixed(digits));
   const lo = Number((angleDiff(lon, 0) / DEG).toFixed(digits));
   return `${Math.abs(la).toFixed(digits)}° ${la >= 0 ? 'N' : 'S'}, ${Math.abs(lo).toFixed(digits)}° ${lo >= 0 || lo === -180 ? 'E' : 'W'}`;

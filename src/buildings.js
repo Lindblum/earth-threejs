@@ -59,7 +59,7 @@ void main() {
   vRoof = step(0.7, upness);
   vUv = uv;
   vec3 stretched = atmoStretch(ecef);
-  vec3 toSun = normalize(sunDirection);
+  vec3 toSun = lightFrom(up);
   vSun = sunlightAt(stretched, 0.0);
   vShade = AMBIENT * (0.5 + 0.5 * upness) + DIFFUSE * max(dot(n, toSun), 0.0);
   vLevel = AMBIENT + DIFFUSE * max(dot(up, toSun), 0.0); // (the same, for level ground)
@@ -374,7 +374,7 @@ export class Buildings {
         if (tile.jobId !== id) return; // (dropped meanwhile)
         tile.jobId = null;
         if (terrain !== this.terrain) return void (tile.state = 'idle');
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
+        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
         if (!mesh) return void (tile.state = 'empty');
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));

@@ -54,7 +54,7 @@ void main() {
   vEcef = tileCenter + p;
   vec3 stretched = atmoStretch(vEcef);
   vLight = sunlightAt(stretched, 0.0);
-  vNight = 1.0 - smoothstep(-0.1, 0.0, dot(normalize(stretched), atmoSun())); // (on as the Sun goes 0 to 6 degrees below the horizon)
+  vNight = 1.0 - smoothstep(-0.1, 0.0, dot(normalize(stretched), atmoLight(stretched))); // (on as the Sun goes 0 to 6 degrees below the horizon)
   // the air between the eye and here
   vec3 toHere = mat3(ecefFromWorld) * ((modelMatrix * vec4(p, 1.0)).xyz - cameraPosition) * (STRETCH / 1000.0);
   float distance = length(toHere);
@@ -103,7 +103,7 @@ vec2 cloudUvHere(vec3 p) {
 // how much the clouds shade the ground here from the Sun (0 to 1)
 float cloudShadow() {
   vec3 up = normalize(vEcef);
-  vec3 sun = normalize(sunDirection);
+  vec3 sun = lightFrom(up);
   float sinSun = dot(up, sun);
   if (cloudShadowOn <= 0.0 || sinSun < 0.01) return 0.0;
   vec3 toSun = normalize(sun - up * sinSun + 1e-6 * up.yzx);

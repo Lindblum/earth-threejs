@@ -4,21 +4,15 @@
 //
 // The puns: public/data/ape-names.json, written by an LLM from the names the map shows from high up; then
 // a few endings and words (RULES) for the thousands of smaller ones. A name with neither stays as it is.
-// They play on the names, never on who lives there: so most of Africa, the Caribbean and the Middle
+// A pun that has to be forced is left out, the name kept. They play on the names, never on who lives there: so most of Africa, the Caribbean and the Middle
 // East, holy cities, and places known for a tragedy, keep theirs. Keep to that, adding any.
 
 const within = ([s, w, n, e], lat, lon) => lat > s && lat < n && lon > w && lon < e; // [south, west, north, east] (degrees)
 
 // [what to find, what to put, where (everywhere, if left out)]
 const RULES = [
-  [/^Mount\b/, 'Mountkey'],
   [/\bBay$/, 'Baynana'],
-  [/^Gulf\b/, 'Gulfanzee'],
-  [/\bIslands$/, 'Islandrosses'],
-  [/\bPrefecture$/, 'Primafecture'],
-  [/\bProvince$/, 'Provinzee'],
   [/land$/, 'landross'],
-  [/dorf$/, 'dorfangutan'],
   [/gorod$/, 'grodd'],
   [/[sz]aki$/, 'saru', [30, 128, 46, 146]], // (Japanese for monkey, so only there)
 ];

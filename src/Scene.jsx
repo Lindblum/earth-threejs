@@ -10,12 +10,14 @@ import { Probes, headerPlaque, useControllers } from './Grab.jsx';
 import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND, VIEW_ICONS } from './menu.js';
 import { apeMode } from './apeMode.js';
 import { EARTH } from './bodies.js';
+import { getLastInput } from './controlsGuide.js';
 import { drawHeaderLabel, headerIcons } from './headerLabel.js';
 import { FramePacing } from './FramePacing.jsx';
 import { PhoneStereoCameraFeed, PhoneStereoXR } from './PhoneStereo.jsx';
 import { SideBySide } from './SideBySide.jsx';
 import { DesktopControls, Earth } from './Earth.jsx';
 import { playTick } from './sound.js';
+import { overhead } from './lighting.js';
 import { SkyLayer, sunInWorld } from './SkyLayer.jsx';
 import { MINIMAP_RADIUS, Minimap, minimapView } from './minimap.js';
 import { FLAT_MAX, WideRenderer, setFieldOfView, setFlat } from './wideView.js';
@@ -106,7 +108,7 @@ function Backdrop({ background }) {
  */
 function Lights({ pose }) {
   const sun = useRef(null);
-  useFrame(() => sun.current && sunInWorld(pose, sun.current.position).multiplyScalar(10));
+  useFrame(() => sun.current && (overhead.value ? sun.current.position.set(0, 10, 0) : sunInWorld(pose, sun.current.position).multiplyScalar(10)));
   return (
     <>
       <hemisphereLight args={['#dfe8ff', '#3a3f4a', 0.15]} />
@@ -270,16 +272,16 @@ function RestoreViewAfterXR({ fov }) {
 const LABEL_AHEAD = 0.3; // the Header Label in XR, by the chest: m before the head...
 const LABEL_DOWN = 0.5; // ...m below the eyes...
 const LABEL_FOLLOW = 4; // ...swinging round after the way the head faces, this much per second (archery-threejs's plaque)
-const LABEL_SIZE = [0.24, 0.075]; // m
+const LABEL_SIZE = [0.56, 0.04]; // m, at most: the panel's as wide as its one line needs
 const LABEL_PX = 2560; // its canvas's, a metre
 const _lblHead = new THREE.Vector3();
 const _lblDir = new THREE.Vector3();
 
-/** Whether a ray's hit on the plaque is on its upper line, the scale's. */
-const onScaleLine = (hit) => Boolean(hit?.uv && hit.uv.y > 0.5);
+/** Whether a ray's hit on the plaque is on its scale (`parts`: drawHeaderLabel's). */
+const onScale = (hit, parts) => Boolean(hit?.uv && parts && hit.uv.x > parts[1][0] && hit.uv.x < parts[1][1]);
 
 /**
- * The Header Label in XR (headerLabel.js): the View Mode's icon (`view`), then the `world` you're at and its `scale` (menu.js headerScale; a trigger on that line: `onSelect`) over `text` (the Coordinate), on a small
+ * The Header Label in XR (headerLabel.js): the View Mode's icon (`view`), then the `world` you're at and its `scale` (menu.js headerScale; a trigger on it: `onSelect`) and `text` (the Coordinate), in one line on a
  * plaque low in front of the chest, turned to the eyes, as physics-sandbox-threejs's and archery-threejs's.
  */
 function XRHeaderLabel({ world, scale, onSelect, text, view }) {
@@ -295,7 +297,7 @@ function XRHeaderLabel({ world, scale, onSelect, text, view }) {
     return { canvas, texture, mesh, text: null, yaw: null };
   }, []);
   useEffect(() => {
-    headerPlaque.at = (raycaster) => onScaleLine(raycaster.intersectObject(plaque.mesh, false)[0]);
+    headerPlaque.at = (raycaster) => onScale(raycaster.intersectObject(plaque.mesh, false)[0], plaque.parts);
     return () => (headerPlaque.at = null);
   }, [plaque]);
   useEffect(
@@ -308,11 +310,11 @@ function XRHeaderLabel({ world, scale, onSelect, text, view }) {
   );
   useFrame((_, delta) => {
     if (!gl.xr.isPresenting) return;
-    const icons = [...headerIcons({ view }), ...(apeMode.on && world === EARTH.name ? ['ape'] : [])]; // (Gyro Turning is windowed only)
+    const icons = [...headerIcons({ view, input: getLastInput() }), ...(apeMode.on && world === EARTH.name ? ['ape'] : [])]; // (Gyro Turning is windowed only)
     const key = `${icons.join()}|${world}|${scale.label}|${text}`;
     if (key !== plaque.text) {
       plaque.text = key;
-      drawHeaderLabel(plaque.canvas, { icons, lines: [`${world} · ${scale.label}`, text], mainPx: 52 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
+      plaque.parts = drawHeaderLabel(plaque.canvas, { icons, parts: [world, scale.label, text], mainPx: 38 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
       plaque.texture.needsUpdate = true;
     }
     const cam = gl.xr.getCamera();
@@ -328,7 +330,7 @@ function XRHeaderLabel({ world, scale, onSelect, text, view }) {
     <primitive
       object={plaque.mesh}
       onClick={(e) => {
-        if (!onScaleLine(e)) return;
+        if (!onScale(e, plaque.parts)) return;
         e.stopPropagation();
         onSelect(scale.id);
       }}
@@ -350,8 +352,8 @@ function Player({ globeRef, origin, pose, panels, menus, onSelect, onFocus, text
 }
 
 /**
- * `panels`: the panels' template (Options, and the View panel where a
- * headset can be used; see menu.js), `onSelect(id)` for their buttons.
+ * `panels`: the panels' template (Options, the View panel where a
+ * headset can be used, and Performance; see menu.js, perf.js), `onSelect(id)` for their buttons.
  * `pose`: the Earth's place (EarthPose); `globeRef`: the Globe, once made;
  * `globeOptions`: its settings; `onStatus`: where you are, now and then.
  * `inSky`: you're in Space (bodies.js SKY): its stars show whatever the Background.
@@ -369,11 +371,12 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
   const origin = useRef(null);
   const menuPanel = useRef(null);
   const viewPanel = useRef(null);
+  const performancePanel = useRef(null);
   const minimapGroup = useRef(null);
-  const panelRefs = useMemo(() => ({ menu: menuPanel, view: viewPanel, minimap: minimapGroup }), []);
-  const { options, view } = panels;
+  const panelRefs = useMemo(() => ({ menu: menuPanel, view: viewPanel, performance: performancePanel, minimap: minimapGroup }), []);
+  const { options, view, performance } = panels;
   const menus = useRef(null);
-  menus.current = { menu: options, view };
+  menus.current = { menu: options, view, performance };
   const [stickFocus, setStickFocus] = useState({});
   // the real world behind (a camera's view, or a headset's passthrough): no stars, Sun or Moon over it
   const seeThrough = !inSky && (cameraPassthrough && !cameraFailed) || (inAR && state.background === 'passthrough');
@@ -420,9 +423,10 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       >
         {immersive && !menuOverlay && <XRPanel panel={options} onSelect={onSelect} groupRef={menuPanel} focusKey={stickFocus.menu} />}
         {inSession && view && <XRPanel panel={view} onSelect={onSelect} groupRef={viewPanel} focusKey={stickFocus.view} />}
+        {inSession && <XRPanel panel={performance} onSelect={onSelect} groupRef={performancePanel} focusKey={stickFocus.performance} />}
         {immersive && state.minimap && <XRMinimap pose={pose} groupRef={minimapGroup} />}
       </Player>
-      <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} stats={state.stats} />
+      <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} />
       {/* (after the Earth's placed for the frame) */}
       <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} galaxyModel={state.galaxyModel} galaxies={state.galaxies} bodies={!seeThrough} markers={state.locationMarkers} />
       {!immersive && state.minimap && (

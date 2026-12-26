@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WGS84_A, WGS84_B } from './geo.js';
+import { overhead } from './lighting.js';
 import { sunUniform } from './sky.js';
 
 // The air: a blue sky by day, red and gold at sunrise and sunset, black from
@@ -141,6 +142,7 @@ export const atmosphereUniforms = {
   transmittanceTable: { value: tableTexture() },
   ecefFromWorld: { value: new THREE.Matrix4() }, // the Earth's pose, inverted (Globe.update keeps it)
   sunDirection: sunUniform, // ECEF, a unit vector
+  overhead, // (Layers → Lighting)
 };
 
 const f = (x) => (Number.isInteger(x) ? `${x}.0` : String(x));
@@ -163,12 +165,14 @@ const TINT = 0.8; // how much of the Sun's reddening shows on the ground (the re
  *  - atmosphere(o, d, tEnd, n, out L, out T): along a ray (o, d) to tEnd (km), n steps (up to 16): in-scattered light, transmittance
  *  - atmoTone(L): light to the screen; atmoOver(color, L, T): a surface seen through the air
  *  - sunlightAt(p, early): the Sun's light (NIGHT to 1, reddened when low) at stretched point p; `early`: light comes this much sooner
+ *  - lightFrom(up): the light's direction (ECEF) where straight up is `up`: the Sun's, or with Lighting: Overhead, up itself (atmoLight(p): the same, stretched, at stretched point p)
  *  - altitudeKm(p): of stretched point p
  */
 export const ATMOSPHERE_GLSL = /* glsl */ `
 uniform sampler2D transmittanceTable;
 uniform mat4 ecefFromWorld;
 uniform vec3 sunDirection;
+uniform float overhead; // 1: lit from straight above, everywhere
 const float RG = ${f(RG)};
 const float RT = ${f(RT)};
 const float H_TOP = ${f(H_TOP)};
@@ -182,7 +186,8 @@ const float ATMO_PI = 3.14159265;
 vec3 atmoStretch(vec3 ecefMetres) { return ecefMetres * (STRETCH / ${f(KM)}); }
 vec3 atmoDirection(vec3 world) { return normalize(mat3(ecefFromWorld) * world * STRETCH); }
 vec3 atmoCamera() { return atmoStretch((ecefFromWorld * vec4(cameraPosition, 1.0)).xyz); }
-vec3 atmoSun() { return normalize(sunDirection * STRETCH); }
+vec3 lightFrom(vec3 up) { return overhead > 0.5 ? up : normalize(sunDirection); }
+vec3 atmoLight(vec3 p) { return overhead > 0.5 ? normalize(p) : normalize(sunDirection * STRETCH); }
 float altitudeKm(vec3 p) { return length(p) - RG; }
 
 vec2 lutUv(float r, float mu) {
@@ -227,7 +232,6 @@ void atmosphere(vec3 o, vec3 d, float tEnd, int n, out vec3 L, out vec3 T) {
   vec2 ground = sphereHit(o, d, r, RG);
   if (ground.x > 0.0) t1 = min(t1, ground.x);
   if (t1 <= t0) return;
-  vec3 sun = atmoSun();
   // inside the air: steps closer together near the eye (the air's thickest there, looking up)
   float power = r < RT ? 2.0 : 1.0;
   vec3 depth = vec3(0.0);
@@ -245,7 +249,7 @@ void atmosphere(vec3 o, vec3 d, float tEnd, int n, out vec3 L, out vec3 T) {
     vec3 dens = atmoDensity(rp - RG);
     vec3 ext = (BETA_R * dens.x + BETA_ME * dens.y + BETA_O * dens.z) * ds;
     vec3 seen = exp(-(depth + 0.5 * ext)) * ds;
-    float muS = dot(p, sun) / rp;
+    float muS = dot(p, atmoLight(p)) / rp;
     vec3 w = seen * sunTransmittance(rp, muS);
     depth += ext;
     sumR += w * dens.x;
@@ -256,7 +260,8 @@ void atmosphere(vec3 o, vec3 d, float tEnd, int n, out vec3 L, out vec3 T) {
     sumMultiple += seen * around * (BETA_R * dens.x + BETA_MS * dens.y);
   }
   T = exp(-depth);
-  float nu = dot(d, sun);
+  float nu = dot(d, atmoLight(o));
+  if (overhead > 0.5) nu = min(nu, 0.5); // (no Sun up there to glow round)
   float phaseR = 3.0 / (16.0 * ATMO_PI) * (1.0 + nu * nu);
   const float g = ${f(MIE_G)};
   float phaseM = 3.0 / (8.0 * ATMO_PI) * (1.0 - g * g) * (1.0 + nu * nu) / ((2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * nu, 1.5));
@@ -274,7 +279,7 @@ vec3 atmoOver(vec3 color, vec3 L, vec3 T) {
 
 vec3 sunlightAt(vec3 p, float early) {
   float r = length(p);
-  float mu = dot(p, atmoSun()) / r;
+  float mu = dot(p, atmoLight(p)) / r;
   float day = smoothstep(${f(DAYLIGHT[0])} - early, ${f(DAYLIGHT[1])}, mu);
   float muH = -sqrt(max(0.0, (r - RG) * (r + RG))) / r;
   vec3 tint = texture2D(transmittanceTable, lutUv(max(r, RG), max(mu, muH + 0.004))).rgb / ${v3(NOON)};

@@ -348,7 +348,7 @@ async function moonBuild({ id, z, x, y, ez, ex, ey, terrain, segments: n, url, r
 // warm tropics for clear. Colder than that background by CLOUD_K and more is
 // cloud; its top is as high as the air is that much colder (LAPSE_K_PER_KM).
 // Out: RGBA bytes, R the cloud's cover (0 to 1), G its top's height (0 to
-// MAX_TOP_KM), B 255 where there's data (clear or not).
+// MAX_TOP_KM), B 255 where there's data (clear or not), A the temperature seen from above (TOP_K).
 //
 // By day, visible light (the same satellites' red or visible channel, where
 // there's one: `vis`, 0 to 1, NaN where none) adds to it: the low, warm cloud
@@ -368,6 +368,7 @@ const BACKGROUND_PERCENTILE = 0.05;
 const CLOUD_K = [8, 24]; // colder than clear ground by this: from no cloud to full cover
 const LAPSE_K_PER_KM = 6.5;
 export const MAX_TOP_KM = 15;
+const TOP_K = [180, 320]; // (as cloudShared.js's)
 const VIS_COVER = { bright: [0.38, 0.62], colder: [2, 6], max: 0.85, topKm: 1.5 };
 const SLOPE_ENC = 4; // (a slope of 1 / SLOPE_ENC, or steeper, is the most the bytes hold)
 const HOLLOW_KM = 1.5;
@@ -467,6 +468,7 @@ function analyseTemperatures(K, w, h, bx, by, wrap, vis = null, geo = null) {
     const lat = geo ? geo.north - ((y + 0.5) / h) * (geo.north - geo.south) : 0;
     for (let x = 0; x < w; x++) {
       const k = y * w + x;
+      out[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(0.004, ((bins[k] < 0 ? 273 : K[k]) - TOP_K[0]) / (TOP_K[1] - TOP_K[0])))); // (clear sky's too: it's blended with its neighbours')
       if (bins[k] < 0) continue; // (no satellite sees there: the poles, or past the disc's edge)
       const i = k * 4;
       out[i + 2] = 255;
@@ -486,7 +488,6 @@ function analyseTemperatures(K, w, h, bx, by, wrap, vis = null, geo = null) {
       if (cover <= 0) continue;
       out[i] = Math.round(cover * 255);
       out[i + 1] = Math.round((top / MAX_TOP_KM) * 255);
-      out[i + 3] = 255;
     }
   }
   return out;

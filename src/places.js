@@ -4,7 +4,7 @@ import { BUILDINGS } from './sources.js';
 import { EARTH_ORDER } from './earthDepth.js';
 import { Storms } from './storms.js';
 import { inApe, onApe } from './apeMode.js';
-import { bendSprite, inWindow, overlay } from './wideView.js';
+import { bendSprite, inWindow, isWide, overlay } from './wideView.js';
 
 // Layers → Location Markers: the names of places (countries, cities, towns,
 // villages…), peaks (with their heights) and waters on the ground, from
@@ -118,8 +118,8 @@ export function measureMarker(l) {
   return { style, text, font, flag, flagFont, flagW, markW, pad, w0, h0, k, w: w0 * k, h: h0 * k, anchorX: (style.mark ? pad + 4 : w0 / 2) * k };
 }
 
-/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf). */
-export function makeMarker(l) {
+/** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf); `lit`: its text in this colour (labelAim.js). */
+export function makeMarker(l, lit = null) {
   const { style, text, font, flag, flagFont, flagW, markW, pad, w0: w, h0: h, k } = measureMarker(l);
   const canvas = new OffscreenCanvas(Math.ceil(w * DPR * k), Math.ceil(h * DPR * k));
   const ctx = canvas.getContext('2d');
@@ -187,7 +187,7 @@ export function makeMarker(l) {
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
   ctx.lineWidth = 3;
   ctx.strokeText(text, tx, cy);
-  ctx.fillStyle = style.color;
+  ctx.fillStyle = lit ?? style.color;
   ctx.fillText(text, tx, cy);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -201,8 +201,49 @@ export function makeMarker(l) {
   sprite.raycast = () => {};
   sprite.frustumCulled = false; // (laid out in view; a bent view sees past the camera's own: wideView.js)
   material.onBeforeCompile = bendSprite;
-  return { sprite, w: w * k, h: h * k, anchorX: (style.mark ? mx : w / 2) * k, drawnAt: k };
+  return { sprite, w: w * k, h: h * k, anchorX: (style.mark ? mx : w / 2) * k, drawnAt: k, drawn: l };
 }
+
+const _eye = new THREE.Vector3();
+const _ahead = new THREE.Vector3();
+const _side = new THREE.Vector3();
+const _hit = new THREE.Vector3();
+/**
+ * The one of markers `shown` world ray `ray` is on, or null: as last drawn in `group` for `camera`, `perPx` rad a pixel,
+ * the view `height` px high; `at(m)`: its place, in the group's frame.
+ */
+export function markerUnder(shown, ray, { group, camera, perPx, height, at }) {
+  if (!camera) return null;
+  const within = (m, x, y) => x > -GAP_PX && x < m.w + GAP_PX && Math.abs(y) < m.h / 2 + GAP_PX;
+  if (isWide()) {
+    // (a bent view: on the screen, where they're laid out)
+    if (!inWindow(_world.copy(ray.origin).addScaledVector(ray.direction, 1e5), camera, _ndc)) return null;
+    const px = (_ndc.x * height * camera.aspect) / 2;
+    const py = (_ndc.y * height) / 2;
+    return shown.find((m) => m.sprite && inWindow(_world.copy(at(m)).applyMatrix4(group.matrixWorld), camera, _ndc) && within(m, px - (_ndc.x * height * camera.aspect) / 2 + m.anchorX, py - (_ndc.y * height) / 2)) ?? null;
+  }
+  _eye.setFromMatrixPosition(camera.matrixWorld);
+  _ahead.setFromMatrixColumn(camera.matrixWorld, 2).negate();
+  const facing = ray.direction.dot(_ahead);
+  if (facing < 0.1) return null;
+  for (const m of shown) {
+    if (!m.sprite) continue;
+    // (where the ray meets the sheet it's drawn on, square to the view)
+    _world.copy(at(m)).applyMatrix4(group.matrixWorld);
+    const depth = _hit.copy(_world).sub(_eye).dot(_ahead);
+    if (depth <= 0) continue;
+    const t = _hit.copy(_world).sub(ray.origin).dot(_ahead) / facing;
+    if (t <= 0) continue;
+    _hit.copy(ray.origin).addScaledVector(ray.direction, t).sub(_world);
+    const px = perPx * depth;
+    if (within(m, _hit.dot(_side.setFromMatrixColumn(camera.matrixWorld, 0)) / px + m.anchorX, _hit.dot(_side.setFromMatrixColumn(camera.matrixWorld, 1)) / px)) return m;
+  }
+  return null;
+}
+
+// how wide a kind of place is, about (km): how near a click on its name flies
+const WIDE_KM = { continent: 5000, ocean: 4000, country: 1200, sea: 1000, storm: 1200, state: 400, province: 250, city: 30, island: 40, bay: 30, strait: 30, lake: 25, peak: 12, volcano: 12, lagoon: 10, town: 8, suburb: 4, village: 3, quarter: 2 };
+const PLACE_KM = 1.5; // (the rest)
 
 const _p = [0, 0, 0];
 const _world = new THREE.Vector3();
@@ -361,8 +402,15 @@ export class Places {
     // the size on screen kept, whatever the Earth's scale: px over px per radian (the sprite's size at a distance of 1), undone of the Earth's scale
     const scale = this.group.matrixWorld.getMaxScaleOnAxis() || 1;
     this.fader.dim = smallGlobe(WGS84_A, v);
+    this.seen = { group: this.group, camera, perPx: 1 / v.pixelsPerRadian, height: viewport.height, at: (m) => m.ecef };
     this.fader.step(this.shown, (m) => m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1));
     if (this.frame % 60 === 0) this.housekeep();
+  }
+
+  /** The place whose name world ray `ray` is on: { lat, lon (rad), km, marker }, or null. */
+  at(ray) {
+    const m = this.seen && this.fader.dim > 0.3 ? markerUnder(this.shown, ray, this.seen) : null;
+    return m && { lat: m.label.lat, lon: m.label.lon, km: WIDE_KM[m.label.kind === 'storm' ? 'storm' : m.label.cls] ?? PLACE_KM, marker: m };
   }
 
   tileAt(z, x, y) {
@@ -385,7 +433,7 @@ export class Places {
         tile.jobId = null;
         tile.labels = labels;
         tile.state = 'ready';
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
+        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
       },
       (e) => {
         this.inflight--;

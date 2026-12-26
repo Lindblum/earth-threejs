@@ -1,9 +1,10 @@
 // Options menu model shared by the windowed panel (DOM) and the XR panel
-// (drawn on a canvas): five groups, Location, Map, Controls, Display and Accessibility, each
+// (drawn on a canvas): six groups, Location, Layers, Controls, Display, Accessibility and About, each
 // opening a list of setting buttons beneath it, each "Name: Value". A
 // dropdown opens a list of choices beneath it (a chevron on its right); a
 // slider sets a value along its track; the rest toggle when pressed.
 
+import { ABOUT_LINKS, LINK_PREFIX, aboutRows } from './about.js';
 import { XR_RESOLUTION } from './xrResolution.js';
 import { SOLAR_MOTIONS } from './solar.js';
 import { IMAGERY, IMAGERY_IDS, SKY_MAPS, WORLD_MAPS, worldMap } from './sources.js';
@@ -152,6 +153,8 @@ export const SEARCH_SUBMIT = 'search:submit';
 
 /** Layers → Detail: how fine the tiles are drawn (a texel at most 1.5 px at 100%); less is faster. */
 export const DETAIL = Object.freeze({ min: 0.25, max: 2, step: 0.25, default: 1 });
+/** Layers → Temperature Saturation: how much of the temperature's colour the wind and the clouds show, none (grey wind, white clouds) to all. */
+export const TEMPERATURE_SATURATION = Object.freeze({ min: 0, max: 1, step: 0.05, default: 0.45 });
 /** Layers → Tile Memory: how many tiles are kept loaded at most. */
 export const TILE_MEMORY = Object.freeze({ min: 150, max: 1200, step: 50, default: 450 });
 
@@ -244,7 +247,8 @@ export function focusables(panel) {
         item.row.forEach((half, x) => !half.disabled && out.push({ id: half.id, parent, row, x }));
         continue;
       }
-      if (item.disabled || item.well) continue; // (a well's for reading, not pressing)
+      if (item.well) for (const href of Object.values(item.links ?? {})) out.push({ id: `${LINK_PREFIX}${href}`, parent, row: ++row, x: 0 });
+      if (item.disabled || item.well) continue; // (a well's for reading, not pressing, but for its links)
       out.push({ id: item.id, parent, row: ++row, x: 0, slider: item.slider });
       if (item.dropdown?.open) {
         const cols = item.dropdown.wide ? 1 : 2; // (as XRMenuPanel.jsx lays them out)
@@ -275,28 +279,7 @@ export function openLevel(panel) {
   return within(panel.items);
 }
 
-/**
- * Where a step goes ('up' | 'down' | 'left' | 'right') from cell `at` of `cells` (top to bottom as drawn, each { row,
- * x }), as over a grid: up / down to the next row, the control there nearest across (round from the bottom to the top,
- * and back); left / right along the row, stopping at its ends. Returns the cell's index.
- */
-export function stepCell(cells, at, action) {
-  const n = cells.length;
-  const from = cells[at];
-  const nearest = (list) => list.reduce((best, i) => (best < 0 || Math.abs(cells[i].x - from.x) < Math.abs(cells[best].x - from.x) ? i : best), -1);
-  const inRow = (row) => cells.flatMap((c, i) => (c.row === row ? [i] : []));
-  if (action === 'left' || action === 'right') {
-    const side = action === 'left' ? -1 : 1;
-    const to = nearest(inRow(from.row).filter((i) => (cells[i].x - from.x) * side > 0));
-    return to < 0 ? at : to;
-  }
-  const by = action === 'up' ? -1 : 1;
-  for (let k = 1; k < n; k++) {
-    const { row } = cells[(at + by * k + n * k) % n];
-    if (row !== from.row) return nearest(inRow(row));
-  }
-  return at;
-}
+export { stepCell } from './stepCell.js'; // (threejs-ui's)
 
 /** Every setting in `items`, the ones inside groups (and side by side in a row) included. */
 export function settingItems(items) {
@@ -311,7 +294,7 @@ export function pickedChoice(items, pickId) {
 }
 
 /**
- * Items: the groups Location, Layers, Controls, Display and Accessibility, { id, label, icon, group: { open, items } },
+ * Items: the groups Location, Layers, Controls, Display, Accessibility and About, { id, label, icon, group: { open, items } },
  * which, when open (in `state.groups`), list their settings beneath, indented like
  * a dropdown's choices. Settings: { id, label ("Name: Value", see splitLabel),
  * icon, disabled?, title?, dropdown?, slider? }. `slider`: { min, max, step, value }. `dropdown`: { open, options: [{ id,
@@ -349,18 +332,23 @@ export function menuItems(state, env) {
       : state.body && state.body !== 'earth'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Layers', 'layers', ['worldImagery', 'skyMap', 'terrain', 'locationMarkers', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Layers', 'layers', ['worldImagery', 'skyMap', 'terrain', 'lighting', 'locationMarkers', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
         ]
       : [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
-          group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'nightLights', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'temperatureSaturation', 'lighting', 'nightLights', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
-    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'scaleMode', 'stats', 'tileStatus', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'scaleMode', 'tileStatus', 'vsync', 'xrResolution']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
-    // at the foot: the stats (Display → Stats), read-only, in a well
-    ...(state.infoWell?.length ? [{ id: 'infoWell', well: state.infoWell }] : []),
-    // and last, who to credit for what's showing (sources.js credits), read-only, in a well of its own
+    {
+      // (read-only; its text can be selected, to copy the version)
+      id: 'about',
+      label: 'About',
+      icon: 'about',
+      group: { open: state.groups.includes('about'), items: [{ id: 'about:well', well: aboutRows(MENU_TITLE), links: env.inXR ? undefined : ABOUT_LINKS, selectable: true }] },
+    },
+    // at the foot, who to credit for what's showing (sources.js credits), read-only, in a well
     ...(state.creditsWell?.length ? [{ id: 'creditsWell', well: state.creditsWell }] : []),
   ];
 }
@@ -532,7 +520,7 @@ function settingsById(state, env) {
       id: 'world',
       label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
       icon: 'world',
-      dropdown: dropdown(state, 'world', [...[...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : 'world' })), ...(state.body === 'sky' ? [{ value: 'sunStar', label: 'Sun as a Star', icon: 'stars3dOn', title: "The Sun, in the sky's middle, as a star among the 3D Stars" }] : [])], state.body ?? 'earth'),
+      dropdown: dropdown(state, 'world', [...[...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : 'world' })), ...(state.body === 'sky' ? [{ value: 'sunStar', label: 'Sun as a Star', icon: 'stars3dOn', title: "The Sun, in the sky's middle, as a star among the Milky Way Stars" }] : [])], state.body ?? 'earth'),
       title: 'Fly to another world, over the side of it facing you: the Sun, as it is now, the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or Space, to go in among the stars, and the Sun in its middle. A click on a world in the sky flies there too, or on a constellation’s name, to it',
     },
     {
@@ -592,10 +580,25 @@ function settingsById(state, env) {
         "The wind as it blows now (NOAA's GFS forecast for this hour), as see-through air with waves flowing through it with the wind, more opaque as it's stronger, coloured by its temperature (light blue cold, grey mild, orange warm): Surface, the wind 10 m up, on the ground; All Heights, that and a layer of air at each height up to about 12 km (the pressure levels to 200 hPa, the jet streams), each with its own wind",
     },
     {
+      id: 'temperatureSaturation',
+      label: `Temperature Saturation: ${percent(state.temperatureSaturation)}`,
+      icon: 'temperature',
+      slider: { ...TEMPERATURE_SATURATION, value: state.temperatureSaturation },
+      disabled: state.clouds === 'off' && state.wind === 'off',
+      title: state.clouds === 'off' && state.wind === 'off' ? 'Needs Clouds or Wind' : "How strongly the wind and the clouds are coloured by temperature (light blue cold, grey or white mild, orange warm): the wind's by the air's, the clouds' by their tops', as the satellites measure them",
+    },
+    {
+      id: 'lighting',
+      label: `Lighting: ${state.lighting === 'overhead' ? 'Overhead' : 'Sun'}`,
+      icon: state.lighting === 'overhead' ? 'lightingOverhead' : 'sun',
+      title: 'Sun: day and night as they are now. Overhead: every place lit from straight above, so all of the world is in daylight',
+    },
+    {
       id: 'nightLights',
       label: `Night Lights: ${state.nightLights ? 'On' : 'Off'}`,
       icon: state.nightLights ? 'nightLightsOn' : 'nightLightsOff',
-      title: "Cities' lights glowing on the night side, over any imagery (NASA's Black Marble 2016)",
+      disabled: state.lighting === 'overhead',
+      title: state.lighting === 'overhead' ? 'Needs Lighting: Sun (Overhead has no night)' : "Cities' lights glowing on the night side, over any imagery (NASA's Black Marble 2016)",
     },
     {
       id: 'skyMap',
@@ -606,7 +609,7 @@ function settingsById(state, env) {
     },
     {
       id: 'stars3d',
-      label: `3D Stars: ${state.stars3d ? 'On' : 'Off'}`,
+      label: `Milky Way Stars: ${state.stars3d ? 'On' : 'Off'}`,
       icon: state.stars3d ? 'stars3dOn' : 'stars3dOff',
       title: "The Milky Way's stars where they really are: from the middle, zoom out to leave the Sun behind and go among them, the sky fading as you do. Drag to go round the Sun, or click a star's name to fly to it",
     },
@@ -626,23 +629,23 @@ function settingsById(state, env) {
     },
     {
       id: 'galaxyModel',
-      label: `Galaxy Model: ${state.galaxyModel ? 'On' : 'Off'}`,
+      label: `Milky Way Model: ${state.galaxyModel ? 'On' : 'Off'}`,
       icon: state.galaxyModel ? 'galaxyOn' : 'galaxyOff',
       disabled: !state.stars3d,
-      title: state.stars3d ? 'The whole Milky Way as a soft glow, coming in as the Sky Map fades on leaving the Sun: a model, from the measured arms, bar and disc, for what no survey has star by star (its far side is a guess)' : 'Needs 3D Stars',
+      title: state.stars3d ? 'The whole Milky Way as a soft glow, coming in as the Sky Map fades on leaving the Sun: a model, from the measured arms, bar and disc, for what no survey has star by star (its far side is a guess)' : 'Needs Milky Way Stars',
     },
     {
       id: 'galaxies',
       label: `Galaxies: ${state.galaxies ? 'On' : 'Off'}`,
       icon: state.galaxies ? 'galaxiesOn' : 'galaxiesOff',
       disabled: !state.stars3d,
-      title: state.stars3d ? 'The galaxies round the Milky Way where they really are: zoom out past its edge to go among them, or click a name to fly there; further out, the cosmic web: 300,000 of them in threads and clusters round great voids, drawn brighter where they are crowded, its superclusters, voids and clusters named' : 'Needs 3D Stars',
+      title: state.stars3d ? 'The galaxies round the Milky Way where they really are: zoom out past its edge to go among them, or click a name to fly there; further out, the cosmic web: up to 1.5 million of them in threads and clusters round great voids, drawn brighter where they are crowded, its superclusters, voids and clusters named' : 'Needs Milky Way Stars',
     },
     {
       id: 'constellations',
       label: `Constellations: ${state.constellations ? 'On' : 'Off'}`,
       icon: state.constellations ? 'constellationsOn' : 'constellationsOff',
-      title: "The constellations' figures and names, over the stars where they are now (with the Skybox background); out among the 3D Stars, their lines go from star to star where they really are",
+      title: "The constellations' figures and names, over the stars where they are now (with the Skybox background); out among the Milky Way Stars, their lines go from star to star where they really are",
     },
     {
       id: 'minimap',
@@ -705,12 +708,6 @@ function settingsById(state, env) {
         state.view,
       ),
       title: xrMissing && !env.checking ? "WebXR isn't available here. Open the page in a headset browser over HTTPS for XR." : undefined,
-    },
-    {
-      id: 'stats',
-      label: `Stats: ${state.stats ? 'On' : 'Off'}`,
-      icon: state.stats ? 'statsOn' : 'statsOff',
-      title: 'Frame rate and tiles drawn, loaded and loading, under the title',
     },
     {
       id: 'tileStatus',
@@ -785,7 +782,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, stats: flag, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {

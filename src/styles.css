@@ -31,10 +31,9 @@ html, body, #root {
 
 canvas { display: block; touch-action: none; }
 
-/* a menu with the controls' focus (the gamepad stepping through Options): the rest of the window dimmed
-   25%, beneath the panels (it comes before them in the page), as in physics-sandbox-threejs */
-.menu-dim { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.25); pointer-events: none; display: none; }
-.menu-dim.on { display: block; }
+/* Options open: everything but the panels dimmed 25%, the Header Label too (as high, and after it in the page),
+   beneath the panels (3), as in archery-threejs */
+.menu-dim { position: fixed; inset: 0; z-index: 2; background: rgba(0, 0, 0, 0.25); pointer-events: none; }
 
 /* the Header Label (threejs-ui README → Header Label): the mode icons, then the Coordinate, at the top in the middle,
    as tall as the closed panels beside it (physics-sandbox-threejs's) */
@@ -87,8 +86,11 @@ canvas { display: block; touch-action: none; }
   font: inherit;
   line-height: 1;
   color: inherit;
+  background: none; /* plain text, as the rest of the label; lit when pointed at */
+  border: 0;
   border-radius: 5px;
 }
+.header-scale button:hover { background: rgba(90, 160, 255, 0.3); }
 .sbs-eye > .header-label { pointer-events: none; }
 /* on a narrow screen (a phone, upright): beside the gear, small enough to fit there */
 @media (max-width: 520px) {
@@ -110,7 +112,7 @@ canvas { display: block; touch-action: none; }
   }
 }
 
-/* Options, and the View panel beneath it, in the top-left corner */
+/* Options, the View panel beneath it, then Performance, in the top-left corner */
 .hud-stack {
   position: fixed;
   z-index: 3; /* in front of the Header Label (2), where a wide panel reaches it */
@@ -231,7 +233,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
 .menu-sizer .menu-options { contain: none; }
 .menu-sizer .menu-option { border: 1px solid transparent; }
 
-/* A well (Location's: where you are; the one at Options' foot: the stats), read-only (darkened and framed, as grid-game-threejs's Debug → Performance); names dimmed, values beside them, wrapping */
+/* A well (Location's: where you are; the Performance panel's; the credits at Options' foot), read-only (darkened and framed, as grid-game-threejs's Debug → Performance); names dimmed, values beside them, wrapping */
 .menu-well {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -245,11 +247,19 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   font-size: calc(13px * var(--text-scale));
   line-height: 1.4;
 }
+/* (About's: to copy the version) */
+.menu-well.selectable { user-select: text; cursor: text; }
+.menu-well a { color: #8fbcff; border-radius: 3px; text-underline-offset: 2px; }
+.menu-well a:hover { color: #fff; }
+.menu-well a:focus-visible { outline: 2px solid #5aa0ff; outline-offset: 2px; }
 .menu-well .well-name { color: var(--muted); font-weight: 600; }
 .menu-well .well-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-/* A progress bar in a well (Stats: the tiles loading), both columns wide, centred in a row's height */
-.menu-well .well-bar { grid-column: 1 / -1; align-self: center; height: calc(6px * var(--text-scale)); margin: calc(4px * var(--text-scale)) 0; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-.menu-well .well-bar > span { display: block; height: 100%; border-radius: inherit; background: rgba(232, 236, 242, 0.75); transition: width 0.3s ease-out; }
+/* a bar in a well (the Performance panel's), at its right: a slider's track, filled to its share; slides between updates */
+.menu-well .well-value.metered { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-pad-x); }
+.menu-well .well-value.warn { color: #ff8a8a; }
+.menu-meter { flex: 0 1 auto; width: calc(120px * var(--text-scale)); height: calc(8px * var(--text-scale)); border-radius: 999px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.menu-meter > span { display: block; height: 100%; border-radius: inherit; background: #5aa0ff; transition: width 0.5s linear, background-color 0.3s; }
+.well-value.warn .menu-meter > span { background: #ff5a5a; }
 /* Location → Search: a text field in a field's row */
 .menu-search { cursor: text; }
 .menu-search input {
@@ -353,6 +363,8 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   min-height: 0;
   max-height: var(--hud-height, none);
 }
+/* the Performance panel: kept whole for a glance, Options giving way (on a short screen, both) */
+@media (min-height: 500px) { .hud[data-panel='performance'] { flex-shrink: 0; } }
 
 /* the bottom-right corner, dragged to resize: three diagonal ridges across it,
    as in grid-game-threejs (and on the XR panels) */
@@ -425,5 +437,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
 .menu-btn:has(input:focus-visible) { background: rgba(90, 160, 255, 0.42); border-color: rgba(90, 160, 255, 0.9); outline: 2px solid #5aa0ff; outline-offset: -2px; }
 
 /* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
-.controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; } /* (wider, its text would outgrow the menu's) */
+/* Controls' drawing: in a well, as every read-only panel, indented as the settings above it */
+.controls-guide { padding: var(--ui-pad-x); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: var(--ui-radius); background: rgba(0, 0, 0, 0.22); }
+.controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto; } /* (wider, its text would outgrow the menu's) */
 

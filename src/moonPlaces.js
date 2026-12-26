@@ -3,7 +3,7 @@ import { BODIES, SKY, WORLDS } from './bodies.js';
 import { cosmicPlaces, lightYears } from './cosmicNames.js';
 import { nearGalaxies } from './galaxyCloud.js';
 import { distanceFor, skyNamesToSearch } from './skyMarkers.js';
-import { MarkerFader, makeMarker, measureMarker, outgrown, smallGlobe } from './places.js';
+import { MarkerFader, makeMarker, markerUnder, measureMarker, outgrown, smallGlobe } from './places.js';
 import { inWindow, overlay } from './wideView.js';
 
 // Layers → Location Markers, at the Moon or another world (bodies.js): the IAU's
@@ -50,7 +50,7 @@ const KINDS = {
   AA: 'crater', SF: 'crater', ME: 'mare', OC: 'ocean', LC: 'lake', SI: 'bay', PA: 'marsh', MO: 'mountain', RI: 'rille', DO: 'ridge', CA: 'crater chain', VA: 'valley', RU: 'scarp', PR: 'cape', PL: 'plain', AL: 'albedo feature', ST: 'landing site', LF: 'Apollo-named feature',
   CR: 'corona', PE: 'patera', TH: 'tholus', CM: 'chasma', FL: 'lava flow', SU: 'grooves', LI: 'linea', TE: 'tessera', MN: 'mesa', PM: 'plateau', RE: 'region', FA: 'bright spot', CH: 'chaos', CO: 'hill', CB: 'hollow', TA: 'highland', ER: 'eruptive centre', SC: 'scarp', LA: 'landslide', FR: 'pancake dome', UN: 'dunes', LB: 'labyrinth', MA: 'dark spot', LN: 'tongue', SE: 'sinuous ridge', FE: 'cycloid ridge', LG: 'ringed feature', VS: 'lowland', FO: 'trough',
 };
-/** What's out among the 3D Stars and beyond (Layers → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, then the galaxies, `km` putting them after the Sky's own. */
+/** What's out among the Milky Way Stars and beyond (Layers → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, then the galaxies, `km` putting them after the Sky's own. */
 async function farNames() {
   const [far, near] = await Promise.all([cosmicPlaces(), nearGalaxies()]);
   const row = (g, code, km) => [g.name, 0, 0, km, code, 0, g.others, `${lightYears(g.ly.length())} away`, Object.assign(g.ly.clone(), { view: g.view ?? g.ly.view, whole: g.ly.whole })];
@@ -96,6 +96,7 @@ export async function searchWorlds(query, limit = 6, home = 'moon', out = false)
 }
 const MIN_ANGLE = 0.035; // rad: a feature named once its diameter over its distance is this much
 const LANDING_KM = 400; // landing sites (Statio …) count as this wide
+const LANDED_KM = 10; // ...but flown to as near as something this wide
 const LETTERED_SHARE = 0.6; // lettered craters ("Copernicus A") count as this share of their size (the named ones first)
 const LAYOUT_EVERY = 6;
 const MAX_SHOWN = 80;
@@ -170,8 +171,17 @@ export class MoonPlaces {
     if (this.frame % LAYOUT_EVERY === 1) this.layout(v, camera, viewport, heightAt);
     const scale = this.group.matrixWorld.getMaxScaleOnAxis() || 1;
     this.fader.dim = smallGlobe(this.body.radius, v);
+    this.seen = { group: this.group, camera, perPx: 1 / v.pixelsPerRadian, height: viewport.height, at: (f) => f.ecef };
     this.fader.step(this.shown, (m) => m.sprite.scale.set(m.w / v.pixelsPerRadian / scale, m.h / v.pixelsPerRadian / scale, 1));
     if (this.frame % 60 === 0) this.housekeep();
+  }
+
+  /** The feature whose name world ray `ray` is on: { lat, lon (rad), km, marker }, or null. */
+  at(ray) {
+    const f = this.seen && this.fader.dim > 0.3 ? markerUnder(this.shown, ray, this.seen) : null;
+    if (!f) return null;
+    const geo = f.aloft ? this.body.toGeodetic(f.ecef.x, f.ecef.y, f.ecef.z) : f; // (a prominence: the ground beneath it)
+    return { lat: geo.lat, lon: geo.lon, km: f.km || LANDED_KM, marker: f };
   }
 
   layout(v, camera, viewport, heightAt) {

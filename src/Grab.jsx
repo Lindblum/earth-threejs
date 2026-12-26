@@ -3,10 +3,9 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { pulse, readControllers } from './grip.js';
 import { focusables, openLevel, parseSlide, slideEndId, slideId, stepCell } from './menu.js';
-import { bodyUnderRay, flightOnMap, flightTo } from './flight.js';
+import { flightToHit, flyable, lightNames } from './labelAim.js';
+import { playTick } from './sound.js';
 import { SKY } from './bodies.js';
-import { skyNameAt } from './constellations.js';
-import { START_PITCH } from './EarthPose.js';
 
 // Touch controllers in XR: getting about the world, and the XR panels (as in
 // grid-game-threejs and physics-sandbox-threejs).
@@ -53,7 +52,7 @@ import { START_PITCH } from './EarthPose.js';
 // trigger, pressed and let go, flies you over the place there.
 //
 // Without controllers (gaze, phones) the menu stands at `home` instead, the
-// minimap to its left, and the View panel hides.
+// minimap to its left, and the View and Performance panels hide.
 
 const HANDS = ['left', 'right'];
 const otherHand = (hand) => (hand === 'left' ? 'right' : 'left');
@@ -66,12 +65,12 @@ export const PROBE_MENU_COLOR = '#3a8dde'; // a probe whose stick works the pane
 const PULSE = { grab: [0.6, 50], detach: [0.4, 30], dock: [0.9, 80], zone: [0.25, 20] }; // [strength, ms]
 
 /** Docked on one controller, the panels stand stacked upward in this order (the first nearest it). */
-const DOCK_STACK = ['view', 'menu'];
+const DOCK_STACK = ['view', 'performance', 'menu'];
 /** The Header Label's plaque (Scene.jsx): `at(raycaster)`, whether a ray's on its scale, which the trigger presses. */
 export const headerPlaque = { at: null };
 const MINIMAP = 'minimap'; // (docked beside the stack, on its left, level with its foot)
 /** Where each panel docks at first. */
-const FIRST_DOCK = { menu: 'left', view: 'left', [MINIMAP]: 'left' };
+const FIRST_DOCK = { menu: 'left', view: 'left', performance: 'left', [MINIMAP]: 'left' };
 const dockPose = (mirror) => ({
   anchor: new THREE.Vector3(-0.01 * mirror, 0.06, 0.02),
   turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(-45), 0, THREE.MathUtils.degToRad(5 * mirror), 'YXZ')),
@@ -96,6 +95,7 @@ const ROLL_RATE = Math.PI; // radians per second at full tilt
 const MOVE_SPEED = 1.5; // world m/s at full tilt, standing on the ground...
 const MOVE_PER_HEIGHT = 1; // ...and this many times your height over it a second, higher up
 const TURN_SPEED = 1.5; // rad/s at full tilt
+const ROUND_SPEED = 0.6; // rad/s: moving takes you round the world no faster, however far off
 const BOOST = 8; // a trigger pulled all the way: moving this many times faster
 const MIN_SPAN = 0.02; // m: hands nearer than this don't scale
 const MENU_SCROLL_SPEED = 1400; // canvas px a second at full tilt: a pointing controller's stick scrolling the panel
@@ -497,7 +497,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       }
     }
     // a trigger pressed and let go (within PRESS_S), its ray on another world in the sky (flight.js bodyUnderRay), not on a panel: flown there
-    // (or on a name in the sky, with no ground in front of it)
+    // (or on a place's name, or one in the sky with no ground in front of it)
     // (or on a place on the minimap)
     const flightAt = (ray, onMap) => {
       if (onMap) {
@@ -507,11 +507,10 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       raycaster.ray.copy(ray);
       raycaster.far = Infinity;
       if (headerPlaque.at?.(raycaster)) return null;
-      const body = bodyUnderRay(pose, ray);
-      if (body) return body;
-      const stars = (pose.body === SKY || !globeRef?.current?.ground(pose).raycast(ray, pose)) && skyNameAt(ray);
-      return stars ? { target: SKY, ...stars } : null;
+      return flyable(pose, ray, globeRef?.current?.ground(pose));
     };
+    // (the names pointed at lit: labelAim.js)
+    if (gl.xr.isPresenting) lightNames(HANDS.map((hand) => (controllers[hand] && !pointing[hand] && !busy[hand] && !pose.flight && !onMinimap[hand] ? flightAt(controllers[hand].ray) : null)));
     for (const hand of HANDS) {
       const c = controllers[hand];
       if (!c || pointing[hand] || busy[hand] || pose.flight) {
@@ -524,7 +523,8 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       triggerAt.current[hand] = null;
       const hit = quick && flightAt(c.ray, onMinimap[hand]);
       if (hit) {
-        pose.flight = hit.place ? flightOnMap(pose, hit.place, true, START_PITCH, (lat, lon) => globeRef?.current?.ground(pose).heightAt(lat, lon)) : flightTo(pose, hit.target, hit.lat, hit.lon, true, START_PITCH, hit.distance, hit.star);
+        pose.flight = flightToHit(pose, hit, true, globeRef?.current?.ground(pose));
+        playTick();
         buzz(hand, PULSE.grab);
       }
     }
@@ -550,8 +550,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       const right = _right.setFromMatrixColumn(lc.rayMatrix, 0).setY(0); // (sideways stays level)
       if (right.lengthSq() > 1e-6) right.normalize();
       const move = forward.multiplyScalar(-lc.stick.y * speed).addScaledVector(right, lc.stick.x * speed);
-      pose.rise(move.y);
-      pose.travel(move.setY(0));
+      pose.move(move, ROUND_SPEED * dt, true);
     }
     // the right stick, whichever way it's tilted more (a push a little off straight doesn't do both), as in
     // physics-sandbox-threejs: up and down rise and come down (no lower than the ground lets you, see
@@ -582,7 +581,7 @@ export function useControllers({ globeRef, origin, pose, onScale, panels, probes
       const g = groupOf(key);
       const d = docks.current[key];
       if (!g) continue;
-      if (key === 'view') g.visible = !gaze;
+      if (key === 'view' || key === 'performance') g.visible = !gaze; // (only where a controller can press them)
       if (HANDS.some((hand) => grabs.current[hand]?.key === key) || !d.dock) continue;
       if (gaze) {
         if (key === 'menu') {

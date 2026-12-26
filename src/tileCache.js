@@ -92,7 +92,11 @@ export async function fetchTile(url, signal, { corsless404 = false } = {}) {
 
 /** Forgets every tile kept on this device. */
 export async function clearTileCache() {
-  cachePromise = null;
   missing.clear();
-  if (typeof caches !== 'undefined') await caches.delete(CACHE_NAME);
+  // (emptied, not deleted: the page and its worker have it open, and a deleted cache still open keeps its room, and
+  // whatever's put in it after is lost)
+  const cache = await openCache();
+  if (!cache) return;
+  const keys = await cache.keys();
+  for (let i = 0; i < keys.length; i += 500) await Promise.all(keys.slice(i, i + 500).map((key) => cache.delete(key)));
 }

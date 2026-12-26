@@ -1,4 +1,4 @@
-"""Makes public/data/cosmic-web.bin: Map -> Galaxies at the Sky, far out (src/cosmicWeb.js).
+"""Makes public/data/cosmic-web.bin and cosmic-web-more.bin: Layers -> Galaxies at the Sky, far out (src/cosmicWeb.js).
 
     python scripts/make-cosmic-web.py <NEDLVS_20261216.fits>
 
@@ -14,6 +14,9 @@ The file: NED's Local Volume Sample (NASA/IPAC, public domain; Cook et al. 2023,
 cosmic-web.bin: how many (uint32), then a column each: right ascension (uint16, a turn), declination (int16, a quarter turn either way),
 distance (uint16, Mpc over MOST), light (uint8: its lowest 7 bits, (log(light / 0.03) / log(100)) * 127; the top one: an old, red galaxy).
 In random order, so the first so many are a fair sample.
+
+cosmic-web-more.bin: the same, of all the rest with a measured redshift, for close up. Those in one of the clusters are pulled back with it;
+their `light` goes by how the first file's crowd round them, so the two match.
 """
 import json, re, sys
 import numpy as np
@@ -64,6 +67,9 @@ rest = good & ~even & (bright < -21.5)
 share = np.clip((-21.5 - bright) / 2.5, 0.12, 1)
 share *= (COUNT - even.sum()) / share[rest].sum()
 s = np.where(even | (rest & (rng.random(len(share)) < share)))[0]
+left = good.copy()
+left[s] = False
+more_u, more_r, more_red = u[left], r[left], c['ET_flag'][left] == b'T'
 u, r, bright, red, name = u[s], r[s], bright[s], c['ET_flag'][s] == b'T', c['objname'][s]
 print(good.sum(), 'to choose from;', even.sum(), 'over the whole sky;', len(s), 'in all')
 
@@ -79,6 +85,8 @@ for shell in np.arange(0, 900, 30.0):
     b.append(i[pairs[:, 1]])
 a, b = np.concatenate(a), np.concatenate(b)
 group = connected_components(coo_matrix((np.ones(len(a)), (a, b)), (len(r), len(r))), False)[1]
+measured = r.copy()
+pulls = {} # (group: how its galaxies were moved)
 order, size = np.argsort(group, kind='stable'), np.bincount(group)
 ends = np.cumsum(size)
 found = []
@@ -92,23 +100,53 @@ for k in np.where(size >= 5)[0]:
     virgo = way @ unit(187.7, 12.4) > np.cos(5 * DEG) and mid < 30
     to = 16.5 if virgo else mid
     if deep > wide or virgo:
+        pulls[k] = (mid, min(1, wide / deep), wide, to)
         r[i] = to + np.clip((r[i] - mid) * min(1, wide / deep), -3 * wide, 3 * wide) * to / mid
     found.append((int(size[k]), round(float(to), 1), name[i[np.argmin(bright[i])]].decode().strip()))
 print(len(found), 'clusters and groups, the biggest (galaxies, Mpc, brightest):', sorted(found, reverse=True)[:9])
 
+# the rest: each in a cluster if it's as near one of its galaxies as they are to each other
+moved = more_r.copy()
+for shell in np.arange(0, 900, 30.0):
+    i = np.where((measured >= shell - 12) & (measured < shell + 42))[0]
+    j = np.where((more_r >= shell) & (more_r < shell + 30))[0]
+    if not len(i) or not len(j):
+        continue
+    reach = min(1.6, 0.45 + (shell + 15) / 400)
+    how = lambda way, far: np.column_stack([way * (shell + 15), far * reach / 9])
+    d, n = cKDTree(how(u[i], measured[i])).query(how(more_u[j], more_r[j]), distance_upper_bound=reach)
+    for m, near_to in zip(j[np.isfinite(d)], i[n[np.isfinite(d)]]):
+        if group[near_to] in pulls:
+            mid, squeeze, wide, to = pulls[group[near_to]]
+            moved[m] = to + np.clip((more_r[m] - mid) * squeeze, -3 * wide, 3 * wide) * to / mid
+more_r = moved
+
 p = u * r[:, None]
 tree = cKDTree(p)
-close, far = (tree.query(p, k=k, workers=6)[0][:, -1] for k in (9, 220))
-crowded = np.nan_to_num((9 / close ** 3) / (220 / far ** 3), posinf=1e3)
-light = np.clip((crowded / 3) ** 0.9, 0.03, 3)
 
-mix = rng.permutation(len(r))
-u, r, light, red = u[mix], r[mix], light[mix], red[mix]
-ra, dec = np.arctan2(u[:, 1], u[:, 0]) % (2 * np.pi), np.arcsin(u[:, 2])
-with open('public/data/cosmic-web.bin', 'wb') as out:
-    out.write(np.uint32(len(r)).tobytes())
-    out.write((np.round(ra / (2 * np.pi) * 65536) % 65536).astype('<u2').tobytes())
-    out.write(np.round(dec / (np.pi / 2) * 32767).astype('<i2').tobytes())
-    out.write(np.round(r / MOST * 65535).astype('<u2').tobytes())
-    out.write((np.round(np.log(light / 0.03) / np.log(100) * 127).astype('u1') | (red.astype('u1') << 7)).tobytes())
-    print(out.tell(), 'bytes; furthest', round(float(r.max())), 'Mpc')
+
+def light_at(p):
+    out = []
+    for part in np.array_split(p, len(p) // 100000 + 1):
+        close, far = (tree.query(part, k=[k], workers=6)[0][:, -1] for k in (9, 220))
+        crowded = np.nan_to_num((9 / close ** 3) / (220 / far ** 3), posinf=1e3)
+        out.append(np.clip((crowded / 3) ** 0.9, 0.03, 3))
+    return np.concatenate(out)
+
+
+
+def write(path, u, r, light, red):
+    mix = rng.permutation(len(r))
+    u, r, light, red = u[mix], r[mix], light[mix], red[mix]
+    ra, dec = np.arctan2(u[:, 1], u[:, 0]) % (2 * np.pi), np.arcsin(u[:, 2])
+    with open(path, 'wb') as out:
+        out.write(np.uint32(len(r)).tobytes())
+        out.write((np.round(ra / (2 * np.pi) * 65536) % 65536).astype('<u2').tobytes())
+        out.write(np.round(dec / (np.pi / 2) * 32767).astype('<i2').tobytes())
+        out.write(np.round(r / MOST * 65535).astype('<u2').tobytes())
+        out.write((np.round(np.log(light / 0.03) / np.log(100) * 127).astype('u1') | (red.astype('u1') << 7)).tobytes())
+        print(path, len(r), 'galaxies,', out.tell(), 'bytes; furthest', round(float(r.max())), 'Mpc')
+
+
+write('public/data/cosmic-web.bin', u, r, light_at(p), red)
+write('public/data/cosmic-web-more.bin', more_u, more_r, light_at(more_u * more_r[:, None]), more_red)

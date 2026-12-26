@@ -3,7 +3,7 @@ import { SkyNames } from './constellations.js';
 import { SKY_LY } from './EarthPose.js';
 import { fromRaDec } from './sky.js';
 
-// Layers → 3D Stars, in Space: the Milky Way's stars where they really are, a point each, from public/data/stars-3d.bin
+// Layers → Milky Way Stars, in Space: the Milky Way's stars where they really are, a point each, from public/data/stars-3d.bin
 // (made by scripts/make-star-cloud.py): AT-HYG's near us, a random sample of Gaia's giants out to where it can tell
 // how far they are, and beyond them the Cepheids and the globular clusters. No survey has the whole Galaxy: past
 // its centre there's little but those.
@@ -33,7 +33,7 @@ export const starScale = (pose) => AHEAD / Math.max(pose.orbitDistance, 1e-3);
 const LEAVING = { by: 0.85, from: [3.6, 4.7] };
 // Out of the Galaxy, all of them together are a point, too bright by far: gone by there
 const GONE = [5.3, 6];
-/** How bright they're drawn: less the more of them there are together, and less still over the Galaxy Model (they're mostly those near the Sun, and would drown it). */
+/** How bright they're drawn: less the more of them there are together, and less still over the Milky Way Model (they're mostly those near the Sun, and would drown it). */
 const strengthFrom = (ly, model) => {
   const far = Math.log10(Math.max(1, ly));
   const { smoothstep } = THREE.MathUtils;
@@ -222,7 +222,7 @@ export class StarCloud {
       });
   }
 
-  /** Per frame, the group turned to the stars and stood at the viewer: `pose`; `camera`; `height`, the view's (px); `named`: their names too (Location Markers); `others`: names to keep clear of; `model`: the Galaxy Model shows. */
+  /** Per frame, the group turned to the stars and stood at the viewer: `pose`; `camera`; `height`, the view's (px); `named`: their names too (Location Markers); `others`: names to keep clear of; `model`: the Milky Way Model shows. */
   update(pose, camera, height, dpr, named, others, model) {
     this.load();
     if (!this.points) return;

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MarkerFader, makeMarker, measureMarker, outgrown } from './places.js';
+import { MarkerFader, makeMarker, markerUnder, measureMarker, outgrown } from './places.js';
 import { fromRaDec } from './sky.js';
 import { inWindow, isWide, overlay } from './wideView.js';
 
@@ -114,37 +114,11 @@ export class SkyNames {
     m.sprite = null;
   }
 
-  /** Its name world ray `ray` is on (as skyNameAt), or null. */
+  /** Its name world ray `ray` is on (as skyNameAt, and its `marker`), or null. */
   at(ray) {
-    if (!this.camera) return null;
-    if (isWide()) return this.atBent(ray);
-    const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0);
-    const up = new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1);
-    for (const m of this.shown) {
-      const to = _world.copy(m.at).applyMatrix4(this.group.matrixWorld).sub(ray.origin).normalize();
-      const along = to.dot(ray.direction);
-      if (along < 0.5) continue;
-      const off = _ndc.copy(ray.direction).divideScalar(along).sub(to);
-      const x = off.dot(right) / this.perPx + m.anchorX;
-      if (x < -GAP_PX || x > m.w + GAP_PX || Math.abs(off.dot(up)) / this.perPx > m.h / 2 + GAP_PX) continue;
-      return this.found(m);
-    }
-    return null;
-  }
-
-  /** As `at`, in a bent view (wideView.js): on the screen, where the names are laid out. */
-  atBent(ray) {
-    const { camera, height } = this;
-    if (!inWindow(_world.copy(ray.origin).addScaledVector(ray.direction, 1e5), camera, _ndc)) return null;
-    const px = (_ndc.x * height * camera.aspect) / 2;
-    const py = (_ndc.y * height) / 2;
-    for (const m of this.shown) {
-      if (!inWindow(_world.copy(m.at).applyMatrix4(this.group.matrixWorld), camera, _ndc)) continue;
-      const x = px - (_ndc.x * height * camera.aspect) / 2 + m.anchorX;
-      if (x < -GAP_PX || x > m.w + GAP_PX || Math.abs(py - (_ndc.y * height) / 2) > m.h / 2 + GAP_PX) continue;
-      return this.found(m);
-    }
-    return null;
+    const m = markerUnder(this.shown, ray, { group: this.group, camera: this.camera, perPx: this.perPx, height: this.height, at: (n) => n.at });
+    const found = m && this.found(m);
+    return found ? { ...found, marker: m } : null;
   }
 
   found(m) {

@@ -11,7 +11,7 @@ Tap twice: dock / undock
 Tap 3 times: menus here`;
 const TRIGGER = `Point and press a menu
 Pull while moving: faster
-At a world in the sky, or a place on the\nminimap, pressed and let go: fly there`;
+At a place's name, a world in the sky, or\nthe minimap, pressed and let go: fly there`;
 export const XR_CONTROLS = {
   left: {
     'xr-standard-trigger': TRIGGER,
@@ -42,7 +42,7 @@ Holding a menu: push / pull, roll`,
 export const CONTROLS = {
   mk: {
     mouse: {
-      left: 'Drag: move over the Earth\n(on the sky: turn the view;\non the minimap: spin the world)\nClick a world in the sky:\nfly there\nClick the minimap: fly to that place\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
+      left: 'Drag: move over the Earth\n(on the sky: turn the view;\non the minimap: spin the world)\nClick a place\'s name, or a world\nin the sky: fly there\nClick the minimap: fly to that place\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
       middle: 'Drag: move over the Earth\n(on the sky: turn the view)',
       right: 'Drag: look round, on the spot\nShift + drag: spin the world\nround its centre',
       wheel: 'Scale, about the mouse',
@@ -53,6 +53,7 @@ export const CONTROLS = {
       { keys: ['Q', '/', 'E'], action: 'Turn' },
       { keys: ['R', '/', 'F'], action: 'Scale up / down' },
       { keys: ['Enter', '/', 'Esc'], action: 'Options' },
+      { keys: ['T'], action: 'Tile Status on / off' },
       { keys: ['W', 'S', '/', '↑', '↓'], action: 'Mouse over a menu: step through it' },
       { keys: ['A', 'D', '/', '←', '→'], action: 'Mouse over a menu: set a slider' },
       { keys: ['Enter', '/', 'Space'], action: 'Mouse over a menu: press' },
@@ -60,7 +61,7 @@ export const CONTROLS = {
     ],
   },
   touch: {
-    tap: "Tap a world in the sky, or a place on the minimap: fly there\nTile Status on, a tile: its finer tiles asked for again",
+    tap: "Tap a place's name, a world in the sky, or a place on the minimap: fly there\nTile Status on, a tile: its finer tiles asked for again",
     drag: 'Drag: move over the world, or spin it from space\n(on the minimap: spin the world)',
     pinch: 'Pinch: scale, about the fingers',
     twist: 'Twist: turn',
@@ -80,7 +81,7 @@ export const CONTROLS = {
     dpad: `↑ / ↓: rise / sink
 In Options: step;
 ← / →: set a slider`,
-    A: 'In Options: press',
+    A: 'Fly to the name in the middle\nof the view (lit blue)\nIn Options: press',
     B: 'In Options: back a level / close', // (Circle on a PlayStation pad)
   },
   xr: XR_CONTROLS,

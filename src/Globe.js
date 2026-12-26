@@ -309,7 +309,7 @@ export class Globe {
   }
 
   /**
-   * Display → Stats, a row per kind of tile that has any: [{ name, drawn, ready, loading, deepest?, extra? }].
+   * Performance, a row per kind of tile that has any: [{ name, drawn, ready, loading, deepest?, extra? }].
    * The Earth's ground, the Moon's (moonGlobe.js), the buildings' and the location markers'.
    */
   tileStats() {
@@ -339,7 +339,7 @@ export class Globe {
     return rows.filter((r) => r.name === here || r.drawn || r.ready || r.loading);
   }
 
-  /** Loads finished so far, every kind of tile (each kind's own count; one let go and made again starts at 0): Stats' progress bar. */
+  /** Loads finished so far, every kind of tile (each kind's own count; one let go and made again starts at 0): Performance's progress bar. */
   loadsDoneAll() {
     let worlds = skyStats.loadsDone;
     for (const w of this.worlds?.values() ?? []) if (w.stats !== skyStats) worlds += w.loadsDone ?? 0;
@@ -845,7 +845,7 @@ export class Globe {
         node.jobId = null;
         node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? -1, ground };
         node.state = 'pending';
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
+        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
         this.pending.push(node);
       },
       (e) => {

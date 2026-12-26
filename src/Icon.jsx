@@ -23,7 +23,7 @@ import mountains from 'lineicons/assets/svgs/regular/mountains-2.svg?raw';
 import buildings from 'lineicons/assets/svgs/regular/buildings-1.svg?raw';
 import ruler from 'lineicons/assets/svgs/regular/ruler-1.svg?raw';
 import database from 'lineicons/assets/svgs/regular/database-2.svg?raw';
-import barChart from 'lineicons/assets/svgs/regular/bar-chart-4.svg?raw';
+import gauge from 'lineicons/assets/svgs/regular/gauge-1.svg?raw';
 
 // Lineicons ship with a fixed fill; recolour to follow the surrounding text.
 // (Sized by the CSS: --ui-icon, threejs-ui.)
@@ -32,6 +32,7 @@ const recolour = (svg) =>
     .replace(/fill="#323544"/g, 'fill="currentColor"')
     .replace(/\swidth="\d+"\sheight="\d+"/, ' width="1.25em" height="1.25em" aria-hidden="true"');
 
+import mouse from 'lineicons/assets/svgs/regular/mouse-2.svg?raw';
 import { orbitObject, orbitUser } from './orbitIcons.js';
 
 // The free Lineicons set has no VR headset (its "oculus" icon is the brand
@@ -115,6 +116,13 @@ const accessibility = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" f
 <path d="M6.25 9.6h11.5M12 9.6v4.3M9.1 18.7l2.9-4.8 2.9 4.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
 
+// About: an i in a circle (the circle as Accessibility's; the same in every project)
+const about = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<circle cx="12" cy="12" r="9.6" stroke="currentColor" stroke-width="1.5"/>
+<circle cx="12" cy="7.5" r="1" fill="currentColor"/>
+<path d="M12 11.1v5.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`;
+
 // Text Size: a big A beside a small one (the same in every project)
 const textSize = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <path d="M2.75 19.25 8 4.75l5.25 14.5M4.6 14.25h6.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -160,14 +168,14 @@ const constellation = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" f
 <circle cx="4.75" cy="18" r="1.75" fill="currentColor"/><circle cx="9.75" cy="8.5" r="1.75" fill="currentColor"/><circle cx="16.75" cy="12.75" r="1.5" fill="currentColor"/><circle cx="19.75" cy="5.25" r="1.25" fill="currentColor"/>
 </svg>`;
 
-// 3D Stars: stars in a box seen in perspective
+// Milky Way Stars: stars in a box seen in perspective
 const stars3d = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <path d="M12 2.75 20 7.25v9.5l-8 4.5-8-4.5v-9.5z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/>
 <path d="M4 7.25l8 4.5 8-4.5M12 11.75v9.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
 <circle cx="12" cy="7" r="1.25" fill="currentColor"/><circle cx="7.5" cy="13.5" r="1.5" fill="currentColor"/><circle cx="9.5" cy="16.75" r="0.9" fill="currentColor"/><circle cx="16.5" cy="12.25" r="0.9" fill="currentColor"/><circle cx="15" cy="16" r="1.5" fill="currentColor"/>
 </svg>`;
 
-// Galaxy Model: two arms winding out of a bright middle
+// Milky Way Model: two arms winding out of a bright middle
 const galaxy = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <path d="M9.25 11.5C9.5 7.5 14.5 6 17.75 8.75c3.25 2.75 2.75 7.5-.5 10.25M14.75 12.5c-.25 4-5.25 5.5-8.5 2.75C3 12.5 3.500 7.750 6.750 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <circle cx="12" cy="12" r="2" fill="currentColor"/>
@@ -194,6 +202,14 @@ const solarFeatures = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" f
 </svg>`;
 
 // Time-Lapse: a clock face, an arrow running round it
+// Temperature Saturation: a thermometer
+const temperature = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<path d="M9.5 13.9V5.25a2.5 2.5 0 0 1 5 0v8.65a4.5 4.5 0 1 1-5 0z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="12" cy="17.5" r="1.75" fill="currentColor"/><path d="M12 16V9M18 6h2.5M18 9.5h2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`;
+// Lighting: Overhead: light falling on a world's top from straight above
+const lightingOverhead = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<path d="M3 20.5a11.5 11.5 0 0 1 18 0M12 3v8.5M9.5 9.25l2.5 2.5 2.5-2.5M5 5.5l2.9 6.4M19 5.5l-2.9 6.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
 const timeLapse = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <path d="M5.250 7.250A8.250 8.250 0 1 1 3.750 12M4.750 3.500l.25 4 4-.25M12 7.500V12l3 2" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>`;
@@ -241,7 +257,16 @@ ${vibrationBody}
 // (in the Header Label alone: see apeMode.js) an ape's face: its ears, the brow over its eyes, its muzzle
 const ape = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M5.75 9.5C5.75 5.75 8.25 3.25 12 3.25s6.25 2.5 6.25 6.25M5.75 9.5a2.4 2.4 0 1 0 .35 4.75M18.25 9.5a2.4 2.4 0 1 1-.35 4.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 9c-1-1.6-4.25-1.35-4.25 1.25 0 1.3.55 1.95.55 2.6-1.5 1-2.2 2.2-2.2 3.55 0 2.6 2.4 4.35 5.9 4.35s5.9-1.75 5.9-4.35c0-1.35-.7-2.55-2.2-3.55 0-.65.55-1.3.55-2.6C16.25 7.65 13 7.4 12 9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 16.9c1.6 1.35 4.4 1.35 6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10.9" r="1" fill="currentColor"/><circle cx="14" cy="10.9" r="1" fill="currentColor"/></svg>`;
 
+// the input last touched, in the Header Label (threejs-ui ICONS.md): a tapping finger, a pair of controllers
+const inputIcon = (d) => `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="${d}" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const inputTouch = inputIcon('M9.5 14.75V8.5a1.5 1.5 0 0 1 3 0v4.75l4.4.9a2 2 0 0 1 1.6 2.3l-.5 2.9a3 3 0 0 1-3 2.4h-2.6a3 3 0 0 1-2.4-1.2l-3.3-4.3a1.4 1.4 0 0 1 2.1-1.85ZM6.75 9.9a4.5 4.5 0 1 1 8.5 0');
+const inputXR = inputIcon('M10 7.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM6.25 7.25h.01M4.5 10.6l1.15 8.2a1.8 1.8 0 0 0 3.55-.5l-1-7.85M21.5 7.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM17.75 7.25h.01M19.5 10.6l-1.15 8.2a1.8 1.8 0 0 1-3.55-.5l1-7.85');
+
 const ICONS = {
+  inputMouse: recolour(mouse),
+  inputTouch,
+  inputPad: controls,
+  inputXR,
   ape,
   location: recolour(mapMarker),
   myLocation: recolour(locationArrow),
@@ -276,6 +301,8 @@ const ICONS = {
   stars3dOff: struck(stars3d),
   sun: sunDisc,
   timeLapse,
+  lightingOverhead,
+  temperature,
   solarFeaturesOn: solarFeatures,
   solarFeaturesOff: struck(solarFeatures),
   galaxyOn: galaxy,
@@ -287,8 +314,7 @@ const ICONS = {
   realSize: recolour(ruler),
   detail: recolour(searchPlus),
   memory: recolour(database),
-  statsOn: recolour(barChart),
-  statsOff: struck(recolour(barChart)),
+  load: recolour(gauge), // the Performance panel (LI gauge-1)
   tileStatusOn: tileStatus,
   tileStatusOff: struck(tileStatus),
   delete: recolour(trash),
@@ -316,6 +342,7 @@ const ICONS = {
   dropdownOpen: recolour(chevronUp),
   check: recolour(check),
   accessibility,
+  about,
   controls,
   textSize,
   xrResolution,

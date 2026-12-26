@@ -85,14 +85,14 @@ void main() {
   // from below, dimmed by the cloud's depth (its top over the ground)
   float fromBelow = smoothstep(-0.05, 0.05, dot(toHere, up) / max(distance, 1e-9));
   float shade = mix(1.0, mix(${f(DIM.floor)}, 1.0, exp(-${f(DIM.perKm)} * cover * top)), fromBelow);
-  vec3 sun = normalize(sunDirection);
+  vec3 sun = lightFrom(up);
   float sinSun = dot(up, sun);
   vec3 toSun = normalize(sun - up * sinSun + 1e-6 * up.yzx);
   shade *= 1.0 - ${SHADOW.strength.toFixed(2)} * cloudShadowed(vUv, up, sinSun, toSun, top) * smoothstep(-0.02, 0.06, sinSun);
   if (fromBelow < 1.0) shade *= mix(cloudTops(vUv, up, sun, sinSun), 1.0, fromBelow);
   vec3 L, T;
   atmosphere(atmoCamera(), toHere / max(distance, 1e-9), distance, ${AIR_STEPS}, L, T);
-  gl_FragColor = vec4(atmoOver(${f(WHITE)} * light * cloudTone(shade), L, T), a);
+  gl_FragColor = vec4(atmoOver(${f(WHITE)} * light * cloudTone(shade) * cloudTint(vUv), L, T), a);
   #include <colorspace_fragment>
 }
 `;

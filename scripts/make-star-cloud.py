@@ -1,4 +1,4 @@
-"""Makes public/data/stars-3d.bin and stars-3d-names.json: Map -> 3D Stars at the Sky (src/starCloud.js).
+"""Makes public/data/stars-3d.bin and stars-3d-names.json: Map -> Milky Way Stars at the Sky (src/starCloud.js).
 
     python scripts/make-star-cloud.py <folder>
 

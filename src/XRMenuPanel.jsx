@@ -79,7 +79,11 @@ const WELL_PAD = 18;
 const KV_ROW = 42;
 const KV_FONT = `600 28px ${FONT}`;
 const KV_VALUE_FONT = `400 28px ${FONT}`;
-const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + (row[2] ?? 1), 0) * KV_ROW;
+const METER_VALUE = 175; // a value's room before its bar (the Performance panel's), so the bars line up
+const METER_EASE = 6; // per second: how quickly a bar closes on its value (most of the way between two of perf.js's updates)
+/** A row's lines: its third field, or 1 where that's { meter, warn, title } or nothing. */
+const rowLines = (row) => (typeof row[2] === 'number' ? row[2] : 1);
+const wellHeight = (rows) => 2 * WELL_PAD + rows.reduce((n, row) => n + rowLines(row), 0) * KV_ROW;
 const WELL_NAME_GAP = 28;
 /** A well's names' column, `w` wide: as wide as its widest name, at most 40 % of it. */
 const wellNameWidth = (rows, w) => Math.min(w * 0.4, Math.max(0, ...rows.map(([name]) => textWidth(name, KV_FONT))));
@@ -174,7 +178,7 @@ function layout(toggleId, open, items, lines, panelW, lists = true) {
         // Options → Controls' drawing, the group's width, as tall as it scales to (nothing to press)
         const gx = x + OPTION_INDENT;
         const gw = panelW - PAD - gx;
-        const gh = Math.round((gw * item.group.guide.height) / item.group.guide.width);
+        const gh = Math.round(((gw - 2 * WELL_PAD) * item.group.guide.height) / item.group.guide.width) + 2 * WELL_PAD; // (in a well, padded)
         rects.push({ id: `guide:${item.id}`, guide: item.group.guide, x: gx, y, w: gw, h: gh });
         y += gh + GAP;
       }
@@ -223,46 +227,54 @@ function centredText(ctx, text, x, cy) {
   ctx.fillText(text, x, cy + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
 }
 
-/** A well (rect `r`, its rows [name, value, lines?, bar?]: a bar, 0 to 1, drawn in place of the name and value): names dimmed on the left, values beside them, wrapped onto their lines. */
-function drawWell(ctx, r) {
+/** A well's dark framed box. */
+function drawWellFrame(ctx, r) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.lineWidth = 2;
   ctx.stroke();
+}
+
+/** A well (rect `r`, its rows [name, value, lines or { meter, warn }?]): names dimmed on the left, values beside them, wrapped onto their lines; a `meter`'s bar at the right, as full as `meterOf(name)` says (0 to 1). */
+function drawWell(ctx, r, meterOf) {
+  drawWellFrame(ctx, r);
   ctx.textAlign = 'left';
   ctx.font = KV_FONT;
   const nameW = wellNameWidth(r.well, r.w);
   const vx = r.x + WELL_PAD + nameW + WELL_NAME_GAP;
   const room = r.x + r.w - WELL_PAD - vx;
   let line = 0;
-  for (const [name, value, lines = 1, bar] of r.well) {
+  for (const row of r.well) {
+    const [name, value] = row;
+    const lines = rowLines(row);
+    const { meter, warn } = typeof row[2] === 'object' ? row[2] : {};
     const cy = (i) => r.y + WELL_PAD + (line + i + 0.5) * KV_ROW;
-    if (bar != null) {
-      // a progress bar the well's width (its 4th field, 0 to 1), in a row's height
-      const bx = r.x + WELL_PAD;
-      const bw = r.w - 2 * WELL_PAD;
-      const bh = KV_ROW * 0.28;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-      ctx.beginPath();
-      ctx.roundRect(bx, cy(0) - bh / 2, bw, bh, bh / 2);
+    if (meter != null) {
+      // (as a slider's track, at the well's right edge)
+      const w = Math.min(TRACK, room - METER_VALUE);
+      const h = 16;
+      const x = r.x + r.w - WELL_PAD - w;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      roundRect(ctx, x, cy(0) - h / 2, w, h, h / 2);
       ctx.fill();
-      if (bar > 0) {
-        ctx.fillStyle = 'rgba(232, 236, 246, 0.75)';
-        ctx.beginPath();
-        ctx.roundRect(bx, cy(0) - bh / 2, Math.max(bh, bw * Math.min(1, bar)), bh, bh / 2);
+      const full = w * clamp(meterOf(name) ?? meter, 0, 1);
+      if (full > 1) {
+        ctx.save();
+        ctx.clip(); // (its round ends kept, however little there is)
+        ctx.fillStyle = warn ? '#ff5a5a' : SLIDER_BLUE;
+        roundRect(ctx, x, cy(0) - h / 2, full, h, h / 2);
         ctx.fill();
+        ctx.restore();
       }
-      line += lines;
-      continue;
     }
     ctx.font = KV_FONT;
     ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
     centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy(0));
     ctx.font = KV_VALUE_FONT;
-    ctx.fillStyle = '#e8ecf6';
-    wrap(ctx, String(value), room, lines).forEach((text, i) => centredText(ctx, text, vx, cy(i)));
+    ctx.fillStyle = warn ? '#ff8a8a' : '#e8ecf6';
+    wrap(ctx, String(value), meter != null ? METER_VALUE - 10 : room, lines).forEach((text, i) => centredText(ctx, text, vx, cy(i)));
     line += lines;
   }
 }
@@ -348,6 +360,23 @@ function PanelSlab({ w, h }) {
  */
 export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
   const { toggle, title, status, items, labels, open, halves } = panel;
+  // the wells' bars (the Performance panel's), as drawn: eased toward their values each frame, redrawn while they move
+  const meters = useRef(new Map()); // "item id:row's name" -> the value drawn
+  const [meterTick, setMeterTick] = useState(0);
+  useFrame((_, dt) => {
+    let moved = false;
+    for (const item of open ? items : []) {
+      for (const [name, , more] of item.well ?? []) {
+        if (more?.meter == null) continue;
+        const key = `${item.id}:${name}`;
+        const shown = meters.current.get(key) ?? more.meter;
+        const next = Math.abs(more.meter - shown) < 0.002 ? more.meter : shown + (more.meter - shown) * (1 - Math.exp(-dt * METER_EASE));
+        if (next !== shown) moved = true;
+        meters.current.set(key, next);
+      }
+    }
+    if (moved) setMeterTick((n) => n + 1);
+  });
   const mesh = useRef(null);
   const [pointerKey, setPointerKey] = useState(null);
   const [gazeKey, setGazeKey] = useState(null);
@@ -456,12 +485,15 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
     for (const r of rects.slice(1)) {
       if (r.y + r.h < viewTop + scrollTop || r.y > viewBottom + scrollTop) continue;
       if (r.well) {
-        drawWell(ctx, r);
+        drawWell(ctx, r, (name) => meters.current.get(`${r.id}:${name}`));
         continue;
       }
       if (r.guide) {
-        const img = guideImage(r.guide, r.w, redraw);
-        if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x, r.y, r.w, r.h);
+        // (in a well, padded)
+        drawWellFrame(ctx, r);
+        const w = r.w - 2 * WELL_PAD;
+        const img = guideImage(r.guide, w, redraw);
+        if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x + WELL_PAD, r.y + WELL_PAD, w, r.h - 2 * WELL_PAD);
         continue;
       }
       if (r.remove) continue; // (drawn with its choice)
@@ -608,7 +640,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
       }
     }
     texture.needsUpdate = true;
-  }, [canvas, texture, width, height, rects, open, title, statusKey, hovered, iconsLoaded, scrollTop, scrollMax, bar, viewTop, viewBottom]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvas, texture, width, height, rects, open, title, statusKey, hovered, iconsLoaded, meterTick, scrollTop, scrollMax, bar, viewTop, viewBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The control at canvas px (px, py): the gear, a scroll control, or a setting or choice in view. */
   const controlAt = (px, py) => {

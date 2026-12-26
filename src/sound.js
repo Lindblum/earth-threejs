@@ -1,6 +1,7 @@
 // The interface's sounds, synthesized (Web Audio): grid-game-threejs's menu
 // tick (its SOUND_EFFECTS.tick: a 35 ms sine gliding from F♯6 to F6), on
-// every menu press and every step a thumbstick takes through a panel.
+// every menu press and every step a thumbstick takes through a panel; and
+// physics-sandbox-threejs's pause chime, as Options opens and closes.
 //
 // The browser holds audio back until the page has had a click or a key (or
 // in XR, a controller's press): the context is made on the first sound, and
@@ -53,6 +54,40 @@ export function playTick() {
   o.connect(g).connect(out);
   o.start(t);
   o.stop(t + TICK.dur + 0.02);
+}
+
+/**
+ * Options opened (`down`: three soft notes falling, A5 E5 C5) or closed (rising, C5 E5 A5):
+ * physics-sandbox-threejs's pausing and going on again.
+ */
+const CHIME = { notes: [523.25, 659.25, 880], apart: 0.055, dur: 0.16, gain: 0.018 };
+const CHIME_GAP_MS = 80; // (a quick flip back and forth: once)
+const WAKE_MS = 300; // the page's first press may still be waking the audio: played if it's awake within this, else not at all
+let lastChime = -Infinity;
+export function playPauseChime(down) {
+  const now = performance.now();
+  if (now - lastChime < CHIME_GAP_MS) return;
+  lastChime = now;
+  const c = audio();
+  if (!c) return;
+  if (c.state === 'running') chime(c, down);
+  else c.resume().then(() => performance.now() - now < WAKE_MS && chime(c, down), () => {});
+}
+function chime(c, down) {
+  const notes = down ? [...CHIME.notes].reverse() : CHIME.notes;
+  notes.forEach((f, i) => {
+    const t = c.currentTime + i * CHIME.apart;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f, t);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(CHIME.gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + CHIME.dur);
+    o.connect(g).connect(out);
+    o.start(t);
+    o.stop(t + CHIME.dur + 0.02);
+  });
 }
 
 /** The page's first click or key lets the audio play (made then, so the first tick isn't lost). */

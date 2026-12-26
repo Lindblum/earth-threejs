@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { BODIES } from './bodies.js';
+import { overhead } from './lighting.js';
 
 // The giant planets' rings, in their planet's equator: Saturn's from Cassini
 // (its natural-colour sweeps of the lit and the unlit side, about 6 km a
@@ -182,6 +183,7 @@ export function ringsMesh(id) {
     uniforms: {
       ...ringUniforms(id),
       toLocal: { value: new THREE.Matrix4() },
+      overhead,
       sunLocal: { value: new THREE.Vector3(1, 0, 0) },
       squash: { value: 1 / (1 - (BODIES[id].flattening ?? 0)) },
       tint: { value: new THREE.Vector3(...r.tint) },
@@ -201,6 +203,7 @@ export function ringsMesh(id) {
       uniform float ringEnd;
       uniform mat4 toLocal;
       uniform vec3 sunLocal;
+      uniform float overhead; // 1: Layers → Lighting: Overhead: both sides lit, no shadow
       uniform float squash; // (the planet's flattening, undone along z)
       uniform vec3 tint;
       uniform vec4 look; // (gain, the unlit side's, lift, dust)
@@ -221,12 +224,12 @@ export function ringsMesh(id) {
         vec3 eye = (toLocal * vec4(cameraPosition, 1.0)).xyz;
         vec3 toEye = eye - vP;
         if (passes(vP, toEye, 1.0) < 1.0) discard; // (behind the planet)
-        bool lit = eye.z * sunLocal.z > 0.0;
+        bool lit = overhead > 0.5 || eye.z * sunLocal.z > 0.0;
         vec4 s = ringSample(ringLit, km, reach);
         vec3 c = lit ? s.rgb : ringSample(ringUnlit, km, reach).rgb;
         c = tint * pow(c, vec3(look.z)) * (lit ? look.x : look.y);
         vec3 away = normalize(toEye);
-        c *= 1.0 + look.w * pow(max(-dot(away, sunLocal), 0.0), 6.0);
+        c *= 1.0 + (1.0 - overhead) * look.w * pow(max(-dot(away, sunLocal), 0.0), 6.0);
         ${
           r.arcs
             ? `if (abs(km - ${ARCS.radius}.0) < max(60.0, reach * 1.5)) {
@@ -235,7 +238,7 @@ export function ringsMesh(id) {
         }`
             : ''
         }
-        c *= smoothstep(0.997, 1.003, passes(vP, sunLocal, 1e6)); // (the planet's shadow)
+        c *= max(overhead, smoothstep(0.997, 1.003, passes(vP, sunLocal, 1e6))); // (the planet's shadow)
         float through = pow(max(s.a, 1e-4), 1.0 / max(abs(away.z), 0.01));
         gl_FragColor = vec4(c, 1.0 - through); // (what the ring sends, over what comes through it)
         #include <colorspace_fragment>

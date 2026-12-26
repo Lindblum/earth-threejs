@@ -34,6 +34,7 @@ const CLIMB = 6; // a change of height counts this much more than going along: c
 /** Smoothly from 0 to 1, still at both ends, and no jolt as it starts or stops (smootherstep). */
 const ease = (t) => t * t * t * (t * (6 * t - 15) + 10);
 
+const LEVEL_BY = 0.6; // (of its time) a flight setting off with the view not level has levelled it
 export class Flight {
   /**
    * From the pose's place (`from`: { lat, lon } rad, `h0` m above the
@@ -174,8 +175,20 @@ export class Flight {
     }
     const ground = groundAt(lat, lon);
     this.ground = this.ground == null || ground == null ? (ground ?? this.ground) : this.ground + (ground - this.ground) * near;
+    const slant = this.slant === undefined ? pose.q.clone() : null;
     pose.setLocation(lat, lon, this.headingAt(f, lat, lon, k), pose.anchor.set(pose.head.x, 0, pose.head.z), this.ground ?? 0);
     if (pose.realScale) pose.liftTo(height); // (Scale 1:1: the world kept at real size, you raised over it)
+    if (slant) this.slant = slant.multiply(pose.q.clone().invert()).normalize(); // (not level as it set off, far from the world: see EarthPose.move)
+    const left = 1 - THREE.MathUtils.smoothstep(this.t / this.duration, 0, LEVEL_BY);
+    this.free = left > 0 && this.pitch != null && _qa.identity().angleTo(this.slant) > 0.02;
+    if (this.free) {
+      // (levelled on the way)
+      _qa.identity().slerp(this.slant, left);
+      const s = Math.sqrt(Math.max(0, 1 - _qa.w * _qa.w));
+      if (s > 1e-6) pose.turnAboutAxis(pose.head, _va.set(_qa.x, _qa.y, _qa.z).divideScalar(s), 2 * Math.acos(Math.min(1, _qa.w)));
+      Object.assign(pose.beneath, { lat, lon });
+      pose.clearance = height * pose.scale;
+    }
     if (k >= 1) this.done = true;
   }
 
@@ -640,7 +653,7 @@ const FAR_APART = 3e5; // light years: to a galaxy, or back: drawn off from wher
 const STAR_VIEW = 1.5; // light years: how near a star clicked is flown to, or, if it's nearer than twice that, half way
 
 /**
- * Among the 3D stars (Layers → 3D Stars): from where `pose` is to `to`: { star } (light years: up to it, or `star.view` off, then going round it), or
+ * Among the 3D stars (Layers → Milky Way Stars): from where `pose` is to `to`: { star } (light years: up to it, or `star.view` off, then going round it), or
  * { away, focus (light years), lat, lon, roll } (a view kept), or null: back to the Sun, looking the same way.
  */
 export class StarFlight {

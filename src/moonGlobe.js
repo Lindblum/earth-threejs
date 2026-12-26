@@ -3,6 +3,7 @@ import { WORLD_TILES, worldMap } from './sources.js';
 import { mapTile, worldPicture } from './worldPictures.js';
 import { SEGMENTS, sharedGeometry } from './Globe.js';
 import { angleDiff, shapeOf } from './geo.js';
+import { overhead } from './lighting.js';
 import { RINGS, RING_SHADOW_GLSL, loadRings, ringUniforms } from './rings.js';
 import { TileStatus, moonShape } from './tileStatus.js';
 import { MoonPlaces } from './moonPlaces.js';
@@ -56,8 +57,9 @@ ${EARTH_DEPTH_PARS}
 uniform vec4 uvBox; // (a coarser tile's image: the part of it this tile covers, offset xy, scale zw)
 varying vec2 vUv;
 varying vec3 vNormal;
-#ifdef RINGED
+varying vec3 vUp; // (straight up here, in the world)
 uniform vec3 middle; // (the tile's, in the world's frame, m)
+#ifdef RINGED
 uniform float ringRadiusKm;
 varying vec3 vAt; // (in the world's frame, in its radii)
 #endif
@@ -65,6 +67,7 @@ void main() {
 #ifdef RINGED
   vAt = (middle + position) / (ringRadiusKm * 1000.0);
 #endif
+  vUp = normalize(mat3(modelMatrix) * (middle + position));
   vUv = uvBox.xy + uv * uvBox.zw;
   vNormal = normalize(mat3(modelMatrix) * normal);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
@@ -74,8 +77,10 @@ void main() {
 const fragmentShader = /* glsl */ `
 uniform sampler2D map;
 uniform vec3 sunWorld; // (a unit vector)
+uniform float overhead; // 1: Layers → Lighting: Overhead
 varying vec2 vUv;
 varying vec3 vNormal;
+varying vec3 vUp;
 #ifdef RINGED
 uniform vec3 sunHere; // (in the world's frame)
 varying vec3 vAt;
@@ -84,10 +89,10 @@ ${RING_SHADOW_GLSL}
 void main() {
   vec3 albedo = texture2D(map, vUv).rgb;
   // the regolith's light: Lambert's, a little flattened toward the edge of the lit side (as the Moon looks: its disc lit nearly evenly)
-  float mu = dot(normalize(vNormal), sunWorld);
+  float mu = dot(normalize(vNormal), overhead > 0.5 ? normalize(vUp) : sunWorld);
   float light = mu > 0.0 ? pow(mu, 0.7) : 0.0;
 #ifdef RINGED
-  light *= ringShade(vAt, sunHere);
+  light *= mix(ringShade(vAt, sunHere), 1.0, overhead);
 #endif
   gl_FragColor = vec4(albedo * (1.3 * light + ${EARTHSHINE}), 1.0);
   #include <colorspace_fragment>
@@ -97,10 +102,10 @@ void main() {
 const sunWorld = { value: new THREE.Vector3(1, 0, 0) };
 const sunHere = { value: new THREE.Vector3(1, 0, 0) }; // (in the frame of the world you're at)
 
-/** `body`: the world's; `middle`: the tile's (its frame, m), for the shadow of its rings (Saturn's). */
+/** `body`: the world's; `middle`: the tile's (its frame, m), for which way is up, and the shadow of its rings (Saturn's). */
 function material(body, map, uvBox = new THREE.Vector4(0, 0, 1, 1), middle = new THREE.Vector3()) {
   const ringed = RINGS[body.id]?.shadow;
-  const uniforms = { map: { value: map }, uvBox: { value: uvBox }, sunWorld, ...earthDepthUniforms, ...(ringed ? { ...ringUniforms(body.id), sunHere, middle: { value: middle } } : {}) };
+  const uniforms = { map: { value: map }, uvBox: { value: uvBox }, sunWorld, overhead, middle: { value: middle }, ...earthDepthUniforms, ...(ringed ? { ...ringUniforms(body.id), sunHere } : {}) };
   return new THREE.ShaderMaterial({ name: 'MoonTile', vertexShader, fragmentShader, defines: ringed ? { RINGED: 1 } : {}, uniforms });
 }
 
@@ -386,7 +391,7 @@ export class WorldGlobe {
         node.jobId = null;
         node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? 0, source: image?.source ?? null, ground };
         node.state = 'pending';
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Stats' progress bar)
+        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
         this.pending.push(node);
       },
       (e) => {

@@ -34,7 +34,7 @@ import { EARTH, SKY, reachOf, turnFromEcef } from './bodies.js';
 // to its middle, turning turns it round you, and nothing's levelled or followed (stay).
 
 const SKY_SIZE = 1e5; // world m: the ball's radius
-// With Layers → 3D Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
+// With Layers → Milky Way Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
 // they really are (`out`; starCloud.js): the ball's then so many light years across that the whole Milky Way's inside it, and
 // (Layers → Galaxies: galaxyCloud.js) the galaxies far beyond. How far out you can go is `reach`.
 // Zooming's about what you're going round (`focus`: the Sun, or a star flown to), and so is turning at Orbit: Object.
@@ -48,8 +48,10 @@ const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near th
 const LANDMARK_NEAR = 5; // ...and near a big galaxy, toward that, while it's no more times further than what you're going round
 const OUT_CLEARANCE = 100; // world m: what moving takes your height to be there: so its speed goes with how far you are from what you're going round
 export const SCALE = Object.freeze({ max: 10 }); // the biggest the world gets (the smallest: see leastScale)
+const ALOFT = 1; // (of the radius) from this high over a world, you fly straight, the view held still, not round it (see move)
+const TOWARD = 0.25; // rad: ...and flown this near the way to it is toward it
 const SETTLE = [0.7, 1.5]; // levelling after a hand-over takes this long (s), and so long more at this many rad a second
-const ZOOMING_MS = 450; // this soon after the last zoom, you're zooming still
+export const ZOOMING_MS = 450; // this soon after the last zoom, you're zooming still
 const REANCHOR_MAX = 0.002; // rad: the ground beneath the viewer becomes the anchor when it's this near round the Earth
 const HEIGHT_EASE = 10; // per second: the ground beneath you eases back to its height as you travel over hills
 // A head that goes nearer the ground than this (or under it) is pushed back
@@ -115,7 +117,7 @@ export class EarthPose {
     this.beneath = { lat: 0, lon: 0 }; // the point on the ground beneath the viewer's head (rad; see follow)
     this.head = new THREE.Vector3(0, 1.6, 0); // the viewer's head (world), as last followed
     this.eye = new THREE.Vector3(); // in Space: where you are in it (its frame, within 1 of its middle)
-    this.galaxy = false; // Layers → 3D Stars
+    this.galaxy = false; // Layers → Milky Way Stars
     this.reach = REACH_LY.stars; // ...and how far out among them, or among the galaxies, you can go (light years from the Sun)
     this.landmarks = []; // ...the big galaxies there (the Sky's frame): zoomed toward near one, it's toward it (galaxyCloud.js)
     this.away = false; // ...and you're out among them (see `out`)
@@ -124,6 +126,7 @@ export class EarthPose {
     this.arriving = false; // ...and come back to the Sun from among the 3D stars (context.js inToSun)
     this.hub = null; // the world last left for its parent: zooming out goes on away from it (context.js)
     this.zoomedAt = -Infinity; // when last zoomed (performance.now())
+    this.finding = null; // ...in, toward this world, out of the view as that began: on to it till the zooming stops, whatever passes under the pointer (context.js)
     this.nearby = null; // the nearest world but the one you're at: { body, distance (m) } (context.js)
     this.settling = null; // just handed over to another world, not level yet (see settle)
     this.skyNearest = 0.001; // ...and how near its wall you can go (by how fine the Sky Map is)
@@ -134,6 +137,7 @@ export class EarthPose {
   /** The ground at (lat, lon) under `anchor` (world), facing `heading` (rad, clockwise from north). */
   setLocation(lat, lon, heading = 0, anchor = this.anchor, height = 0) {
     if (this.body === SKY) return void this.lookAtSky(lat, lon, heading);
+    this.settling = null;
     this.lat = lat;
     this.lon = lon;
     this.p.fromArray(this.body.toCartesian(lat, lon, 0, _arr));
@@ -188,7 +192,6 @@ export class EarthPose {
 
   /** The Earth turned about its centre by `r` (a quaternion, ECEF): the point at the anchor moves with it, then the anchor's up is levelled. */
   rotateEarth(r) {
-    if (this.settling) return; // (it would level it at once)
     if (this.body === SKY) {
       this.eye.applyQuaternion(r);
       this.q.multiply(_q.copy(r).invert()).normalize();
@@ -200,8 +203,9 @@ export class EarthPose {
     this.lat = geo.lat;
     this.lon = geo.lon;
     this.p.fromArray(this.body.toCartesian(geo.lat, geo.lon, 0, _arr));
-    this.q.multiply(_q.copy(r).invert());
-    this.level();
+    this.q.multiply(_q.copy(r).invert()).normalize();
+    if (this.settling) this.update(); // (not level yet: it would be at once)
+    else this.level();
   }
 
   /** The anchor's up turned onto the world's +Y (a hair's turn about the anchor, after moving). */
@@ -240,15 +244,48 @@ export class EarthPose {
     return turn;
   }
 
-  /** The viewer travels `delta` (world m, along the ground): the Earth turns under the anchor the other way. */
-  travel(delta) {
+  /** Too far from the world to go round it: moving flies you straight (see move). */
+  get aloft() {
+    return this.body !== SKY && this.clearance > ALOFT * this.body.radius * this.scale;
+  }
+
+  /**
+   * The viewer flies `step` (world m, any way): along the ground and up or down, the view kept level with it, turning no
+   * more than `most` (rad); or far from the world (windowed), straight on, the view held still, whatever's up there, till
+   * you're near one again (see settle). In XR (`upright`) the world's always beneath you.
+   */
+  move(step, most, upright = false) {
+    if (this.body === SKY) return void this.fly(step);
+    if (upright || !(this.aloft || this.settling)) {
+      this.rise(step.y);
+      return void this.travel(step.setY(0), most);
+    }
+    this.settling ??= { t: 0, seconds: 0 };
+    this.settling.held = true;
+    if (this.aloft) {
+      // (near enough toward the world: right at it, so it isn't flown past)
+      const to = this.centre(_v).sub(this.head);
+      const off = step.angleTo(to);
+      if (off < TOWARD + Math.asin(Math.min(1, (this.body.radius * this.scale) / to.length()))) step = to.setLength(step.length());
+    }
+    this.anchor.sub(step);
+    this.regrounded = true;
+    this.update();
+    // (nearer a world drawn small, it's drawn as much bigger, which nothing shows: else you'd be in it before you'd slowed down)
+    const h = this.toEcef(this.head, _v).length() - this.body.radius;
+    const grown = Math.min(Math.max(HEAD_CLEARANCE, this.head.y) / (Math.max(1, h) * this.scale), 1 / this.scale);
+    if (grown > 1) this.scaleAbout(this.head, grown);
+  }
+
+  /** The viewer travels `delta` (world m, along the ground; as far up as you are), no further round than `most` (rad): the Earth turns under the anchor the other way. */
+  travel(delta, most = Infinity) {
     if (this.body === SKY) return void this.fly(delta);
     const t = _v.copy(delta).divideScalar(this.scale).applyQuaternion(_q.copy(this.q).invert()); // (in the Earth's frame)
     const length = t.length();
     if (length < 1e-9) return;
     const axis = new THREE.Vector3().crossVectors(this.p, t).normalize();
     if (axis.lengthSq() < 0.5) return;
-    this.rotateEarth(new THREE.Quaternion().setFromAxisAngle(axis, length / this.p.length()));
+    this.rotateEarth(new THREE.Quaternion().setFromAxisAngle(axis, Math.min(most, length / (this.p.length() + Math.max(0, this.clearance / this.scale)))));
   }
 
   /** The world turned `angle` (rad, counter-clockwise seen from above) about the vertical line through world point `pivot`. */
@@ -325,7 +362,7 @@ export class EarthPose {
   /**
    * Just handed over to another world (context.js), its up another way: each frame, in follow's place, the view rolled
    * nearer level, about the line `camera` looks along (its turn, world), or in XR (`upright`) the world turned nearer
-   * straight beneath you, about `head`. While you zoom, it waits (windowed). Once level, returns the turn to add to the window's pitch; till then, null.
+   * straight beneath you, about `head`. While you zoom, or have flown off far from any world (`held`, see move), it waits (windowed). Once level, returns the turn to add to the window's pitch; till then, null.
    */
   settle(head, camera, dt, upright = false) {
     const s = this.settling;
@@ -350,7 +387,7 @@ export class EarthPose {
       const above = up.dot(_v.set(0, 1, 0).applyQuaternion(camera));
       angle = Math.hypot(right, above) < 1e-4 ? 0 : Math.atan2(right, above);
     }
-    if (!upright && performance.now() - this.zoomedAt < ZOOMING_MS) {
+    if (!upright && ((s.held && this.aloft) || performance.now() - this.zoomedAt < ZOOMING_MS)) {
       s.t = s.seconds = 0;
       return null;
     }

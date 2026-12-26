@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useXR } from '@react-three/xr';
 import * as THREE from 'three';
 import { Globe } from './Globe.js';
 import { menuNav, menuPointer } from './menu.js';
 import { gyroUse, orbitMode, padHoldsArrow, readGamepad } from './gamepad.js';
 import { takeGyro } from './gyro.js';
 import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
-import { useFramePerf } from './perf.js';
 import { WorldGlobe } from './moonGlobe.js';
 import { BODIES, EARTH, SKY, SUN, bodyCentre, bodyTurn } from './bodies.js';
 import { sunInWorld } from './SkyLayer.jsx';
 import { SkyWorld } from './skyWorld.js';
 import { noContextMenu } from './noContextMenu.js';
 import { SunGlobe } from './sunGlobe.js';
-import { skyNameAt, skyNames } from './constellations.js';
-import { BodyFlight, bodyUnderRay, facingPoint, flightOnMap, flightTo } from './flight.js';
+import { skyNames } from './constellations.js';
+import { flightToHit, flyable, lightNames } from './labelAim.js';
+import { getLastInput } from './controlsGuide.js';
+import { playTick } from './sound.js';
+import { BodyFlight, bodyUnderRay, facingPoint, flightTo } from './flight.js';
 import { sky } from './sky.js';
 import { START_PITCH } from './EarthPose.js';
 import { apeWatch } from './apeMode.js';
@@ -46,9 +47,9 @@ const REPORT_S = 0.5; // how often the status (where you are, the tiles) is told
 /**
  * `pose`: the Earth's (EarthPose); `globeRef`: set to the Globe; `options`:
  * { imagery, terrain, detail, maxTiles }; `onStatus({ lat, lon, scale,
- * clearance, stats })`, now and then; `stats`: measure the frames too (stats.perf: see perf.js).
+ * clearance, stats })`, now and then.
  */
-export function Earth({ pose, globeRef, options, onStatus, stats }) {
+export function Earth({ pose, globeRef, options, onStatus }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const size = useThree((s) => s.size);
@@ -56,8 +57,6 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
   const optionsRef = useRef(options);
   optionsRef.current = options;
   const told = useRef(0);
-  const session = useXR((s) => s.session);
-  const perf = useFramePerf(gl, scene, session, !!stats);
 
   // (made and disposed in the one effect: StrictMode runs effects twice)
   useEffect(() => {
@@ -120,7 +119,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     if (pose.leaving) {
       pose.leaving = false;
       if (!xr && pose.galaxy && !pose.flight) {
-        // (with Layers → 3D Stars on, straight on out among them)
+        // (with Layers → Milky Way Stars on, straight on out among them)
         outToStars(pose, head);
         camera.rotation.x = 0; // (the tilt taken into the turn of the stars, this frame's too)
         camera.updateMatrixWorld();
@@ -182,7 +181,7 @@ export function Earth({ pose, globeRef, options, onStatus, stats }) {
     const now = state.clock.elapsedTime;
     if (onStatus && now - told.current > REPORT_S) {
       told.current = now;
-      onStatus({ lat: pose.beneath.lat, lon: pose.beneath.lon, scale: pose.scale, clearance: pose.body === SKY ? pose.skyDistance * pose.scale : pose.clearance, away: pose.out ? { sun: pose.sunDistance, round: pose.orbitDistance, at: pose.eye.toArray() } : null, heading: pose.heading, stats: { tiles: globe.tileStats(), loadsDone: globe.loadsDoneAll(), wind: globe.stats.wind, rain: globe.stats.rain, perf: perf.current }, body: pose.body.id });
+      onStatus({ lat: pose.beneath.lat, lon: pose.beneath.lon, scale: pose.scale, clearance: pose.body === SKY ? pose.skyDistance * pose.scale : pose.clearance, away: pose.out ? { sun: pose.sunDistance, round: pose.orbitDistance, at: pose.eye.toArray() } : null, heading: pose.heading, stats: { tiles: globe.tileStats(), loadsDone: globe.loadsDoneAll(), wind: globe.stats.wind, rain: globe.stats.rain }, body: pose.body.id });
     }
   });
 
@@ -194,7 +193,7 @@ const ZOOM_RATE = 0.0015; // per wheel unit
 const WHEEL_EASE_S = 0.09; // the wheel's zoom eased in: what's left of it shrinks by e this often
 const LOOK_RATE = 0.0025; // rad per px, dragged with the right button at Orbit: User
 const SPIN_RATE = 0.01; // rad per px at most, dragged with the right button at Orbit: Object: the world spun round its centre
-const OUT_SPIN_RATE = 0.005; // rad per px: among the 3D stars (Layers → 3D Stars), turned round the Sun or a star
+const OUT_SPIN_RATE = 0.005; // rad per px: among the 3D stars (Layers → Milky Way Stars), turned round the Sun or a star
 const CLICK_PX = 5; // a press that moves less than this and...
 const CLICK_S = 0.4; // ...is let go within this is a click (Tile Status: a tile asked for again), not a drag
 const TAP_PX = 12; // a finger's tap may move this much
@@ -251,7 +250,7 @@ function intersectSphere(o, d, radius) {
  * (or a tap) on another world in the sky flies there. WASD /
  * arrows move, Q / E turn, R / F (or + / -) zoom in and out.
  *
- * Out among the 3D stars there (Layers → 3D Stars), a drag turns them round the Sun, or the star flown to, and the
+ * Out among the 3D stars there (Layers → Milky Way Stars), a drag turns them round the Sun, or the star flown to, and the
  * wheel goes nearer or further from it.
  *
  * A drag that starts on the minimap (minimap.js), with any button or a finger, spins the world with it, as Orbit: Object does;
@@ -275,6 +274,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
   const pitch = useMemo(() => ({ get current() { return pose.pitch; }, set current(v) { pose.pitch = v; } }), [pose]);
   if (import.meta.env.DEV) Object.assign(window, { __pitch: pitch, __viewCamera: camera }); // (for tests)
   const keys = useRef(new Set());
+  const aimRef = useRef(null); // (what a click or A would fly to, its name lit)
   const spinRef = useRef(null); // (the right stick, at Orbit: Object: the world spun round its centre)
   const zoomRef = useRef(null); // (Scale 1:1: the keys' zoom moves you, as the wheel does)
   const turning = useRef({ dx: 0, dy: 0, apply: null }); // a drag's turning still to come (px), and what it does with it
@@ -376,13 +376,25 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       const r = canvas.getBoundingClientRect();
       return minimapView.place?.(e.clientX - r.left, e.clientY - r.top) ?? null;
     };
-    /** Where a click at `e` would fly: { target, lat, lon } (another world; or a constellation, star or nebula, by its name, the ground not in front of it), or null. */
-    const flightAt = (e) => {
-      const body = bodyUnderRay(pose, rayAt(e));
-      if (body) return body;
-      const stars = (pose.body === SKY || !hitAt(e)) && skyNameAt(rayAt(e));
-      return stars ? { target: SKY, ...stars } : null;
+    /** Where a click at `e` would fly (labelAim.js flyable): a place by its name, another world, or a name in the sky; or null. */
+    const flightAt = (e) => flyable(pose, rayAt(e), globeRef.current?.ground(pose));
+    let aimed = false; // (whether the mouse was on one)
+    /** Each frame: what a click, or the gamepad's A, would fly to, its name lit; returned. */
+    aimRef.current = () => {
+      let hit = null;
+      const input = getLastInput();
+      if (!pose.flight && !menuNav.open && input === 'pad') {
+        _ndc.set(0, 0);
+        camera.updateMatrixWorld();
+        rayThrough(_ray, _ndc, camera);
+        hit = flyable(pose, _ray.ray, globeRef.current?.ground(pose));
+      } else if (!pose.flight && input === 'mk' && hoverAt && !drag && !menuPointer.over && !minimapAt(hoverAt)) hit = flightAt(hoverAt);
+      lightNames([hit]);
+      if (Boolean(hit) !== aimed && hoverAt && !drag) hover(hoverAt); // (the world moved under it)
+      aimed = Boolean(hit);
+      return hit;
     };
+    const onLeave = () => (hoverAt = null);
     // the cursor while no button's held: what a press would do there (cursors.js), looked at once a frame at most
     let hoverAt = null; // the mouse's last move
     let hoverFrame = 0;
@@ -583,9 +595,11 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         if (still && !p.menu && !landed && !pose.flight && !menuPointer.over && now - p.t < CLICK_S * 1000) {
           const place = p.minimap ? placeOnMap(e) : null;
           const hit = p.minimap ? null : flightAt(e);
-          if (place) pose.flight = flightOnMap(pose, place, false, START_PITCH, (lat, lon) => globeRef.current?.ground(pose).heightAt(lat, lon));
-          else if (hit) pose.flight = flightTo(pose, hit.target, hit.lat, hit.lon, false, START_PITCH, hit.distance, hit.star);
-          if (place || hit) flownAt = now;
+          if (place || hit) {
+            pose.flight = flightToHit(pose, place ? { place } : hit, false, globeRef.current?.ground(pose));
+            playTick();
+            flownAt = now;
+          }
         }
       }
       if (!drag || e.pointerId !== drag.id) return;
@@ -635,6 +649,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
+    canvas.addEventListener('pointerleave', onLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     const menuBack = noContextMenu(canvas);
     canvas.addEventListener('mousedown', onMouseDown);
@@ -650,6 +665,9 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onUp);
+      canvas.removeEventListener('pointerleave', onLeave);
+      aimRef.current = null;
+      lightNames([]);
       canvas.removeEventListener('wheel', onWheel);
       menuBack();
       canvas.removeEventListener('mousedown', onMouseDown);
@@ -691,7 +709,11 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     // the gamepad (see gamepad.js): Options, or flying the way you look
     const pad = readGamepad(dt);
-    if (pad) {
+    const aim = aimRef.current?.();
+    if (pad?.fly && aim) {
+      pose.flight = flightToHit(pose, aim, false, globeRef.current?.ground(pose));
+      playTick();
+    } else if (pad) {
       const { move } = pad;
       const st = sticks.current;
       const pushed = pad.turn.x || pad.turn.y;
@@ -705,8 +727,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0).setY(0);
         if (right.lengthSq() > 1e-6) right.normalize();
         const step = forward.multiplyScalar(move.y * speed).addScaledVector(right, move.x * speed);
-        pose.rise(step.y);
-        pose.travel(step.setY(0));
+        pose.move(step, KEY_TURN * dt);
       }
       // the D-pad: straight up / down, as fast as flying (faster the higher you are). Down, with the world smaller than
       // real size, stops at standing height (EYE, world m) and grows the world about the ground beneath you instead, at
@@ -765,7 +786,9 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     const right = (held('KeyD', 'ArrowRight') ? 1 : 0) - (held('KeyA', 'ArrowLeft') ? 1 : 0);
     if (forward || right) {
       const speed = Math.max(KEY_SPEED, KEY_PER_HEIGHT * pose.pace) * boost * dt;
-      pose.travel(new THREE.Vector3(right * speed, 0, -forward * speed));
+      const step = new THREE.Vector3(right * speed, 0, -forward * speed);
+      if (pose.aloft || pose.settling) step.applyAxisAngle(_x, pitch.current); // (far from the world: the way you look, as the left stick)
+      pose.move(step, KEY_TURN * dt);
     }
     const turn = (sticks.current.keys = pose.flight ? 0 : eased(sticks.current.keys, (held('KeyQ') ? 1 : 0) - (held('KeyE') ? 1 : 0)));
     if (turn && pose.body === SKY) pose.turnAboutAxis(camera.position, camera.getWorldDirection(_d).negate(), turn * KEY_TURN * dt); // (rolled)

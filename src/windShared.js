@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TEMPERATURE_GLSL, temperatureSaturation } from './temperature.js';
 
 // Layers → Wind, as the shaders see it: shared by the layers of air (wind.js)
 // and the ground (the 10 m wind drawn on it: tileMaterial.js).
@@ -19,7 +20,7 @@ import * as THREE from 'three';
 // height, in whole octaves (two blended), so it doesn't slide as you climb
 // (wind.js sets it each frame), and so its speed: the wind's, times wind.js's
 // multiplier. The air's as opaque as the wind's strong, coloured by its
-// temperature.
+// temperature (temperature.js; how much of its colour shows, the rest grey, as bright: Layers → Temperature Saturation).
 
 export const PERIOD_S = 3;
 const PULSE_WAVES = 2; // the brightness' sine: periods across the carried noise's range...
@@ -27,7 +28,6 @@ const PULSE_OFFSET = 3; // ...and across the streaks' offsets (so neighbours are
 const PULSE_LOW = 0.4; // a streak's brightness at the sine's lowest (1 at its highest)
 const STREAK_EDGE = [0.25, 1]; // the streak map's values from no streak to a full one
 const VEIL = 0.08; // the air's opacity between the streaks (a share of the most)
-const COLOUR = 0.45; // how much of the temperature's colour shows (the rest grey, as bright)
 export const WIND_NIGHT = 0.2; // the air's light at night (lit by the Sun as the ground is, but kept in sight)
 
 const blank = new THREE.Data3DTexture(new Uint16Array(4), 1, 1, 1);
@@ -114,6 +114,7 @@ export const windUniforms = {
   windDrift: { value: 0 }, // km the pattern travels a second per m/s of wind
   windGroundOn: { value: 0 }, // the 10 m wind on the ground, 0 to 1 (0: off)
   windNoiseTex: { value: NO_NOISE }, // (until makeWindNoise)
+  temperatureSaturation,
 };
 
 const blankStreaks = new THREE.DataTexture(new Uint8Array(4), 1, 1);
@@ -145,6 +146,7 @@ const f = (x) => x.toFixed(3);
  */
 export const WIND_GLSL = /* glsl */ `
 precision highp sampler3D;
+${TEMPERATURE_GLSL}
 uniform sampler3D windField;
 uniform vec2 windGrid;
 uniform float windLevels;
@@ -196,21 +198,12 @@ float windPulse(vec3 pKm, vec3 flow, float seed) {
   if (windBlend > 0.0) pulse += windBlend * windPulseOctave(pKm, flow, seed, windFreq * 2.0);
   return pulse;
 }
-// the air's temperature (°C): light blue cold, grey mild, orange warm (sRGB)
-vec3 windRamp(float c) {
-  if (c < -20.0) return vec3(0.42, 0.68, 1.0);
-  if (c < 4.0) return mix(vec3(0.42, 0.68, 1.0), vec3(0.66, 0.83, 1.0), (c + 20.0) / 24.0);
-  if (c < 11.0) return mix(vec3(0.66, 0.83, 1.0), vec3(0.8, 0.8, 0.82), (c - 4.0) / 7.0);
-  if (c < 16.0) return vec3(0.8, 0.8, 0.82);
-  if (c < 24.0) return mix(vec3(0.8, 0.8, 0.82), vec3(1.0, 0.62, 0.3), (c - 16.0) / 8.0);
-  return mix(vec3(1.0, 0.62, 0.3), vec3(1.0, 0.42, 0.12), clamp((c - 24.0) / 10.0, 0.0, 1.0));
-}
 // (rgb linear, a opacity) of the air at uv, \`level\`, ECEF \`ecef\` (m)
 vec4 windLook(vec2 uv, float level, vec3 ecef, vec2 streak) {
   vec4 w = windAt(uv, level);
   float speed = length(w.xy);
-  vec3 color = pow(windRamp(w.w), vec3(2.2));
-  color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, ${f(COLOUR)});
+  vec3 color = temperatureColor(w.w);
+  color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, temperatureSaturation);
   float veil = smoothstep(1.0, 22.0, speed);
   if (veil < 0.003) return vec4(color, 0.0); // (calm: nothing more to work out)
   vec3 up = normalize(ecef);

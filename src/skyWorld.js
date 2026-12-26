@@ -5,7 +5,7 @@ import { SKY } from './bodies.js';
 // another world: the wall of its ball of stars, where a ray meets it. What's seen there is SkyLayer.jsx's
 // (the Sky Map's tiles, or the skybox; the constellations; the worlds and the Sun).
 
-/** The Sky Map's tiles, for Display → Stats: { drawn, ready, loading, deepest, loadsDone }. Kept by skyMap.js. */
+/** The Sky Map's tiles, for Performance: { drawn, ready, loading, deepest, loadsDone }. Kept by skyMap.js. */
 export const skyStats = { drawn: 0, ready: 0, loading: 0, deepest: null, loadsDone: 0 };
 
 export class SkyWorld {

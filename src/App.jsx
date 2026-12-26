@@ -1,6 +1,7 @@
+import { LINK_PREFIX, openLink } from './about.js';
 import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Canvas } from '@react-three/fiber';
+import { addAfterEffect, addEffect, Canvas } from '@react-three/fiber';
 import { XR, createXRStore, useXRSessionModeSupported } from '@react-three/xr';
 import Scene from './Scene.jsx';
 import Icon from './Icon.jsx';
@@ -10,7 +11,7 @@ import { XR_RESOLUTION, setXRViewportScale } from './xrResolution.js';
 import { CardboardOverlay, canUseCardboard, enterCardboard, exitCardboard } from './Cardboard.jsx';
 import { Stopped, rememberError, takeLastError } from './Recovery.jsx';
 import { setVibration } from './grip.js';
-import { initSound, playTick, setVolume, wakeSoundInXR } from './sound.js';
+import { initSound, playPauseChime, playTick, setVolume, wakeSoundInXR } from './sound.js';
 import { readSetting, writeSetting } from './settings.js';
 import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './gyro.js';
 import { gyroUse, orbitMode, padHoldsArrow } from './gamepad.js';
@@ -24,6 +25,7 @@ import { clearTileCache } from './tileCache.js';
 import { approximateLocation, keepView, lastView, preciseLocation } from './location.js';
 import {
   DETAIL,
+  TEMPERATURE_SATURATION,
   GYRO_SENSITIVITY,
   MENU_TOGGLE,
   PICK_PREFIX,
@@ -76,12 +78,14 @@ import { apeMode } from './apeMode.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
+import { LIGHTINGS, setLighting } from './lighting.js';
+import { setTemperatureSaturation } from './temperature.js';
 import { setLabelScale } from './places.js';
 import { lightYears } from './cosmicNames.js';
 import { REACH_LY, SKY_LY } from './EarthPose.js';
 import { searchWorlds } from './moonPlaces.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
-import { perfRows } from './perf.js';
+import { PERFORMANCE_TOGGLE, getPerf, perfFrameEnd, perfFrameStart, performancePanel, setPerf, subscribePerf, watchPerf } from './perf.js';
 
 // How the display settings work:
 //   Background (Solid / Skybox / Passthrough): what is behind the globe. Changes live.
@@ -143,12 +147,14 @@ const XR_RESOLUTION_KEY = 'earth.xrResolution';
 const STEREO_KEY = 'earth.stereo';
 const VSYNC_KEY = 'earth.vsync';
 const FOV_KEY = 'earth.fov';
-const STATS_KEY = 'earth.stats';
+const LOAD_LOW = 0.8; // Performance → Tile Loading: reddish under this share loaded (as Frame Rate, perf.js)…
+const LOAD_LOW_MS = 1000; // ...for this long
+const PERFORMANCE_KEY = 'earth.performance'; // the Performance panel left open
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, galaxies, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, temperatureSaturation, lighting (LIGHTINGS), nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, galaxies, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -162,6 +168,8 @@ function loadMap() {
     clouds: CLOUD_MODES.includes(saved.clouds) ? saved.clouds : saved.clouds === true ? 'layered' : 'off', // (true: On, before the dropdown)
     rain: saved.rain === true,
     wind: WIND_MODES.includes(saved.wind) ? saved.wind : 'off',
+    temperatureSaturation: snapToSlider(TEMPERATURE_SATURATION, saved.temperatureSaturation),
+    lighting: LIGHTINGS.includes(saved.lighting) ? saved.lighting : 'sun',
     nightLights: saved.nightLights === true,
     skyMap: SKY_MAPS[saved.skyMap] ? saved.skyMap : 'milkyWay',
     constellations: saved.constellations === true,
@@ -211,6 +219,13 @@ function useViewerState() {
   const [handheld, setHandheld] = useState(false);
   const [keepXRPose, setKeepXRPose] = useState(false);
   const [menuOpen, setMenuOpen] = useState(true);
+  // Options opening or closing, however it's done: the soft chime physics-sandbox-threejs pauses and goes on with
+  const menuWasOpen = useRef(menuOpen);
+  useEffect(() => {
+    if (menuWasOpen.current === menuOpen) return;
+    menuWasOpen.current = menuOpen;
+    playPauseChime(menuOpen);
+  }, [menuOpen]);
   const [groups, setGroups] = useState([]);
   const [dropdowns, setDropdowns] = useState([]);
   const [map, setMap] = useKept(MAP_KEY, loadMap());
@@ -220,7 +235,7 @@ function useViewerState() {
   useEffect(() => setVolume(accessibility.volume), [accessibility.volume]);
   const [fov, setFov] = useKept(FOV_KEY, snapToSlider(FOV, loadSetting(FOV_KEY, FOV.default)));
   const [vsync, setVSync] = useKept(VSYNC_KEY, loadSetting(VSYNC_KEY, true) !== false);
-  const [stats, setStats] = useKept(STATS_KEY, loadSetting(STATS_KEY, false) === true);
+  const [performanceOpen, setPerformanceOpen] = useKept(PERFORMANCE_KEY, loadSetting(PERFORMANCE_KEY, false) === true);
   const [tileStatus, setTileStatus] = useKept(TILE_STATUS_KEY, loadSetting(TILE_STATUS_KEY, false) === true);
   const [xrResolution, setXRResolution] = useKept(XR_RESOLUTION_KEY, snapToSlider(XR_RESOLUTION, loadSetting(XR_RESOLUTION_KEY, null)));
   const [xrResolutionActive, setXRResolutionActive] = useState(null);
@@ -268,7 +283,7 @@ function useViewerState() {
       toggleRealScale: () => setRealScale((v) => !v),
       setLocating,
       setCacheCleared,
-      toggleStats: () => setStats((v) => !v),
+      togglePerformance: () => setPerformanceOpen((v) => !v), // (Options, and what it has open, left as they are)
       toggleTileStatus: () => setTileStatus((v) => !v),
       setBackground,
       setScreenView,
@@ -309,7 +324,7 @@ function useViewerState() {
 
   const state = {
     ...map,
-    stats,
+    performanceOpen,
     tileStatus,
     scale,
     realScale,
@@ -338,9 +353,13 @@ function useViewerState() {
 
 function useKeyboard(actions) {
   useEffect(() => {
-    const keymap = { Enter: actions.toggleMenu, NumpadEnter: actions.toggleMenu, Escape: actions.toggleMenu };
+    const tileStatus = () => {
+      playTick(); // (as its button does)
+      actions.toggleTileStatus();
+    };
+    const keymap = { Enter: actions.toggleMenu, NumpadEnter: actions.toggleMenu, Escape: actions.toggleMenu, KeyT: tileStatus };
     const onKey = (e) => {
-      if (e.repeat || e.defaultPrevented || e.target.closest?.('input, select, textarea')) return;
+      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input, select, textarea')) return;
       const action = keymap[e.code];
       if (!action) return;
       e.preventDefault();
@@ -372,7 +391,7 @@ const MENU_KEYS = {
   Space: 'press',
   Backspace: 'back',
 };
-const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud .menu-remove, .hud input[type="range"], .hud input[type="search"], .hud button.search-mic';
+const MENU_CONTROLS = '.hud button.collapse, .hud button.menu-btn, .hud .menu-option, .hud .menu-remove, .hud input[type="range"], .hud input[type="search"], .hud button.search-mic, .hud .menu-well a';
 
 /** The keys that move you work the panel under the mouse instead (see above); `selectRef`: ref to onSelect. */
 function useMenuKeys(selectRef) {
@@ -388,7 +407,7 @@ function useMenuKeys(selectRef) {
     // (the gamepad's: no mouse over a panel, so the first panel stack's, the left eye's in 3D: SBS)
     const controls = () => [...(stack ?? document.querySelector('.hud-stack') ?? document).querySelectorAll(MENU_CONTROLS)].filter((c) => !c.disabled && !c.closest('.menu-sizer'));
     const onMove = (e) => {
-      const over = Boolean(e.target.closest?.('.hud'));
+      const over = Boolean(e.target.closest?.('.hud:not([data-panel="performance"])')); // (Performance takes no focus: the keys go on moving you)
       menuPointer.over = over;
       if (over) stack = e.target.closest('.hud-stack');
       hovered = over ? controlOf(e.target) : null;
@@ -592,20 +611,32 @@ function MenuList({ items, onSelect }) {
     if (item.well) {
       // read-only: names dimmed, values beside them
       return (
-        <div key={item.id} className="menu-well">
-          {item.well.map(([name, value, , bar], i) =>
-            bar != null ? (
-              // (a progress bar across both columns: its 4th field, 0 to 1)
-              <span key={`bar${i}`} className="well-bar">
-                <span style={{ width: `${Math.round(bar * 1000) / 10}%` }} />
-              </span>
-            ) : (
+        <div key={item.id} className={`menu-well${item.selectable ? ' selectable' : ''}`}>
+          {item.well.map(([name, value, more]) => {
+            // (the third: how many lines it takes in XR, or { meter: a bar, 0 to 1, warn: reddish, title })
+            const { meter, warn, title } = typeof more === 'object' ? more : {};
+            return (
               <Fragment key={name}>
-                <span className="well-name">{name}</span>
-                <span className="well-value">{value}</span>
+                <span className="well-name" title={title}>
+                  {name}
+                </span>
+                <span className={`well-value${meter != null ? ' metered' : ''}${warn ? ' warn' : ''}`} title={title}>
+                  {item.links?.[name] ? (
+                    <a href={item.links[name]} target="_blank" rel="noreferrer">
+                      {value}
+                    </a>
+                  ) : (
+                    value
+                  )}
+                  {meter != null && (
+                    <span className="menu-meter" aria-hidden="true">
+                      <span style={{ width: `${Math.round(meter * 1000) / 10}%` }} />
+                    </span>
+                  )}
+                </span>
               </Fragment>
-            ),
-          )}
+            );
+          })}
         </div>
       );
     }
@@ -843,11 +874,11 @@ function useMirroredLight(ref, active) {
 }
 
 /**
- * The Header Label (headerLabel.js), at the top in the middle: the mode icons (the View Mode, Orbit: User / Object,
+ * The Header Label (headerLabel.js), at the top in the middle: the mode icons (the View Mode, Orbit: User / Object, the input last touched,
  * Gyro Turning while it's on), then `world`, the one you're at, its `scale` (menu.js headerScale: a button, back to real size), and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
  * Shift's held with the mouse and keyboard (Shift + right-drag: the other orbit mode). One in each eye in 3D: SBS (`sbs`).
  */
-function HeaderLabel({ world, scale, onSelect, text, view, orbit, gyro, ape, sbs }) {
+function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, ape, sbs }) {
   // (drawn again as Shift goes down or up: shownOrbit reads it)
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -864,7 +895,7 @@ function HeaderLabel({ world, scale, onSelect, text, view, orbit, gyro, ape, sbs
   const label = (
     <div className="header-label">
       <span className="header-icons">
-        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), gyro }), ...(ape ? ['ape'] : [])].map((name) => (
+        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), input, gyro }), ...(ape ? ['ape'] : [])].map((name) => (
           <Icon key={name} name={name} />
         ))}
       </span>
@@ -891,9 +922,33 @@ function HeaderLabel({ world, scale, onSelect, text, view, orbit, gyro, ape, sbs
   );
 }
 
+/** A panel's size as dragged ({ width, height }, null: to fit), remembered. */
+function usePanelSize(id) {
+  const key = `earth.hudSize.${id}`;
+  const [size, setSize] = useState(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem(key));
+      return Number.isFinite(s?.width) && Number.isFinite(s?.height) ? s : null;
+    } catch {
+      return null;
+    }
+  });
+  const set = (s) => {
+    setSize(s);
+    try {
+      if (s) localStorage.setItem(key, JSON.stringify(s));
+      else localStorage.removeItem(key);
+    } catch {
+      // (storage full or blocked: kept till reload)
+    }
+  };
+  return [size, set];
+}
+
 function Hud({ panels, onSelect, error, sbs, resizable }) {
   const panel = useRef(null);
-  const [size, setSize] = useState(null);
+  const [size, setSize] = usePanelSize('options');
+  const [perfSize, setPerfSize] = usePanelSize('performance');
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
   useMirroredLight(panel, sbs);
@@ -910,7 +965,7 @@ function Hud({ panels, onSelect, error, sbs, resizable }) {
     }
     wasOpen.current = panels[0].open;
   }, [panels[0].open]);
-  const panelProps = { panels, onSelect, error, size: resizable ? size : null, onResize: resizable ? setSize : null };
+  const panelProps = { panels, onSelect, error, size: resizable ? size : null, onResize: resizable ? setSize : null, others: resizable ? { performance: { size: perfSize, onResize: setPerfSize } } : {} };
   if (!sbs) return <HudPanel {...panelProps} panelRef={panel} />;
   return (
     <div className={`sbs-eyes panels ${sbs}`} ref={panel}>
@@ -952,11 +1007,11 @@ function ResizeHandle({ stretch = 1, onResize }) {
   return <div className="hud-resize" onPointerDown={onPointerDown} onDoubleClick={() => onResize(null)} title="Resize (double-click to fit)" />;
 }
 
-function HudPanel({ panelRef, panels, onSelect, error, size, onResize, stretch }) {
+function HudPanel({ others = {}, panelRef, panels, onSelect, error, size, onResize, stretch }) {
   return (
     <div className="hud-stack" ref={panelRef}>
       {panels.map((panel, i) => (
-        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={i === 0 ? error : null} size={i === 0 ? size : null} onResize={i === 0 ? onResize : null} stretch={stretch} />
+        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={i === 0 ? error : null} size={i === 0 ? size : others[panel.id]?.size} onResize={i === 0 ? onResize : others[panel.id]?.onResize} stretch={stretch} />
       ))}
     </div>
   );
@@ -964,6 +1019,8 @@ function HudPanel({ panelRef, panels, onSelect, error, size, onResize, stretch }
 
 function Panel({ panel, onSelect, error, size, onResize, stretch }) {
   const { toggle, open } = panel;
+  // (a press in Performance leaves the controls' focus where it is)
+  const aside = { 'data-panel': panel.id, onMouseDown: panel.id === 'performance' ? (e) => e.preventDefault() : undefined };
   const button = (
     <button className="collapse" onClick={() => onSelect(toggle.id)} aria-label={toggle.label} aria-expanded={panel.items.length ? open : undefined} title={toggle.label}>
       <Icon name={toggle.icon} />
@@ -971,14 +1028,14 @@ function Panel({ panel, onSelect, error, size, onResize, stretch }) {
   );
   if (!open) {
     return (
-      <aside className="hud collapsed">
+      <aside className="hud collapsed" {...aside}>
         <header>{button}</header>
       </aside>
     );
   }
   const status = (Array.isArray(panel.status) ? panel.status : [panel.status]).filter(Boolean);
   return (
-    <aside className="hud" style={size ? { '--hud-width': `${size.width}px`, '--hud-height': `${size.height}px` } : undefined}>
+    <aside className="hud" {...aside} style={size ? { '--hud-width': `${size.width}px`, '--hud-height': `${size.height}px` } : undefined}>
       <header>
         {button}
         <h1>{panel.title}</h1>
@@ -1023,6 +1080,7 @@ const SpeechRecognizer = typeof window !== 'undefined' ? (window.SpeechRecogniti
 
 export default function App() {
   const [viewerState, actions] = useViewerState();
+  const perf = useSyncExternalStore(subscribePerf, getPerf);
   useKeyboard(actions);
   const selectRef = useRef(null);
   useMenuKeys(selectRef);
@@ -1432,10 +1490,10 @@ export default function App() {
   pose.reach = state.stars3d && state.galaxies ? REACH_LY.galaxies : REACH_LY.stars;
   pose.skyNearest = nearestFor(SKY_MAPS[state.skyMap]);
   const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
-  if (inSky && state.stars3d) groundCredits.push(creditRow('Stars in 3D: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
-  if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('The Galaxy: a model, after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
+  if (inSky && state.stars3d) groundCredits.push(creditRow('Milky Way Stars: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
+  if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('Milky Way Model: after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
   if (inSky && state.stars3d && state.galaxies) groundCredits.push(creditRow('Galaxies: the Local Volume Database (A. Pace, CC0); further out, the NASA/IPAC Extragalactic Database’s Local Volume Sample (Cook et al. 2023), clusters pulled back to round, brighter where they’re crowded'));
-  if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('The minimap: NASA Blue Marble, via NASA GIBS'));
+  if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('Globe: NASA Blue Marble, via NASA GIBS'));
   if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
   const minimapOf = state.minimap && !inSky && atMoon && worldHere.id !== 'sun' ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)
   if (minimapOf && minimapOf !== worldMap(worldHere.id, state.worldImagery).credit) groundCredits.push(creditRow(minimapOf));
@@ -1447,38 +1505,29 @@ export default function App() {
     !where && state.locating ? 'Finding where you are…' : null,
     xrStatus,
   ];
-  // Stats' progress bar: tiles loaded (every kind) since loading last stood at 0, over those and the ones loading; full while none are
+  // the Performance panel's own row: tiles loaded (every kind) since loading last stood at 0, over those and the ones loading; full while none are
   const loadBar = useRef({ base: 0 });
-  let loadShare = 1;
-  if (where?.stats?.tiles) {
-    const loading = where.stats.tiles.reduce((n, t) => n + (t.loading || 0), 0);
-    const done = where.stats.loadsDone ?? 0;
-    const bar = loadBar.current;
-    if (loading === 0 || done < bar.base) bar.base = done; // (a kind's count started again: from here)
-    const fresh = done - bar.base;
-    loadShare = loading === 0 ? 1 : fresh / (fresh + loading);
-  }
-  // the well at the foot of Options: the stats (Display → Stats), or none
-  const infoWell =
-    state.stats && where
-      ? [
-          ...perfRows(where.stats.perf), // (the frames: perf.js)
-          ...(where.stats.wind ? [['Wind', where.stats.wind]] : []),
-          ...(where.stats.rain ? [['Precipitation', where.stats.rain]] : []),
-          // (a row per kind of tile: Globe.tileStats)
-          ...where.stats.tiles.map((t) => [
-            t.name,
-            [t.drawn != null && `${t.drawn} drawn`, `${t.ready} loaded`, `${t.loading} loading`, t.deepest != null && `finest zoom ${t.deepest}`, t.extra].filter(Boolean).join(' · '),
-            2,
-          ]),
-          // (the tiles' progress, a bar the well's width: no name, no value; last)
-          ['', '', 1, loadShare],
-        ]
-      : [];
+  const tiles = where?.stats.tiles ?? [];
+  const loading = tiles.reduce((n, t) => n + (t.loading || 0), 0);
+  const loaded = where?.stats.loadsDone ?? 0;
+  if (loading === 0 || loaded < loadBar.current.base) loadBar.current.base = loaded; // (a kind's count started again: from here)
+  const fresh = loaded - loadBar.current.base;
+  const loadShare = loading === 0 ? 1 : fresh / (fresh + loading);
+  // (reddish when it's stayed low: every batch starts at 0, so not at once)
+  if (loadShare >= LOAD_LOW) loadBar.current.lowSince = null;
+  else loadBar.current.lowSince ??= performance.now();
+  const loadSlow = loadBar.current.lowSince != null && performance.now() - loadBar.current.lowSince > LOAD_LOW_MS;
+  // (pointed at: a line per kind of tile, and how the live layers are doing)
+  const loadTitle = [
+    ...tiles.map((t) => `${t.name}: ${[t.drawn != null && `${t.drawn} drawn`, `${t.ready} loaded`, `${t.loading} loading`, t.deepest != null && `finest zoom ${t.deepest}`, t.extra].filter(Boolean).join(', ')}`),
+    where?.stats.wind && `Wind: ${where.stats.wind}`,
+    where?.stats.rain && `Precipitation: ${where.stats.rain}`,
+  ].filter(Boolean).join('\n');
+  const performanceRows = [['Tile Loading', where ? `${Math.floor(loadShare * 100)}%` : '–', { ...(where && { meter: loadShare }), warn: loadSlow, title: loadTitle }]];
   // Location's well: where you are, how high, the address there, the imagery's date
   const nearer = where ? 1 / (where.clearance / where.scale) : 1; // (in Space: how many times nearer the stars than from its middle)
   const among = inSky ? where?.away : null; // (out among the 3D stars)
-  const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where?.body === 'sun' ? formatSolar(where.lat, where.lon) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 4) : '–'; // (also the Header Label)
+  const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where?.body === 'sun' ? formatSolar(where.lat, where.lon) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 3) : '–'; // (also the Header Label)
   const locationInfo = among ? [
     ['Distance', fromTheSun(among.sun)],
     ['Looking', formatRaDec(where.lon, where.lat)],
@@ -1496,8 +1545,8 @@ export default function App() {
   ];
 
   const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale, away: where.away?.at.map((v) => v * SKY_LY) }, worldHere.radius);
-  const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, infoWell, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
-  const items = menuItems(menuState, { passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, voice: Boolean(SpeechRecognizer) });
+  const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
+  const items = menuItems(menuState, { inXR, passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, voice: Boolean(SpeechRecognizer) });
   const onSelect = (id) => {
     const slide = parseSlide(id);
     const typed = parseSearchText(id);
@@ -1517,11 +1566,13 @@ export default function App() {
       actions.closeDropdown(choice.id);
       choose(choice.id, choice.value);
     } else if (id === MENU_TOGGLE) actions.toggleMenu();
+    else if (id === PERFORMANCE_TOGGLE) actions.togglePerformance();
     else if (id === VIEW_TOGGLE) {
       if (inXR) exitXR();
       else selectView('hmd');
     } else if (items.find((item) => item.id === id)?.group) actions.toggleGroup(id, items);
     else if (settingItems(items).find((item) => item.id === id)?.dropdown) actions.toggleDropdown(id, items);
+    else if (id.startsWith(LINK_PREFIX)) openLink(id);
     else if (id === 'saveLocation') here >= 0 ? forgetSaved(here) : saveHere();
     else if (id === 'myLocation') findMe();
     else if (id === 'approximate') goBack();
@@ -1532,6 +1583,7 @@ export default function App() {
     else if (id === 'locationMarkers') actions.setMap({ locationMarkers: !state.locationMarkers });
     else if (id === 'borders') actions.setMap({ borders: !state.borders });
     else if (id === 'rain') actions.setMap({ rain: !state.rain });
+    else if (id === 'lighting') actions.setMap({ lighting: state.lighting === 'overhead' ? 'sun' : 'overhead' });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
     else if (id === 'minimap') actions.setMap({ minimap: !state.minimap });
@@ -1551,7 +1603,6 @@ export default function App() {
         () => actions.setCacheCleared(true),
         (e) => setError(`Couldn't clear the tile cache: ${describe(e)}`),
       );
-    else if (id === 'stats') actions.toggleStats();
     else if (id === 'tileStatus') actions.toggleTileStatus();
     else if (id === 'controllerGuide') actions.toggleControllerGuide();
     else if (id === 'vsync') actions.toggleVSync();
@@ -1579,6 +1630,7 @@ export default function App() {
     else if (id === 'vibration') actions.setVibration(value);
     else if (id === 'gyroSensitivity') actions.setGyroSensitivity(value);
     else if (id === 'volume') actions.setVolume(value);
+    else if (id === 'temperatureSaturation') actions.setMap({ temperatureSaturation: snapToSlider(TEMPERATURE_SATURATION, value) });
     else if (id === 'detail') actions.setMap({ detail: snapToSlider(DETAIL, value) });
     else if (id === 'tileMemory') actions.setMap({ tileMemory: snapToSlider(TILE_MEMORY, value) });
     else if (id === 'xrResolution') actions.setXRResolution(value);
@@ -1618,8 +1670,18 @@ export default function App() {
   const panels = {
     options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves }),
     view: views.includes('hmd') ? viewPanel(inXR) : null,
+    performance: performancePanel({ open: state.performanceOpen, perf, rows: performanceRows }),
   };
-  const leftPanels = [panels.options, ...(panels.view ? [panels.view] : [])];
+  const leftPanels = [panels.options, ...(panels.view ? [panels.view] : []), panels.performance];
+  // the frames measured (perf.js) while the Performance panel's open
+  useEffect(() => {
+    const undo = [addEffect(perfFrameStart), addAfterEffect(perfFrameEnd)];
+    return () => undo.forEach((f) => f());
+  }, []);
+  useEffect(() => setPerf({ vsync: state.vsync }), [state.vsync]);
+  useEffect(() => watchPerf(state.performanceOpen), [state.performanceOpen]);
+  useEffect(() => setTemperatureSaturation(state.temperatureSaturation), [state.temperatureSaturation]);
+  useEffect(() => setLighting(state.lighting), [state.lighting]);
   const globeOptions = useMemo(
     () => ({ imagery: state.imagery, worldImagery: state.worldImagery, solarMotion: state.solarMotion, solarFeatures: state.solarFeatures, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
     [state.imagery, state.worldImagery, state.solarMotion, state.solarFeatures, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
@@ -1637,13 +1699,14 @@ export default function App() {
         flat
         dpr={[1, 2]}
         camera={{ position: [0, 1.6, 0], fov: FOV.default, near: 0.05, far: 1e4 }}
-        onCreated={({ gl }) =>
+        onCreated={({ gl }) => {
+          setPerf({ renderer: gl });
           gl.domElement.addEventListener('webglcontextlost', () => {
             console.error('[earth] WebGL context lost');
             rememberError('the graphics context was lost');
             setContextLost(true);
-          })
-        }
+          });
+        }}
       >
         <XR store={store}>
           <Suspense fallback={null}>
@@ -1683,20 +1746,20 @@ export default function App() {
       {state.handheld ? (
         <>
           <CardboardOverlay split={state.stereo} onExit={exitXR} />
-          {menuOverlay && <Hud panels={[panels.options]} onSelect={onSelect} error={error} />}
+          {menuOverlay && <Hud panels={[panels.options, panels.performance]} onSelect={onSelect} error={error} />}
         </>
       ) : sessionActive ? (
         menuOverlay && (
           <XROverlay>
-            <Hud panels={[panels.options]} onSelect={onSelect} error={error} />
+            <Hud panels={[panels.options, panels.performance]} onSelect={onSelect} error={error} />
           </XROverlay>
         )
       ) : (
         <>
-          {/* a menu has the controls' focus (Options open to the gamepad): the rest of the window dims (threejs-ui) */}
-          <div className={`menu-dim${state.menuOpen && input === 'pad' ? ' on' : ''}`} aria-hidden="true" />
           <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
-          <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} gyro={gyroUse.on} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} input={input} gyro={gyroUse.on} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          {/* Options open: all but the panels dims, whatever the input, till it's closed (a click outside does too); after the Header Label, to cover it (threejs-ui) */}
+          {state.menuOpen && <div className="menu-dim" aria-hidden="true" />}
         </>
       )}
     </>

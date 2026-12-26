@@ -1,6 +1,6 @@
 // The mouse's cursors over the world (DesktopControls in Earth.jsx), by what a press or a drag does there:
 //   over the ground, or the sky:      grab      (a left or middle drag moves over it, or turns the view)
-//   over the Moon (or, there, the Earth): pointer (a click flies there)
+//   over another world, or a place's or a star's name (lit blue): pointer (a click flies there)
 //   dragging the ground or the sky:   grabbing
 //   looking round, on the spot:       LOOK      (Controls → Orbit: User's icon)
 //   spinning the world round its centre: ORBIT (Orbit: Object's icon)

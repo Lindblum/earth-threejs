@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { GALACTIC_FROM_SKYBOX, J2000_FROM_GALACTIC, SUN_ANGULAR_RADIUS, fromRaDec, sky, updateSky } from './sky.js';
+import { LIT, inView, worldNames } from './labelAim.js';
 import { CONSTELLATION_STYLES, FiguresAmongStars, SkyNames, loadConstellations, skyNames } from './constellations.js';
 import { ATMOSPHERE_GLSL, RT, altitudeKm, atmosphereUniforms, sunColorFrom } from './atmosphere.js';
 import { WGS84_A, WGS84_B } from './geo.js';
@@ -15,9 +16,10 @@ import { GalaxyModel } from './galaxyModel.js';
 import { SKY_LY } from './EarthPose.js';
 import { BODIES, EARTH, MOON, SKY, SUN, bodyCentre, bodyToEcef, bodyTurn, planetOf, SUN_SMALL } from './bodies.js';
 import { worldPicture } from './worldPictures.js';
+import { overhead } from './lighting.js';
 import { RINGED, RINGS, RING_SHADOW_GLSL, loadRings, placeRings, ringUniforms, ringsMesh } from './rings.js';
 import { EARTH_ORDER } from './earthDepth.js';
-import { WIDE_LABEL, WIDE_PARS, bendSprite, overlay, wideUniforms } from './wideView.js';
+import { WIDE_LABEL, WIDE_PARS, bendSprite, isWide, overlay, wideUniforms } from './wideView.js';
 
 // The sky in its place now (see sky.js): the stars (the skybox, turned to
 // them), Layers → Constellations (their figures and names), the Sun, the Moon,
@@ -69,6 +71,7 @@ const BODY_NAME_GAP = 0.6 * DEG; // from the body's edge to its name
 // every world in the sky, the Earth and the Moon first (their meshes their own), the rest as worldMesh draws them
 const SKY_IDS = ['earth', 'moon', 'mercury', 'venus', 'mars', 'phobos', 'vesta', 'ceres', 'jupiter', 'io', 'europa', 'ganymede', 'saturn', 'enceladus', 'uranus', 'neptune', 'pluto', 'charon'];
 const BODY_NAMES = ['Earth', 'Moon', 'Sun', ...SKY_IDS.slice(2).map((id) => BODIES[id].name)];
+const NAME_IDS = ['earth', 'moon', 'sun', ...SKY_IDS.slice(2)]; // (theirs)
 const NAMED_FIRST = ['Sun', 'Earth', 'Jupiter', 'Saturn', 'Venus', 'Mars', 'Mercury', 'Uranus', 'Neptune', 'Pluto', 'Moon', ...BODY_NAMES].map((name) => BODY_NAMES.indexOf(name)).filter((i, k, all) => all.indexOf(i) === k);
 const _camTurn = new THREE.Quaternion();
 const nameIndex = (k) => (k < 2 ? k : k + 1); // (SKY_IDS' k-th's name: the Sun's is the third)
@@ -286,7 +289,7 @@ function moonMesh() {
   texture.anisotropy = 4;
   const material = new THREE.ShaderMaterial({
     name: 'Moon',
-    uniforms: { map: { value: texture }, sun: { value: new THREE.Vector3(1, 0, 0) } },
+    uniforms: { map: { value: texture }, overhead, sun: { value: new THREE.Vector3(1, 0, 0) } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vNormal;
@@ -299,11 +302,12 @@ function moonMesh() {
     fragmentShader: /* glsl */ `
       uniform sampler2D map;
       uniform vec3 sun; // (world)
+      uniform float overhead; // 1: Layers → Lighting: Overhead
       varying vec2 vUv;
       varying vec3 vNormal;
       void main() {
         vec3 albedo = texture2D(map, vUv).rgb;
-        float light = max(dot(normalize(vNormal), sun), 0.0);
+        float light = max(max(dot(normalize(vNormal), sun), 0.0), overhead);
         gl_FragColor = vec4(albedo * (1.25 * light + ${EARTHSHINE}), 1.0);
         #include <colorspace_fragment>
       }`,
@@ -348,7 +352,7 @@ function earthMesh() {
   night.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.ShaderMaterial({
     name: 'SkyEarth',
-    uniforms: { day: { value: day }, night: { value: night }, sun: { value: new THREE.Vector3(1, 0, 0) } },
+    uniforms: { day: { value: day }, night: { value: night }, overhead, sun: { value: new THREE.Vector3(1, 0, 0) } },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vNormal;
@@ -365,12 +369,13 @@ function earthMesh() {
       uniform sampler2D day;
       uniform sampler2D night;
       uniform vec3 sun; // (world)
+      uniform float overhead;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vView;
       void main() {
         vec3 n = normalize(vNormal);
-        float mu = dot(n, sun);
+        float mu = max(dot(n, sun), overhead * 2.0 - 1.0);
         float lit = smoothstep(-0.08, 0.12, mu);
         vec3 c = texture2D(day, vUv).rgb * (1.1 * max(mu, 0.0) + 0.04 * lit);
         c += texture2D(night, vUv).rgb * 0.35 * (1.0 - lit);
@@ -399,7 +404,7 @@ function worldMesh(id, geometry) {
     name: `Sky-${id}`,
     defines: ringed ? { RINGED: 1 } : {},
     // (its picture asked for the first time it's big enough to see: see pictureOnSight; till then, its colour)
-    uniforms: { map: { value: null }, color: { value: new THREE.Color(BODIES[id].color) }, pictured: { value: 0 }, sun: { value: new THREE.Vector3(1, 0, 0) }, ...(ringed ? { ...ringUniforms(id), sunHere: { value: new THREE.Vector3(1, 0, 0) }, squash: { value: 1 - BODIES[id].flattening } } : {}) },
+    uniforms: { map: { value: null }, color: { value: new THREE.Color(BODIES[id].color) }, pictured: { value: 0 }, overhead, sun: { value: new THREE.Vector3(1, 0, 0) }, ...(ringed ? { ...ringUniforms(id), sunHere: { value: new THREE.Vector3(1, 0, 0) }, squash: { value: 1 - BODIES[id].flattening } } : {}) },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vNormal;
@@ -421,6 +426,7 @@ function worldMesh(id, geometry) {
       uniform vec3 color;
       uniform float pictured;
       uniform vec3 sun; // (world)
+      uniform float overhead;
       varying vec2 vUv;
       varying vec3 vNormal;
       #ifdef RINGED
@@ -430,9 +436,9 @@ function worldMesh(id, geometry) {
       #endif
       void main() {
         vec3 albedo = pictured > 0.5 ? texture2D(map, vUv).rgb : color * color; // (the colour's sRGB: roughly linear)
-        float light = max(dot(normalize(vNormal), sun), 0.0);
+        float light = max(max(dot(normalize(vNormal), sun), 0.0), overhead);
         #ifdef RINGED
-        light *= ringShade(vAt, sunHere);
+        light *= mix(ringShade(vAt, sunHere), 1.0, overhead);
         #endif
         gl_FragColor = vec4(albedo * (1.25 * light + 0.01), 1.0);
         #include <colorspace_fragment>
@@ -526,6 +532,7 @@ function bodyNamesMesh() {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 12), 3));
   geometry.setAttribute('corner', new THREE.Float32BufferAttribute(new Float32Array(n * 8), 2));
   geometry.setAttribute('fade', new THREE.Float32BufferAttribute(new Float32Array(n * 4), 1));
+  geometry.setAttribute('lit', new THREE.Float32BufferAttribute(new Float32Array(n * 4), 1)); // (1: pointed at)
   const uvs = [];
   const index = [];
   BODY_NAMES.forEach((_, i) => {
@@ -541,14 +548,17 @@ function bodyNamesMesh() {
   texture.colorSpace = THREE.SRGBColorSpace;
   const material = new THREE.ShaderMaterial({
     name: 'BodyNames',
-    uniforms: { map: { value: texture }, ...wideUniforms },
-    vertexShader: BILLBOARD_VERTEX.replace('void main() {', 'attribute float fade;\n  varying float vFade;\n  void main() {\n    vFade = fade;'),
+    uniforms: { map: { value: texture }, blue: { value: new THREE.Color(LIT) }, ...wideUniforms },
+    vertexShader: BILLBOARD_VERTEX.replace('void main() {', 'attribute float fade;\n  attribute float lit;\n  varying float vFade;\n  varying float vLit;\n  void main() {\n    vFade = fade;\n    vLit = lit;'),
     fragmentShader: /* glsl */ `
       uniform sampler2D map;
+      uniform vec3 blue;
       varying vec2 vUv;
       varying float vFade;
+      varying float vLit;
       void main() {
         vec4 t = texture2D(map, vUv);
+        t.rgb = mix(t.rgb, t.rgb * blue, vLit); // (its letters white, its edge black)
         t.a *= vFade;
         if (t.a < 0.01) discard;
         gl_FragColor = t;
@@ -571,6 +581,8 @@ function placeName(mesh, i, dir, radius, shown, dt) {
   const c = mesh.geometry.attributes.corner;
   const f = mesh.geometry.attributes.fade;
   const fades = mesh.userData.fade;
+  const l = mesh.geometry.attributes.lit;
+  const lit = worldNames.lit.has(NAME_IDS[i]) ? 1 : 0;
   fades[i] = THREE.MathUtils.clamp(fades[i] + (shown ? 1 : -1) * Math.min(0.1, dt) / BODY_NAME_FADE_S, 0, 1);
   const on = fades[i] > 0;
   const [w, h] = mesh.userData.size[i].map((v) => v * getLabelScale());
@@ -581,10 +593,12 @@ function placeName(mesh, i, dir, radius, shown, dt) {
     const top = k >= 2;
     c.setXY(i * 4 + k, on ? x0 + (right ? w : 0) : 0, on ? (top ? h / 2 : -h / 2) : 0);
     f.setX(i * 4 + k, fades[i]);
+    l.setX(i * 4 + k, lit);
   }
   p.needsUpdate = true;
   c.needsUpdate = true;
   f.needsUpdate = true;
+  l.needsUpdate = true;
 }
 
 const _coveredDir = new THREE.Vector3();
@@ -678,7 +692,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
   const things = useMemo(() => {
     const sphere = new THREE.SphereGeometry(1, 48, 24);
     const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), galaxy: new GalaxyModel(ORDER.galaxy), galaxies: new GalaxyCloud(inTheSky, ORDER.galaxy), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
-    t.stars.group.add(t.galaxy.mesh, t.galaxies.group); // (Layers → Galaxy Model, round them; Layers → Galaxies, far beyond)
+    t.stars.group.add(t.galaxy.mesh, t.galaxies.group); // (Layers → Milky Way Model, round them; Layers → Galaxies, far beyond)
     t.worlds = Object.fromEntries(SKY_IDS.slice(2).map((id) => [id, worldMesh(id, sphere)]));
     t.rings = Object.fromEntries(RINGED.map((id) => [id, ringsMesh(id)]));
     t.meshes = { earth: t.earth, moon: t.moon, ...t.worlds }; // (each world's, SKY_IDS' ids)
@@ -703,6 +717,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     () => () => {
       things.constellations.userData.gone = true;
       skyNames.shown = [];
+      worldNames.at = null;
       things.markers.userData.gone = true;
       things.markers.userData.names?.dispose();
       things.stars.dispose();
@@ -817,7 +832,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       k.userData.names?.update(camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, pose.skyDistance, c.visible ? c.userData.names : null);
     }
 
-    // in Space, the 3D stars (Layers → 3D Stars)
+    // in Space, the 3D stars (Layers → Milky Way Stars)
     _eyeLy.copy(pose.eye).multiplyScalar(SKY_LY);
     things.galaxy.update(cloud.group.visible && pose.out && galaxyModel, _eyeLy, starScale(pose), gl.xr.isPresenting);
     if (among) {
@@ -859,7 +874,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     sunMaterial.wide.value = inSky ? 1 : 1 - THREE.MathUtils.smoothstep(Math.log10(sunDistance), ...SUN_DIMS);
     sunMaterial.discDeg.value = Math.max(0.02, Math.asin(Math.min(1, SUN_RADIUS / sunDistance / sunNear)) / DEG);
     // (a name in the sky can be clicked while it's dark enough to see)
-    const dark = home !== EARTH || altitudeKm(_viewer) > 100 || _viewer.dot(sky.sun) < -0.1 * _viewer.length();
+    const dark = home !== EARTH || altitudeKm(_viewer) > 100 || (!overhead.value && _viewer.dot(sky.sun) < -0.1 * _viewer.length());
     // (in a bent view, drawn over it: none under the ground, or in daylight)
     for (const g of [c, k]) {
       const names = g.userData.names;
@@ -969,6 +984,19 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
         }
         placeName(names, i, m.dir, m.radius, m.shown, dt);
       }
+      worldNames.at = (ray) => {
+        if (!names.visible || isWide()) return null; // (a bent view: their discs only)
+        const to = inView(ray.direction, camera);
+        if (!to) return null;
+        for (const i of NAMED_FIRST) {
+          const at = named[i].shown && inView(named[i].dir, camera);
+          if (!at) continue;
+          const [w, h] = names.userData.size[i].map((v) => v * getLabelScale());
+          const x = to.x - at.x - named[i].radius - BODY_NAME_GAP;
+          if (x > 0 && x < w && Math.abs(to.y - at.y) < h / 2) return BODIES[NAME_IDS[i]];
+        }
+        return null;
+      };
     }
   });
 

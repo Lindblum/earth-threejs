@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { TEMPERATURE_GLSL, temperatureSaturation } from './temperature.js';
 
 // The clouds' data as the shaders see it, shared by the cloud layers (see
 // clouds.js) and the ground beneath them (their shadows: see tileMaterial.js).
@@ -8,10 +9,11 @@ import * as THREE from 'three';
 // a finer patch over it (`…PatchBox`: its west and north edges, its width and
 // height, in the world map's uvs; `…PatchOn`: 0 or 1), each with its
 // shading (see tileWorker.js cloudShading). A cloud map's texel: R cover, G
-// top / MAX_TOP_KM, B 255 where there's data; uvs: longitude and latitude
+// top / MAX_TOP_KM, B 255 where there's data, A how warm it looks from above (TOP_K); uvs: longitude and latitude
 // (u east from -180 degrees, v south from the north pole).
 
 export const MAX_TOP_KM = 15; // (as the worker encodes heights: 0 to 255 for 0 to this)
+export const TOP_K = [180, 320]; // (as the worker encodes the tops' temperatures, K)
 export const PATCH_EDGE = 0.08; // the patch fades into the world's map over this much of its width at its edges
 export const SLOPE_ENC = 4; // (as the worker encodes the tops' slopes)
 // the layers (clouds.js): their heights, and how far apart; a full column's opacity, all its layers together
@@ -44,6 +46,7 @@ export const cloudUniforms = {
   cloudPrevPatchOn: { value: 0 },
   cloudFade: { value: 1 },
   cloudShadowOn: { value: 0 }, // the ground shaded by them, 0 to 1 (0: none: clouds off, or no data yet; between: fading in or out)
+  temperatureSaturation, // (Layers → Temperature Saturation)
 };
 
 /**
@@ -51,6 +54,8 @@ export const cloudUniforms = {
  * - cloudColumnNow(uv), cloudColumnWas(uv): the set now, the one before
  * - cloudBlend(was, now): the two as one column (cover mixed, top weighted by each one's cover)
  * - cloudShadeAt(uv): the shading (slopes, hollow, visible detail: RGBA as the worker's), the fading sets blended
+ * - cloudWarmth(uv): the temperature (°C) of what's seen from above there, the fading sets blended
+ * - cloudTint(uv): the colour to multiply the cloud's by, for that (white with no Temperature Saturation)
  * - cloudUv(ecef): the uvs of a point (ECEF, m)
  * - cloudLayerAlpha(column, km): how much of a column's cloud the layer at km shows
  * - cloudStack(column): the layers together as seen from above: (opacity, the height (km) their colour
@@ -58,6 +63,7 @@ export const cloudUniforms = {
  *   (cloudSurface.js) shows as opaque, and as high, as the layers do
  */
 export const CLOUD_GLSL = /* glsl */ `
+${TEMPERATURE_GLSL}
 uniform sampler2D cloudMap;
 uniform sampler2D cloudShade;
 uniform sampler2D cloudPatchMap;
@@ -114,6 +120,26 @@ vec4 cloudShadeAt(vec2 uv) {
   vec4 now = cloudShadeOf(cloudMap, cloudShade, cloudPatchMap, cloudPatchShade, cloudPatchBox, cloudPatchOn, uv);
   if (cloudFade >= 1.0) return now;
   return mix(cloudShadeOf(cloudPrevMap, cloudPrevShade, cloudPrevPatchMap, cloudPrevPatchShade, cloudPrevPatchBox, cloudPrevPatchOn, uv), now, cloudFade);
+}
+float cloudWarmthOf(sampler2D world, sampler2D fineMap, vec4 box, float on, vec2 uv) {
+  float t = texture2D(world, uv).a;
+  vec2 pu;
+  float inPatch = cloudInPatch(box, on, uv, pu);
+  vec4 fine = texture2D(fineMap, clamp(pu, 0.0, 1.0));
+  return mix(t, fine.a, inPatch * fine.b);
+}
+float cloudWarmth(vec2 uv) {
+  float t = cloudWarmthOf(cloudMap, cloudPatchMap, cloudPatchBox, cloudPatchOn, uv);
+  if (cloudFade < 1.0) {
+    float was = cloudWarmthOf(cloudPrevMap, cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv);
+    t = was > 0.0 ? mix(was, t, cloudFade) : t; // (0: there was no map)
+  }
+  return ${TOP_K[0].toFixed(1)} + ${(TOP_K[1] - TOP_K[0]).toFixed(1)} * t - 273.15;
+}
+vec3 cloudTint(vec2 uv) {
+  if (temperatureSaturation <= 0.0) return vec3(1.0); // (a uniform: the same way for every pixel)
+  vec3 c = temperatureColor(cloudWarmth(uv));
+  return mix(vec3(1.0), c / max(c.r, max(c.g, c.b)), temperatureSaturation);
 }
 float cloudLayerAlpha(vec2 t, float km) {
   float top = t.y * ${MAX_TOP_KM.toFixed(1)};
