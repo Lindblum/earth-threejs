@@ -12,6 +12,7 @@ import { BODIES, SKY, WORLDS } from './bodies.js';
 import { controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
 import { FLAT_MAX } from './wideView.js';
+import { THEMES, themeLabel, themeOptions } from './theme.js';
 
 export const MENU_TITLE = 'Earth';
 
@@ -343,7 +344,7 @@ export function menuItems(state, env) {
           group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'temperatureSaturation', 'auroras', ...(MAGNETIC.offered ? ['magneticField'] : []), 'lighting', 'nightLights', 'constellations', 'minimap', 'tileStatus', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
-    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'vsync', 'xrResolution', 'scaleMode']),
+    group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'vsync', 'xrResolution', 'scaleMode']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
     {
       // (read-only; its text can be selected, to copy the version)
@@ -743,6 +744,13 @@ function settingsById(state, env) {
       ),
     },
     {
+      id: 'theme', // (state.theme: the one shown, the system's light or dark until one's chosen)
+      label: `Theme: ${themeLabel(state.theme)}`,
+      icon: 'theme',
+      title: "The menus' colours (until you choose, your system's light or dark)",
+      dropdown: dropdown(state, 'theme', themeOptions(), state.theme),
+    },
+    {
       id: 'view',
       label: `View Mode: ${VIEW_LABELS[state.view]}`,
       icon: VIEW_ICONS[state.view],
@@ -836,7 +844,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, auroras: flag, magneticField: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, quasars: flag, cosmicFlows: flag, redshift: flag ? 1 : 0, cmb: flag ? 1 : 0, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { theme: 'light', realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, auroras: flag, magneticField: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, quasars: flag, cosmicFlows: flag, redshift: flag ? 1 : 0, cmb: flag ? 1 : 0, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -847,6 +855,7 @@ function labelSets(env) {
             if (item.slider) sliderNames.add(splitLabel(item.label).name);
           }
         }
+  for (const theme of THEMES) labels.add(`Theme: ${themeLabel(theme)}`);
   labels.add('Saved Locations: 100');
   for (const w of [...WORLDS, SKY]) labels.add(`World: ${w.name}`);
   for (const maps of Object.values(WORLD_MAPS)) for (const m of Object.values(maps)) labels.add(`Imagery: ${m.label}`);

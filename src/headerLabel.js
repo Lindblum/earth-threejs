@@ -9,6 +9,7 @@
 // while Shift is held, the mouse and keyboard being the input (`shownOrbit`).
 import { iconSvg } from './Icon.jsx';
 import { getLastInput } from './controlsGuide.js';
+import { ui } from './theme.js';
 
 let shift = false;
 if (typeof window !== 'undefined') {
@@ -40,28 +41,29 @@ export function headerIcons({ view, orbit = null, input = null, gyro = false, he
   ].filter(Boolean);
 }
 
-const images = new Map(); // icon name -> Image (white), loading or loaded
+const images = new Map(); // the text's colour and icon name -> Image, loading or loaded
 
-/** Icon `name` as a white image for a canvas; `onLoad` once it's ready, if it isn't yet. */
+/** Icon `name` as an image for a canvas, in the theme's text colour; `onLoad` once it's ready, if it isn't yet. */
 function iconImage(name, onLoad) {
-  let img = images.get(name);
+  const key = `${ui.text} ${name}`;
+  let img = images.get(key);
   if (!img) {
     img = new Image();
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg(name, '#e8ecf6'))}`;
-    images.set(name, img);
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg(name, ui.text))}`;
+    images.set(key, img);
   }
   if (!img.complete && onLoad) img.addEventListener('load', onLoad, { once: true });
   return img;
 }
 
 /**
- * The XR Header Label drawn on `canvas` (a plaque): a dark rounded panel, `icons` down its left side in a row,
+ * The XR Header Label drawn on `canvas` (a plaque): a rounded panel in the theme's colours, `icons` down its left side in a row,
  * and `lines` ([main, second?]) centred in the rest, `color` the main line's. `onIconLoad`: called when an icon
  * that wasn't ready yet has loaded (draw again then). Or `parts` ([text, …], `mainPx` high) in place of `lines`: all in
  * one line with a | divider between, the panel only as wide as they need, in the middle of the canvas; returns where
  * each part is, [[from, to], …] (0 to 1 across the canvas).
  */
-export function drawHeaderLabel(canvas, { icons = [], lines, parts, color = '#e8ecf6', mainPx = 64 }, onIconLoad) {
+export function drawHeaderLabel(canvas, { icons = [], lines, parts, color = ui.text, mainPx = 64 }, onIconLoad) {
   // (the windowed label's look, physics-sandbox's: its fill, its --border outline, --text, the | divider)
   const ctx = canvas.getContext('2d');
   const w = canvas.width;
@@ -70,9 +72,9 @@ export function drawHeaderLabel(canvas, { icons = [], lines, parts, color = '#e8
   if (parts) return drawInOneLine(ctx, w, h, { icons, parts, color, mainPx }, onIconLoad);
   ctx.beginPath();
   ctx.roundRect(4, 4, w - 8, h - 8, 28);
-  ctx.fillStyle = 'rgba(10, 14, 28, 0.85)';
+  ctx.fillStyle = ui.label;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.strokeStyle = ui.border;
   ctx.lineWidth = 3;
   ctx.stroke();
   const size = Math.round(h * 0.34);
@@ -104,7 +106,7 @@ export function drawHeaderLabel(canvas, { icons = [], lines, parts, color = '#e8
   ctx.font = `700 ${mainPx}px system-ui, sans-serif`;
   centred(lines[0], lines[1] ? h * 0.38 : h / 2);
   if (lines[1]) {
-    ctx.fillStyle = 'rgba(232, 236, 246, 0.75)';
+    ctx.fillStyle = ui.muted;
     ctx.font = '500 38px system-ui, sans-serif';
     centred(lines[1], h * 0.76);
   }
@@ -125,9 +127,9 @@ function drawInOneLine(ctx, w, h, { icons, parts, color, mainPx }, onIconLoad) {
   ctx.scale(k, k);
   ctx.beginPath();
   ctx.roundRect(0, -h / 2 + 4, full, h - 8, 24);
-  ctx.fillStyle = 'rgba(10, 14, 28, 0.85)';
+  ctx.fillStyle = ui.label;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.strokeStyle = ui.border;
   ctx.lineWidth = 3;
   ctx.stroke();
   ctx.textAlign = 'left';

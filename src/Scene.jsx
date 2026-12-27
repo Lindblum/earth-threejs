@@ -13,6 +13,7 @@ import { apeMode } from './apeMode.js';
 import { EARTH } from './bodies.js';
 import { getLastInput } from './controlsGuide.js';
 import { drawHeaderLabel, headerIcons } from './headerLabel.js';
+import { ui } from './theme.js';
 import { FramePacing } from './FramePacing.jsx';
 import { PhoneStereoCameraFeed, PhoneStereoXR } from './PhoneStereo.jsx';
 import { SideBySide } from './SideBySide.jsx';
@@ -312,7 +313,7 @@ function XRHeaderLabel({ world, scale, onSelect, text, view }) {
   useFrame((_, delta) => {
     if (!gl.xr.isPresenting) return;
     const icons = [...headerIcons({ view, input: getLastInput() }), ...(apeMode.on && world === EARTH.name ? ['ape'] : [])]; // (Gyro Turning is windowed only)
-    const key = `${icons.join()}|${world}|${scale.label}|${text}`;
+    const key = `${ui.id}|${icons.join()}|${world}|${scale.label}|${text}`;
     if (key !== plaque.text) {
       plaque.text = key;
       plaque.parts = drawHeaderLabel(plaque.canvas, { icons, parts: [world, scale.label, text], mainPx: 38 }, () => (plaque.text = null)); // (an icon loaded: drawn again)

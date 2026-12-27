@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { iconSvg } from './Icon.jsx';
 import { parseSlide, settingItems, slideEndId, slideId, snapToSlider, splitLabel } from './menu.js';
 import { useGazeTarget } from './Gaze.jsx';
 import { guideImage } from './controlsGuide.js';
+import { getTheme, subscribeTheme, ui } from './theme.js';
 
 // The panels in XR. Each draws a panel of the same template as the windowed
 // ones (menu.js optionsPanel, viewPanel: its toggle button, title, XR status,
@@ -50,12 +51,13 @@ const _point = new THREE.Vector3();
 
 const iconImages = new Map();
 function iconImage(name, onLoad) {
-  if (!iconImages.has(name)) {
+  const key = `${ui.strong} ${name}`; // (one for each theme's colour)
+  if (!iconImages.has(key)) {
     const img = new Image();
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg(name))}`;
-    iconImages.set(name, img);
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(iconSvg(name, ui.strong))}`;
+    iconImages.set(key, img);
   }
-  const img = iconImages.get(name);
+  const img = iconImages.get(key);
   if (!img.complete) img.addEventListener('load', onLoad, { once: true });
   return img;
 }
@@ -113,7 +115,6 @@ function labelWidth(label) {
 // panel's 120 px, as in xr-music-threejs), blue where it's filled, and the knob blue
 const TRACK = 280;
 const KNOB = 17; // the knob's radius
-const SLIDER_BLUE = '#5aa0ff';
 const sliderTrack = (r) => ({ x0: r.x + r.w - INSET - KNOB - TRACK, x1: r.x + r.w - INSET - KNOB });
 /** Slider `item`'s value at canvas x `px` on button rect `r`, snapped to its steps. */
 function sliderValueAt(item, r, px) {
@@ -230,9 +231,9 @@ function centredText(ctx, text, x, cy) {
 /** A well's dark framed box. */
 function drawWellFrame(ctx, r) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.fillStyle = ui.well;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.strokeStyle = ui.wellBorder;
   ctx.lineWidth = 2;
   ctx.stroke();
 }
@@ -256,24 +257,24 @@ function drawWell(ctx, r, meterOf) {
       const w = Math.min(TRACK, room - METER_VALUE);
       const h = 16;
       const x = r.x + r.w - WELL_PAD - w;
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
+      ctx.fillStyle = ui.ink(0.18);
       roundRect(ctx, x, cy(0) - h / 2, w, h, h / 2);
       ctx.fill();
       const full = w * clamp(meterOf(name) ?? meter, 0, 1);
       if (full > 1) {
         ctx.save();
         ctx.clip(); // (its round ends kept, however little there is)
-        ctx.fillStyle = warn ? '#ff5a5a' : SLIDER_BLUE;
+        ctx.fillStyle = warn ? ui.warnBar : ui.accent();
         roundRect(ctx, x, cy(0) - h / 2, full, h, h / 2);
         ctx.fill();
         ctx.restore();
       }
     }
     ctx.font = KV_FONT;
-    ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
+    ctx.fillStyle = ui.muted;
     centredText(ctx, fit(ctx, name, nameW), r.x + WELL_PAD, cy(0));
     ctx.font = KV_VALUE_FONT;
-    ctx.fillStyle = warn ? '#ff8a8a' : '#e8ecf6';
+    ctx.fillStyle = warn ? ui.warn : ui.text;
     wrap(ctx, String(value), meter != null ? METER_VALUE - 10 : room, lines).forEach((text, i) => centredText(ctx, text, vx, cy(i)));
     line += lines;
   }
@@ -299,9 +300,9 @@ function wrap(ctx, text, maxWidth, count) {
 
 function drawButtonFrame(ctx, r, { hot, disabled }) {
   roundRect(ctx, r.x, r.y, r.w, r.h, 18);
-  ctx.fillStyle = disabled ? 'rgba(255, 255, 255, 0.04)' : hot ? 'rgba(90, 160, 255, 0.42)' : 'rgba(255, 255, 255, 0.10)';
+  ctx.fillStyle = disabled ? ui.ink(0.04) : hot ? ui.accent(0.42) : ui.ink(0.10);
   ctx.fill();
-  ctx.strokeStyle = hot ? '#5aa0ff' : 'rgba(255, 255, 255, 0.16)';
+  ctx.strokeStyle = hot ? ui.accent() : ui.ink(0.16);
   ctx.lineWidth = hot ? 4 : 2;
   ctx.stroke();
 }
@@ -314,9 +315,13 @@ const SLAB_DEPTH_M = 0.01;
 const SLAB_GAP_M = 0.0005; // between the face and the slab's front, so they don't z-fight
 const FRAME_RADIUS = 40; // canvas px: the frame's rounding (see the panels' draw)
 const SLAB_MATERIALS = [
-  new THREE.MeshBasicMaterial({ color: 0x1c2230, transparent: true, opacity: 0.8, depthWrite: false }), // front and back
-  new THREE.MeshBasicMaterial({ color: 0x5a6782, transparent: true, opacity: 0.9, depthWrite: false }), // the sides
+  new THREE.MeshBasicMaterial({ color: ui.slab, transparent: true, opacity: 0.8, depthWrite: false }), // front and back
+  new THREE.MeshBasicMaterial({ color: ui.slabEdge, transparent: true, opacity: 0.9, depthWrite: false }), // the sides
 ];
+subscribeTheme(() => {
+  SLAB_MATERIALS[0].color.set(ui.slab);
+  SLAB_MATERIALS[1].color.set(ui.slabEdge);
+});
 
 const _worldScale = new THREE.Vector3();
 
@@ -381,6 +386,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
   const [pointerKey, setPointerKey] = useState(null);
   const [gazeKey, setGazeKey] = useState(null);
   const [iconsLoaded, setIconsLoaded] = useState(0);
+  const theme = useSyncExternalStore(subscribeTheme, getTheme); // (Display → Theme: drawn again in its colours)
   // (status: a line, or several)
   const statusLines = (Array.isArray(status) ? status : [status]).filter(Boolean);
   const statusKey = statusLines.join('|');
@@ -454,18 +460,18 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
     ctx.clearRect(0, 0, width, height);
 
     roundRect(ctx, 4, 4, width - 8, height - 8, 40);
-    ctx.fillStyle = 'rgba(12, 16, 28, 0.9)';
+    ctx.fillStyle = ui.panelXR;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+    ctx.strokeStyle = ui.ink(0.18);
     ctx.lineWidth = 4;
     ctx.stroke();
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = ui.strong;
     ctx.font = TITLE_FONT;
     if (open) centredText(ctx, fit(ctx, title, width - 2 * PAD - TOGGLE - 24), PAD + TOGGLE + 24, TITLE_Y);
     if (open && lines) {
-      ctx.fillStyle = 'rgba(232, 236, 246, 0.6)';
+      ctx.fillStyle = ui.muted;
       ctx.font = `400 26px ${FONT}`;
       statusLines.forEach((line, i) => centredText(ctx, fit(ctx, line, width - 2 * PAD), PAD, TITLE_Y + 34 + LINE_H * (i + 0.5)));
     }
@@ -502,9 +508,9 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
         const { option } = r;
         roundRect(ctx, r.x, r.y, r.w, r.h, 14);
         const hot = option.id === hovered;
-        ctx.fillStyle = hot ? 'rgba(90, 160, 255, 0.42)' : option.selected ? 'rgba(90, 160, 255, 0.28)' : 'rgba(255, 255, 255, 0.05)';
+        ctx.fillStyle = hot ? ui.accent(0.42) : option.selected ? ui.accent(0.28) : ui.ink(0.05);
         ctx.fill();
-        ctx.strokeStyle = hot ? 'rgba(90, 160, 255, 0.9)' : option.selected ? 'rgba(90, 160, 255, 0.7)' : 'rgba(255, 255, 255, 0.12)';
+        ctx.strokeStyle = hot ? ui.accent(0.9) : option.selected ? ui.accent(0.7) : ui.ink(0.12);
         ctx.lineWidth = hot ? 4 : 2;
         ctx.stroke();
         ctx.globalAlpha = option.disabled ? 0.4 : 1;
@@ -514,7 +520,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
           if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, tx, r.y + (r.h - OPTION_ICON) / 2, OPTION_ICON, OPTION_ICON);
           tx += OPTION_ICON + OPTION_ICON_GAP;
         }
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = ui.strong;
         ctx.font = OPTION_FONT;
         // (a saved location: its X at the right end, lit red when pointed at)
         const end = r.x + r.w - (option.remove ? r.h : 0);
@@ -524,7 +530,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
             roundRect(ctx, end + 6, r.y + 6, r.h - 12, r.h - 12, 10);
             ctx.fillStyle = 'rgba(255, 90, 90, 0.45)';
             ctx.fill();
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = ui.strong;
           }
           const x = iconImage('remove', redraw);
           ctx.globalAlpha = xHot ? 1 : 0.6;
@@ -546,7 +552,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
       ctx.globalAlpha = item.disabled ? 0.4 : 1;
       const img = iconImage(item.icon, redraw);
       if (img.complete && img.naturalWidth) ctx.drawImage(img, r.x + INSET, r.y + (r.h - ICON) / 2, ICON, ICON);
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = ui.strong;
       ctx.font = BUTTON_FONT;
       // the name on the left, the value against the right edge, then a dropdown's chevron
       const tx = r.x + INSET + ICON + ICON_GAP;
@@ -559,28 +565,28 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
         const ty = r.y + r.h / 2;
         ctx.lineCap = 'round';
         ctx.lineWidth = 10;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.strokeStyle = ui.ink(0.25);
         ctx.beginPath();
         ctx.moveTo(x0, ty);
         ctx.lineTo(x1, ty);
         ctx.stroke();
-        ctx.strokeStyle = SLIDER_BLUE;
+        ctx.strokeStyle = ui.accent();
         ctx.beginPath();
         ctx.moveTo(x0, ty);
         ctx.lineTo(kx, ty);
         ctx.stroke();
         if (hot) {
           // pointed at: a white ring round the knob
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+          ctx.fillStyle = ui.ink(0.5);
           ctx.beginPath();
           ctx.arc(kx, ty, KNOB + 7, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.fillStyle = SLIDER_BLUE;
+        ctx.fillStyle = ui.accent();
         ctx.beginPath();
         ctx.arc(kx, ty, KNOB, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#ffffff'; // (back to the label's white after the knob's blue)
+        ctx.fillStyle = ui.strong; // (back to the label's white after the knob's blue)
         right = x0 - 24;
       }
       const list = item.group ?? (item.search ? null : item.dropdown); // (the search row: no chevron; its places show beneath it)
@@ -616,10 +622,10 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
       }
       const x = bar.track.x + (bar.track.w - BAR) / 2;
       roundRect(ctx, x, bar.track.y, BAR, bar.track.h, BAR / 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillStyle = ui.ink(0.08);
       ctx.fill();
       roundRect(ctx, x, bar.thumb.y, BAR, bar.thumb.h, BAR / 2);
-      ctx.fillStyle = hovered === SCROLL_TRACK ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.4)';
+      ctx.fillStyle = hovered === SCROLL_TRACK ? ui.ink(0.7) : ui.ink(0.4);
       ctx.fill();
     }
 
@@ -628,7 +634,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
       // grid-game-threejs (its 2.2 cm handle, drawn 64 px wide)
       const hot = hovered === RESIZE;
       const k = 0.022 / PX_M / 64;
-      ctx.strokeStyle = hot ? '#9cc8ff' : 'rgba(255, 255, 255, 0.4)';
+      ctx.strokeStyle = hot ? ui.link : ui.ink(0.4);
       ctx.lineWidth = (hot ? 5 : 3) * k;
       ctx.lineCap = 'round';
       const corner = { x: width - 14 * k, y: height - 14 * k };
@@ -640,7 +646,7 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
       }
     }
     texture.needsUpdate = true;
-  }, [canvas, texture, width, height, rects, open, title, statusKey, hovered, iconsLoaded, meterTick, scrollTop, scrollMax, bar, viewTop, viewBottom]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [canvas, texture, width, height, rects, open, title, statusKey, hovered, iconsLoaded, theme, meterTick, scrollTop, scrollMax, bar, viewTop, viewBottom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The control at canvas px (px, py): the gear, a scroll control, or a setting or choice in view. */
   const controlAt = (px, py) => {

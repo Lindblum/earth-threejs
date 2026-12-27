@@ -262,7 +262,8 @@ function slerp(a, b, angle, f) {
 // Flying between worlds, the Earth, the Moon or another (a click on one in
 // the sky, see Earth.jsx; Location → World, Search): up from where you are,
 // swinging round toward the other body as you climb; across; and down to
-// LAND_HEIGHT over the point clicked, level, looking ahead and down at it.
+// LAND_HEIGHT over the point clicked, level, looking ahead and down at it (or,
+// to a place searched for or a view saved, as low as it's looked at from: `view`).
 //
 // One path all the way, with no joins to feel. The heights above the two
 // bodies are a and b, a + b the way between them: ln(a / b) goes evenly from
@@ -353,11 +354,13 @@ export class BodyFlight {
   /**
    * From where `pose` is to `target` (a body: bodies.js), over its point
    * (`lat`, `lon`, rad); `xr`: in a headset (the view's pitch is the head's
-   * then, not pose.pitch); `startPitch`: the window's pitch to land with.
+   * then, not pose.pitch); `startPitch`: the window's pitch to land with. `view`: how to land there,
+   * if not LAND_HEIGHT up: { height (m, above the ground), at (over the point itself, not short of it),
+   * heading, pitch (rad) }, each if given.
    */
-  constructor(pose, target, lat, lon, xr, startPitch) {
+  constructor(pose, target, lat, lon, xr, startPitch, view) {
     const landing = target.landing?.[xr ? 'xr' : 'window']; // (the Sun's its own)
-    startPitch = landing?.pitch ?? startPitch;
+    startPitch = (xr ? null : view?.pitch) ?? (view?.height ? null : landing?.pitch) ?? startPitch;
     this.free = true; // (Earth.jsx: the pose isn't followed meanwhile)
     this.home = pose.body;
     this.target = target;
@@ -374,12 +377,15 @@ export class BodyFlight {
     this.h0 = Math.max(1, this.home.toGeodetic(...pose.toEcef(this.head, _va).toArray()).h);
     this.r0 = this.E0.distanceTo(bodyCentre(this.home)) - this.h0; // (home's radius there)
     // the landing: over the point, LAND_HEIGHT up, a little short of it (so looking ahead and down, it's in the middle)
-    this.heading = pose.heading;
-    this.h1 = (landing?.height ?? LAND_HEIGHT) * target.radius;
+    this.heading = view?.heading ?? pose.heading;
+    this.low = Boolean(view?.height); // (its height above the ground; else above the plain sphere)
+    this.h1 = this.low ? Math.max(MIN_HEIGHT, view.height) : (landing?.height ?? LAND_HEIGHT) * target.radius;
+    this.over = Boolean(view?.at);
     this.s1 = this.realScale ? pose.scale : this.eyeY / this.h1;
     this.aim = { lat, lon, down: -startPitch };
     this.aimGround = 0;
-    this.landAt(0, pose);
+    this.landGround = 0;
+    this.landAt(pose);
     // the heights' course (see the top): q = a / b, from the start's to the landing's
     const D = bodyCentre(target).distanceTo(bodyCentre(this.home));
     const between = Math.max(1, D - this.home.radius - target.radius);
@@ -397,15 +403,15 @@ export class BodyFlight {
     let best = { heading: this.heading, roll: this.plan() };
     let heading = this.heading;
     let roll = best.roll;
-    for (let i = 0; i < ROLL_TRIES && Math.abs(roll) > 0.02; i++) {
+    for (let i = 0; i < ROLL_TRIES && view?.heading == null && Math.abs(roll) > 0.02; i++) {
       this.heading = heading = heading - roll;
-      this.landAt(0, pose);
+      this.landAt(pose);
       roll = this.plan();
       if (Math.abs(roll) < Math.abs(best.roll)) best = { heading, roll };
     }
     if (this.heading !== best.heading) {
       this.heading = best.heading;
-      this.landAt(0, pose);
+      this.landAt(pose);
       this.plan();
     }
     this.duration = Math.max(this.duration, TURN_PACE[0] + (this.turned * 180) / Math.PI / TURN_PACE[1]);
@@ -414,22 +420,27 @@ export class BodyFlight {
   }
 
   /**
-   * The landing put short of the place aimed at, the ground there `ground` m up (the line of sight
-   * meets it further off where it's low): `land`, its eye (E1) and its camera's turn (C1), from a pose put there.
+   * The landing put short of the place aimed at (or over it: `over`), the ground there `aimGround` m up (the line of
+   * sight meets it further off where it's low), and `landGround` where you come down: `land`, its eye (E1) and its camera's turn (C1), from a pose put there.
    */
-  landAt(ground, pose) {
+  landAt(pose) {
     const target = this.target;
-    // (the eye LAND_HEIGHT over the plain sphere)
-    this.land = landingFor(this.aim.lat, this.aim.lon, this.heading, target.radius + this.h1, this.aim.down, target.radius + ground);
+    const { lat, lon, down } = this.aim;
+    const base = Math.hypot(...target.toCartesian(lat, lon, 0, [0, 0, 0])); // (the Earth's radius there: up to 21 km less than its equator's)
+    const up = this.h1 + (this.low ? this.landGround : 0); // (the eye's height over the plain sphere)
+    const ground = this.aimGround;
+    this.land = this.over ? { lat, lon } : landingFor(lat, lon, this.heading, base + up, down, base + ground);
+    // (over the point itself, what's looked at is ahead of it)
+    const seen = this.over ? behindOn(lat, lon, this.heading + Math.PI, sightAngle(base + ground, Math.max(1, up - ground), Math.max(0, down)) * base, base) : this.aim;
     const end = Object.create(Object.getPrototypeOf(pose));
     Object.assign(end, { body: target, p: new THREE.Vector3(), q: new THREE.Quaternion(), anchor: new THREE.Vector3(), matrix: new THREE.Matrix4(), inverse: new THREE.Matrix4(), scale: this.s1, realScale: this.realScale });
-    end.setLocation(this.land.lat, this.land.lon, this.heading, new THREE.Vector3(this.head.x, this.head.y - this.h1 * this.s1, this.head.z), 0);
+    end.setLocation(this.land.lat, this.land.lon, this.heading, new THREE.Vector3(this.head.x, this.head.y - up * this.s1, this.head.z), 0);
     // (the eye kept in the target's frame, which turns and moves on meanwhile)
     this.land1 = end.toEcef(this.head, new THREE.Vector3());
-    this.r1 = this.land1.length() - this.h1;
+    this.r1 = this.land1.length() - this.h1; // (the ground's height in it, coming down low)
     this.C1 = cameraIn(end.ecefTurn(new THREE.Quaternion()), this.pitch1);
     this.F1 = forwardOf(this.C1, new THREE.Vector3());
-    const [x, y, z] = target.toCartesian(this.aim.lat, this.aim.lon, ground, [0, 0, 0]);
+    const [x, y, z] = target.toCartesian(seen.lat, seen.lon, ground, [0, 0, 0]);
     this.aimAt = new THREE.Vector3(x, y, z);
   }
 
@@ -498,9 +509,13 @@ export class BodyFlight {
     if (pose.body === this.target) {
       // (at the target now: the ground's height where you'll look, once known, puts the landing again, eased to it)
       const g = groundAt(this.aim.lat, this.aim.lon);
-      if (g != null && Math.abs(g - this.aimGround) > AIM_STEP) {
-        this.aimGround += (g - this.aimGround) * (1 - Math.exp(-GROUND_EASE * dt));
-        this.landAt(this.aimGround, pose);
+      const gl = groundAt(this.land.lat, this.land.lon) ?? g;
+      const step = Math.min(AIM_STEP, this.h1 / 100);
+      if (g != null && (Math.abs(g - this.aimGround) > step || (this.low && Math.abs(gl - this.landGround) > step))) {
+        const near = 1 - Math.exp(-GROUND_EASE * dt);
+        this.aimGround += (g - this.aimGround) * near;
+        this.landGround += (gl - this.landGround) * near;
+        this.landAt(pose);
       }
     }
     this.t = Math.min(this.duration, this.t + dt);
@@ -512,7 +527,7 @@ export class BodyFlight {
       if (!this.xr) pose.pitch = this.pitch1;
       const g = groundAt(this.land.lat, this.land.lon) ?? 0;
       pose.setLocation(this.land.lat, this.land.lon, this.heading, pose.anchor.set(this.head.x, 0, this.head.z), g);
-      pose.liftTo(this.h1 - g);
+      pose.liftTo(this.low ? this.h1 : this.h1 - g);
       this.done = true;
       return;
     }
@@ -745,9 +760,9 @@ export const flightToSun = (pose, xr) => skyFlight(pose, { star: new THREE.Vecto
 
 /** From the Sky to world `target`, over (`lat`, `lon`) (rad; null: facing you): first back to the Sky's middle, then a BodyFlight from far off. */
 class SkyLeave {
-  constructor(pose, target, lat, lon, xr, startPitch) {
+  constructor(pose, target, lat, lon, xr, startPitch, view) {
     this.free = true;
-    this.to = [target, lat, lon, xr, startPitch];
+    this.to = [target, lat, lon, xr, startPitch, view];
     this.d0 = pose.skyDistance;
     this.ahead = pose.skyAlong(new THREE.Vector3(0, 0, -1));
     this.duration = this.d0 > 0.98 ? 0 : 0.6 + 0.3 * Math.log(1 / this.d0);
@@ -762,7 +777,7 @@ class SkyLeave {
       pose.zoomSky(pose.toWorld(this.ahead, new THREE.Vector3()), Math.min(1, pose.skyDistance / d));
       return;
     }
-    const [target, lat, lon, xr, startPitch] = this.to;
+    const [target, lat, lon, xr, startPitch, view] = this.to;
     const Q = pose.ecefTurn(new THREE.Quaternion());
     // where it starts: near the Earth, on its far side from the world gone to; to the Earth or its Moon, looking at it
     const centre = bodyCentre(target);
@@ -772,19 +787,19 @@ class SkyLeave {
     const space = emptySpace(E.clone().multiplyScalar(2).sub(centre));
     const h = E.distanceTo(space.at);
     placeEye(pose, space, E, h, Q, pose.realScale ? 1 : Math.max(0.3, pose.head.y) / h, pose.head.clone());
-    pose.flight = lat == null ? flightTo(pose, target, null, null, xr, startPitch) : new BodyFlight(pose, target, lat, lon, xr, startPitch);
+    pose.flight = lat == null ? flightTo(pose, target, null, null, xr, startPitch) : new BodyFlight(pose, target, lat, lon, xr, startPitch, view);
     pose.flight.step(pose, 1e-6, () => null); // (at the world from here on: the empty space is no place to be drawn at)
   }
 }
 
-/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in Space, `distance` from the stars there (1: its middle), or to `star` (its place among the 3D ones, light years). */
-export function flightTo(pose, target, lat, lon, xr, startPitch, distance, star) {
+/** The flight from where `pose` is to world `target` (another than the one you're at), over (`lat`, `lon`) (rad; null: the side facing you); in Space, `distance` from the stars there (1: its middle), or to `star` (its place among the 3D ones, light years); `view`: how to land on a world (BodyFlight). */
+export function flightTo(pose, target, lat, lon, xr, startPitch, distance, star, view) {
   if (target === SKY && star?.lengthSq() === 0) [target, lat, lon] = [SUN, null, null]; // (its name, among the 3D stars: over the side facing the Earth)
   if (target === SKY) return skyFlight(pose, star ? { star } : lat == null ? null : { lat, lon, distance }, xr);
-  if (pose.out) return new Then(new StarFlight(pose, null, xr), (p) => flightTo(p, target, lat, lon, xr, startPitch));
-  if (pose.body === SKY) return new SkyLeave(pose, target, lat, lon, xr, startPitch);
+  if (pose.out) return new Then(new StarFlight(pose, null, xr), (p) => flightTo(p, target, lat, lon, xr, startPitch, undefined, undefined, view));
+  if (pose.body === SKY) return new SkyLeave(pose, target, lat, lon, xr, startPitch, view);
   if (lat == null) ({ lat, lon } = facingPoint(pose, target));
-  return new BodyFlight(pose, target, lat, lon, xr, startPitch);
+  return new BodyFlight(pose, target, lat, lon, xr, startPitch, view);
 }
 
 const LOOK_DOWN = 0.55; // rad: how far below the horizon a view's middle is (START_PITCH: see EarthPose.js)

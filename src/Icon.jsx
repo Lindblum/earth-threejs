@@ -1,3 +1,8 @@
+import themeSvg from 'lineicons/assets/svgs/regular/colour-palette-3.svg?raw';
+import themeLightSvg from 'lineicons/assets/svgs/regular/sun-1.svg?raw';
+import themeDarkSvg from 'lineicons/assets/svgs/regular/moon-half-right-5.svg?raw';
+import themeGreenSvg from 'lineicons/assets/svgs/regular/leaf-1.svg?raw';
+import themePinkSvg from 'lineicons/assets/svgs/regular/heart.svg?raw';
 import globe from 'lineicons/assets/svgs/regular/globe-1.svg?raw';
 import picture from 'lineicons/assets/svgs/regular/gallery.svg?raw';
 import gear from 'lineicons/assets/svgs/regular/gear-1.svg?raw';
@@ -289,6 +294,11 @@ const inputTouch = inputIcon('M9.5 14.75V8.5a1.5 1.5 0 0 1 3 0v4.75l4.4.9a2 2 0 
 const inputXR = inputIcon('M10 7.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM6.25 7.25h.01M4.5 10.6l1.15 8.2a1.8 1.8 0 0 0 3.55-.5l-1-7.85M21.5 7.25a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM17.75 7.25h.01M19.5 10.6l-1.15 8.2a1.8 1.8 0 0 1-3.55-.5l1-7.85');
 
 const ICONS = {
+  theme: recolour(themeSvg),
+  themeLight: recolour(themeLightSvg),
+  themeDark: recolour(themeDarkSvg),
+  themeGreen: recolour(themeGreenSvg),
+  themePink: recolour(themePinkSvg),
   inputMouse: recolour(mouse),
   inputTouch,
   inputPad: controls,

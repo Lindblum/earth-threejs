@@ -1,9 +1,5 @@
 :root {
-  color-scheme: dark;
-  --panel: rgba(10, 14, 28, 0.72);
-  --border: rgba(255, 255, 255, 0.14);
-  --text: #e8ecf6;
-  --muted: #9aa3b8;
+  /* (the colours, --text, --panel, --border, --muted, --ui-ink, --ui-accent, --ui-well-bg…, are Display → Theme's: set by theme.js) */
   --text-scale: 1; /* Options → Accessibility → Text Size (set by App) */
   /* the shared panel tokens (see ../threejs-ui/README.md): one gap between every field, at every level */
   --ui-gap: 6px; /* between fields, and between panels in the column */
@@ -90,7 +86,7 @@ canvas { display: block; touch-action: none; }
   border: 0;
   border-radius: 5px;
 }
-.header-scale button:hover { background: rgba(90, 160, 255, 0.3); }
+.header-scale button:hover { background: rgb(var(--ui-accent) / 0.3); }
 .sbs-eye > .header-label { pointer-events: none; }
 /* on a narrow screen (a phone, upright): beside the gear, small enough to fit there */
 @media (max-width: 520px) {
@@ -143,6 +139,7 @@ canvas { display: block; touch-action: none; }
 .hud header { display: flex; align-items: center; gap: var(--ui-pad-x); margin-bottom: var(--ui-gap); }
 .hud h1 { flex: 1; margin: 0; font-size: calc(16px * var(--text-scale)); font-weight: 650; letter-spacing: 0.02em; }
 .stopped {
+  --text: #e8ecf6; --muted: #9aa3b8; --ui-ink: 255 255 255; --border: rgba(255, 255, 255, 0.14); /* (dark in every theme) */
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -176,13 +173,13 @@ canvas { display: block; touch-action: none; }
 button {
   font: inherit;
   color: var(--text);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgb(var(--ui-ink) / 0.08);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
   cursor: pointer;
 }
-button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); }
+button:hover, button[data-twin~='hover'] { background: rgb(var(--ui-accent) / 0.3); }
 
 /* options: equal-width grey buttons, one per setting, "icon  Name: Value" */
 .menu-items { display: flex; flex-direction: column; gap: var(--ui-gap); }
@@ -201,12 +198,12 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   min-height: var(--ui-field-h);
   padding: var(--ui-pad-y) var(--ui-pad-x);
   border-radius: var(--ui-radius);
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: rgb(var(--ui-ink) / 0.09);
+  border-color: rgb(var(--ui-ink) / 0.14);
   text-align: left;
   font-size: calc(14px * var(--text-scale));
 }
-.menu-btn:hover:not(:disabled), .menu-btn[data-twin~='hover']:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-btn:hover:not(:disabled), .menu-btn[data-twin~='hover']:not(:disabled) { background: rgb(var(--ui-accent) / 0.3); border-color: rgb(var(--ui-accent) / 0.7); }
 .menu-btn:disabled { opacity: 0.45; cursor: default; }
 .menu-btn .label { display: flex; flex: 1; gap: 18px; justify-content: space-between; min-width: 0; white-space: nowrap; line-height: 1.25; }
 .menu-btn .name { flex: none; }
@@ -215,7 +212,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
 .menu-btn.menu-slider { cursor: default; }
 .menu-btn.menu-slider.disabled { opacity: 0.45; }
 .menu-slider input[type='range']:disabled { cursor: default; }
-.menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: #5aa0ff; cursor: pointer; }
+.menu-slider input[type='range'] { flex: none; width: calc(120px * var(--text-scale)); margin: 0; accent-color: rgb(var(--ui-accent)); cursor: pointer; }
 .menu-sizer .menu-slider input[type='range'] { visibility: hidden; }
 
 /* settings side by side (Location's My Location and IP Location), halves of the row */
@@ -241,25 +238,25 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   row-gap: 2px;
   contain: inline-size; /* (a long address wraps; it doesn't widen the panel) */
   padding: var(--ui-pad-y) var(--ui-pad-x);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--ui-well-border);
   border-radius: var(--ui-radius);
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--ui-well-bg);
   font-size: calc(13px * var(--text-scale));
   line-height: 1.4;
 }
 /* (About's: to copy the version) */
 .menu-well.selectable { user-select: text; cursor: text; }
-.menu-well a { color: #8fbcff; border-radius: 3px; text-underline-offset: 2px; }
-.menu-well a:hover { color: #fff; }
-.menu-well a:focus-visible { outline: 2px solid #5aa0ff; outline-offset: 2px; }
+.menu-well a { color: var(--ui-link); border-radius: 3px; text-underline-offset: 2px; }
+.menu-well a:hover { color: var(--text); }
+.menu-well a:focus-visible { outline: 2px solid rgb(var(--ui-accent)); outline-offset: 2px; }
 .menu-well .well-name { color: var(--muted); font-weight: 600; }
 .menu-well .well-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 /* a bar in a well (the Performance panel's), at its right: a slider's track, filled to its share; slides between updates */
 .menu-well .well-value.metered { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-pad-x); }
-.menu-well .well-value.warn { color: #ff8a8a; }
-.menu-meter { flex: 0 1 auto; width: calc(120px * var(--text-scale)); height: calc(8px * var(--text-scale)); border-radius: 999px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
-.menu-meter > span { display: block; height: 100%; border-radius: inherit; background: #5aa0ff; transition: width 0.5s linear, background-color 0.3s; }
-.well-value.warn .menu-meter > span { background: #ff5a5a; }
+.menu-well .well-value.warn { color: var(--ui-warn); }
+.menu-meter { flex: 0 1 auto; width: calc(120px * var(--text-scale)); height: calc(8px * var(--text-scale)); border-radius: 999px; background: rgb(var(--ui-ink) / 0.18); overflow: hidden; }
+.menu-meter > span { display: block; height: 100%; border-radius: inherit; background: rgb(var(--ui-accent)); transition: width 0.5s linear, background-color 0.3s; }
+.well-value.warn .menu-meter > span { background: var(--ui-warn-bar); }
 /* Location → Search: a text field in a field's row */
 .menu-search { cursor: text; }
 .menu-search input {
@@ -273,9 +270,9 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   font: inherit;
   outline: none;
 }
-.menu-search input::placeholder { color: rgba(255, 255, 255, 0.6); }
+.menu-search input::placeholder { color: rgb(var(--ui-ink) / 0.6); }
 .menu-search .value { flex: none; color: var(--muted); }
-.menu-btn.menu-search:has(input:focus) { border-color: rgba(255, 255, 255, 0.4); }
+.menu-btn.menu-search:has(input:focus) { border-color: rgb(var(--ui-ink) / 0.4); }
 /* …and its microphone, at the right end: a place said is searched for (red while listening) */
 .menu-search .search-mic {
   flex: none;
@@ -291,7 +288,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   color: inherit;
   cursor: pointer;
 }
-.menu-search .search-mic:hover, .menu-search .search-mic[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
+.menu-search .search-mic:hover, .menu-search .search-mic[data-twin~='hover'] { background: rgb(var(--ui-accent) / 0.3); border-color: rgb(var(--ui-accent) / 0.7); }
 .menu-search .search-mic.listening { color: #fff; background: rgba(229, 57, 53, 0.85); border-color: rgba(255, 120, 110, 0.9); animation: mic-pulse 1.2s ease-in-out infinite; }
 @keyframes mic-pulse { 50% { background: rgba(229, 57, 53, 0.5); } }
 /* the places found: one to a row (long names) */
@@ -316,13 +313,13 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   min-height: calc(26px * var(--text-scale));
   padding: 2px var(--ui-pad-x);
   border-radius: var(--ui-radius);
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: rgb(var(--ui-ink) / 0.05);
+  border-color: rgb(var(--ui-ink) / 0.1);
   text-align: left;
   font-size: calc(13.5px * var(--text-scale));
 }
-.menu-option:hover:not(:disabled), .menu-option[data-twin~='hover']:not(:disabled) { background: rgba(90, 160, 255, 0.3); border-color: rgba(90, 160, 255, 0.7); }
-.menu-option.selected { background: rgba(90, 160, 255, 0.28); border-color: rgba(90, 160, 255, 0.7); } /* (the focus ring's blue, #5aa0ff: physics-sandbox's) */
+.menu-option:hover:not(:disabled), .menu-option[data-twin~='hover']:not(:disabled) { background: rgb(var(--ui-accent) / 0.3); border-color: rgb(var(--ui-accent) / 0.7); }
+.menu-option.selected { background: rgb(var(--ui-accent) / 0.28); border-color: rgb(var(--ui-accent) / 0.7); } /* (the focus ring's colour) */
 .menu-option:disabled { opacity: 0.45; cursor: default; }
 /* a saved location's choice: an X at its right end, inside it, that deletes it (physics-sandbox-threejs's imported models') */
 .menu-choice { position: relative; display: flex; min-width: 0; }
@@ -352,7 +349,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
 
 .note { margin: 8px 0 0; color: var(--muted); font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
 
-.note.error { color: #ff9b8a; }
+.note.error { color: var(--ui-warn); }
 
 
 /* the panel never runs off the screen: its header stays, the buttons scroll */
@@ -392,7 +389,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+  scrollbar-color: rgb(var(--ui-ink) / 0.3) transparent;
 }
 
 /* Cardboard stereo view */
@@ -416,7 +413,7 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
   height: 40px;
   padding: 0;
   border-radius: 50%;
-  background: rgba(10, 14, 28, 0.6);
+  background: var(--ui-label-bg);
   font-size: 18px;
 }
 
@@ -434,10 +431,10 @@ button:hover, button[data-twin~='hover'] { background: rgba(90, 160, 255, 0.3); 
 .hud button[data-lit]:focus:not(:disabled),
 .hud button[data-twin~='lit']:not(:disabled), /* (in 3D: SBS, the other eye's copy: useMirroredLight) */
 .menu-btn:has(input[data-twin~='lit']),
-.menu-btn:has(input:focus-visible) { background: rgba(90, 160, 255, 0.42); border-color: rgba(90, 160, 255, 0.9); outline: 2px solid #5aa0ff; outline-offset: -2px; }
+.menu-btn:has(input:focus-visible) { background: rgb(var(--ui-accent) / 0.42); border-color: rgb(var(--ui-accent) / 0.9); outline: 2px solid rgb(var(--ui-accent)); outline-offset: -2px; }
 
 /* Options → Controls: the drawing of what the input last touched does (controlsGuide.js) */
 /* Controls' drawing: in a well, as every read-only panel, indented as the settings above it */
-.controls-guide { padding: var(--ui-pad-x); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: var(--ui-radius); background: rgba(0, 0, 0, 0.22); }
+.controls-guide { padding: var(--ui-pad-x); border: 1px solid var(--ui-well-border); border-radius: var(--ui-radius); background: var(--ui-well-bg); }
 .controls-guide svg { display: block; width: 100%; max-width: 420px; height: auto; margin: 0 auto; } /* (wider, its text would outgrow the menu's) */
 

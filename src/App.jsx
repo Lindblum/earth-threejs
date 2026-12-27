@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { addAfterEffect, addEffect, Canvas } from '@react-three/fiber';
 import { XR, createXRStore, useXRSessionModeSupported } from '@react-three/xr';
 import Scene from './Scene.jsx';
+import { useTheme } from './useTheme.js';
 import Icon from './Icon.jsx';
 import { getLastInput, subscribeLastInput, watchXRInput } from './controlsGuide.js';
 import { phoneARSessionInit } from './PhoneStereo.jsx';
@@ -1094,6 +1095,7 @@ const SpeechRecognizer = typeof window !== 'undefined' ? (window.SpeechRecogniti
 
 export default function App() {
   const [viewerState, actions] = useViewerState();
+  const [theme, setTheme] = useTheme('earth'); // Options → Display → Theme
   const perf = useSyncExternalStore(subscribePerf, getPerf);
   useKeyboard(actions);
   const selectRef = useRef(null);
@@ -1120,7 +1122,7 @@ export default function App() {
   const xrSupported = Boolean(support.vr || support.ar);
   const views = useMemo(() => availableViews({ phone, headset, xrSupported }), [phone, headset, xrSupported]);
   const view = inXR ? (phone ? (viewerState.stereo ? 'phoneViewer' : 'phoneAR') : 'hmd') : viewerState.screenView;
-  const state = { ...viewerState, view };
+  const state = { ...viewerState, theme, view };
   const passthroughAvailable = Boolean(support.ar) || phone;
   const menuOverlay = phone && inXR && !viewerState.stereo && (viewerState.handheld || domOverlay);
   const [error, setError] = useState(takeLastError);
@@ -1328,8 +1330,8 @@ export default function App() {
     if (found.body === 'sky') return void (pose.flight = flightTo(pose, SKY, found.lat * DEG, found.lon * DEG, inXR, START_PITCH, found.distance)); // (named there: no pin)
     pose.pin = { body: found.body ?? 'earth', lat: found.lat * DEG, lon: found.lon * DEG };
     if ((found.body ?? 'earth') !== pose.body.id) {
-      // (on another body: flown there, as a click on it does)
-      pose.flight = flightTo(pose, BODIES[found.body ?? 'earth'], found.lat * DEG, found.lon * DEG, inXR, START_PITCH);
+      // (on another body, or from Space: flown there, and down as near as from anywhere on it)
+      pose.flight = flightTo(pose, BODIES[found.body ?? 'earth'], found.lat * DEG, found.lon * DEG, inXR, START_PITCH, undefined, undefined, { height: heightFor(found.km) });
       return;
     }
     flyToHeight(found.lat, found.lon, heightFor(found.km));
@@ -1357,16 +1359,16 @@ export default function App() {
     if (saved.length === 1) actions.closeDropdown('savedLocations'); // (none left to list)
     keepSaved(saved.filter((_, k) => k !== i));
   };
-  /** Flies back to saved view `s`: there, as high, facing and tilted as it was (on the other body, flown there as a click does). */
+  /** Flies back to saved view `s`: there, as high, facing and tilted as it was (from another world too). */
   const flyToSaved = (s) => {
     if (!s) return;
     const body = BODIES[s.body] ?? EARTH;
     if (body === SKY) return void (pose.flight = skyFlight(pose, { lat: s.lat * DEG, lon: s.lon * DEG, distance: s.height, roll: (s.heading ?? 0) * DEG, away: s.away, focus: s.focus }, inXR));
+    const pitch = Number.isFinite(s.pitch) ? angleDiff(s.pitch * DEG, 0) : null;
     if (body !== pose.body) {
-      pose.flight = flightTo(pose, body, s.lat * DEG, s.lon * DEG, inXR, START_PITCH);
+      pose.flight = flightTo(pose, body, s.lat * DEG, s.lon * DEG, inXR, START_PITCH, undefined, undefined, { height: s.height, at: true, heading: Number.isFinite(s.heading) ? s.heading * DEG : null, pitch });
       return;
     }
-    const pitch = Number.isFinite(s.pitch) ? angleDiff(s.pitch * DEG, 0) : null;
     pose.flight = new Flight(pose.beneath, pose.clearance / pose.scale, { lat: s.lat * DEG, lon: s.lon * DEG }, s.height, pose.heading, Math.max(0.3, pose.head.y), {
       radius: body.radius,
       pitch: inXR ? null : pitch,
@@ -1680,6 +1682,7 @@ export default function App() {
     else if (id === 'wind') actions.setMap({ wind: value });
     else if (id === 'solarMotion') actions.setMap({ solarMotion: value });
     else if (id === 'clouds') actions.setMap({ clouds: value });
+    else if (id === 'theme') setTheme(value);
     else if (id === 'background') actions.setBackground(value);
     else if (id === 'view') selectView(value);
   };

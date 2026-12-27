@@ -12,6 +12,8 @@
 //     xr: { left: { componentId: text }, right: { … } } (motion-controllers component ids, as the XR Control Guides') }
 // A text's "\n"s start new lines; each line wraps to its column.
 
+import { ui } from './theme.js';
+
 const FONT = 'system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif';
 const MEASURE_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
@@ -83,7 +85,7 @@ function start() {
   window.addEventListener('wheel', desk, { capture: true, passive: true });
   // the mouse moved: only a real move (MOUSE_MOVE px within MOUSE_MOVE_S), and not while a gamepad's in use (PAD_QUIET_S
   // since its last press or tilt): drivers that move the mouse from a pad's stick, touchpad or gyro (Steam Input,
-  // DS4Windows), and a mouse nudged on the desk, would bring the arrow back mid-game (physics-sandbox-threejs's)
+  // DS4Windows), and a mouse nudged on the desk, would bring the arrow back mid-game
   let moved = 0;
   let movedAt = 0;
   window.addEventListener(
@@ -261,10 +263,18 @@ function drawLabel(a) {
 }
 
 /** The SVG of `body` (markup) over viewBox rows `top` to `bottom`: { svg, width, height }. */
+// The drawings are written in Dark's colours, and turned to the theme shown's as they're made (theme.js).
+const themed = (svg) =>
+  svg
+    .replaceAll(INK, ui.text)
+    .replaceAll(MUTED, ui.muted)
+    .replaceAll(DOT, ui.link)
+    .replace(/rgba\(255,255,255,([\d.]+)\)/g, (_, a) => ui.ink(a))
+    .replaceAll('fill="rgba(0,0,0,0.25)"', `fill="${ui.well}"`);
 function svgOf(body, top, bottom) {
   const height = Math.ceil(bottom - top);
   return {
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${Math.floor(top)} ${W} ${height}" width="${W}" height="${height}" role="img">${body}</svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${Math.floor(top)} ${W} ${height}" width="${W}" height="${height}" role="img">${themed(body)}</svg>`,
     width: W,
     height,
   };

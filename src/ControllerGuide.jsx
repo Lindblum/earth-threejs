@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { useXRInputSourceState } from '@react-three/xr';
 import * as THREE from 'three';
 import { XR_CONTROLS as TEXTS } from './controls.js';
+import { ui } from './theme.js';
 
 // Accessibility → XR Control Guides, as in grid-game-threejs: a label
 // beside each of a controller's sticks, triggers and grips saying what it
@@ -82,7 +83,7 @@ class Label {
 
   /** Shows `text` (lines split by \n), anchored at its `side` edge ('left', 'right' or 'center'), `lineM` metres a line. */
   set(text, side, lineM) {
-    const key = `${text}|${side}|${lineM}`;
+    const key = `${ui.id}|${text}|${side}|${lineM}`;
     if (key === this.key) return;
     this.key = key;
     const lines = text.split('\n');
@@ -100,11 +101,11 @@ class Label {
     const w = Math.min(CANVAS_W, Math.max(...lines.map((l) => ctx.measureText(l).width)) + PAD_PX * 2);
     // the box hugs the edge nearest the controller
     const x0 = side === 'left' ? 0 : side === 'center' ? (CANVAS_W - w) / 2 : CANVAS_W - w;
-    ctx.fillStyle = 'rgba(12, 16, 28, 0.82)';
+    ctx.fillStyle = ui.label;
     ctx.beginPath();
     ctx.roundRect(x0, 0, w, h, 14);
     ctx.fill();
-    ctx.fillStyle = '#eef3fa';
+    ctx.fillStyle = ui.text;
     ctx.textBaseline = 'middle';
     lines.forEach((l, i) => ctx.fillText(l, x0 + PAD_PX, PAD_PX + LINE_PX * (i + 0.5)));
     this.texture.needsUpdate = true;
