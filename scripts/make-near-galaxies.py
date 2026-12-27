@@ -4,7 +4,7 @@
 
 comb_all.csv: the Local Volume Database (A. Pace, CC0), https://github.com/apace7/local_volume_database/releases (v1.1.3).
 Its confirmed galaxies whose distance is measured, but not its unconfirmed candidates, its star clusters or our own Galaxy
-(galaxyModel.js's). Rows: [name, ra, dec (degrees, J2000), light years, absolute magnitude (V), half-light radius (light years; 0: not known)].
+(galaxyModel.js's). Rows: [name, ra, dec (degrees, J2000), light years, absolute magnitude (V), half-light radius (light years; 0: not known), speed away from the Sun (km/s; null: not measured)].
 """
 import csv, json, re, sys
 
@@ -34,7 +34,7 @@ for x in csv.DictReader(open(sys.argv[1], encoding='utf8')):
         name += ' Dwarf'
     kpc = float(x['distance'])
     half = float(x['rhalf_physical']) / 1000 if x['rhalf_physical'] else 0
-    rows.append([NAMES.get(name, name), round(float(x['ra']) % 360, 4), round(float(x['dec']), 4), float(f'{kpc * LY:.4g}'), round(mag, 1), float(f'{half * LY:.3g}')])
+    rows.append([NAMES.get(name, name), round(float(x['ra']) % 360, 4), round(float(x['dec']), 4), float(f'{kpc * LY:.4g}'), round(mag, 1), float(f'{half * LY:.3g}'), round(float(x['vlos_systemic'])) if x['vlos_systemic'] else None])
 rows.sort(key=lambda r: r[4])
 with open('public/data/galaxies-near.json', 'w', encoding='utf8', newline='\n') as f:
     f.write('{"source":"Local Volume Database v1.1.3 (A. Pace, CC0)","galaxies":[\n' + ',\n'.join(json.dumps(r, ensure_ascii=False, separators=(',', ':')) for r in rows) + '\n]}\n')

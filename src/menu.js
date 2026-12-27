@@ -7,9 +7,9 @@
 import { ABOUT_LINKS, LINK_PREFIX, aboutRows } from './about.js';
 import { XR_RESOLUTION } from './xrResolution.js';
 import { SOLAR_MOTIONS } from './solar.js';
-import { IMAGERY, IMAGERY_IDS, SKY_MAPS, WORLD_MAPS, worldMap } from './sources.js';
+import { IMAGERY, IMAGERY_IDS, MAGNETIC, SKY_MAPS, WORLD_MAPS, skyMapOn, worldMap } from './sources.js';
 import { BODIES, SKY, WORLDS } from './bodies.js';
-import { INPUT_NAMES, controlsGuide } from './controlsGuide.js';
+import { controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
 import { FLAT_MAX } from './wideView.js';
 
@@ -154,6 +154,10 @@ export const SEARCH_SUBMIT = 'search:submit';
 /** Layers → Detail: how fine the tiles are drawn (a texel at most 1.5 px at 100%); less is faster. */
 export const DETAIL = Object.freeze({ min: 0.25, max: 2, step: 0.25, default: 1 });
 /** Layers → Temperature Saturation: how much of the temperature's colour the wind and the clouds show, none (grey wind, white clouds) to all. */
+/** Layers → Redshift: none of it to begin with, the stars' and galaxies' own colours. */
+export const REDSHIFT = Object.freeze({ min: 0, max: 1, step: 0.05, default: 0 });
+/** Layers → CMB Brightness: the microwave background behind all that's in Space, none to begin with. */
+export const CMB = Object.freeze({ min: 0, max: 1, step: 0.05, default: 0 });
 export const TEMPERATURE_SATURATION = Object.freeze({ min: 0, max: 1, step: 0.05, default: 0.45 });
 /** Layers → Tile Memory: how many tiles are kept loaded at most. */
 export const TILE_MEMORY = Object.freeze({ min: 150, max: 1200, step: 50, default: 450 });
@@ -314,7 +318,7 @@ export function menuItems(state, env) {
   // Controls: the gyro's settings, then a drawing of what the input last touched does (controlsGuide.js)
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
-  const controls = group('controls', `Controls: ${INPUT_NAMES[input]}`, 'controls', ['orbit', 'gyroTurning', 'findGyro', 'gyroSensitivity']);
+  const controls = group('controls', 'Controls', 'controls', ['orbit', 'gyroTurning', 'findGyro', 'gyroSensitivity']);
   controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale, state.orbit === 'object')) : null;
   return [
     // (at the Moon or another world, only what's there: its own maps, none of the Earth's layers; Search finds every world's names, and the Earth's places)
@@ -322,24 +326,24 @@ export function menuItems(state, env) {
     ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Layers', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'galaxies', 'locationMarkers', 'constellations', 'minimap', 'detail', 'clearCache']),
+          group('map', 'Layers', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'galaxies', 'quasars', 'redshift', 'cmb', 'locationMarkers', 'constellations', 'minimap', 'tileStatus', 'detail', 'clearCache']),
         ]
       : state.body === 'sun'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Layers', 'layers', ['worldImagery', 'solarMotion', 'solarFeatures', 'skyMap', 'locationMarkers', 'constellations', 'minimap', 'clearCache']),
+          group('map', 'Layers', 'layers', ['worldImagery', 'solarMotion', 'solarFeatures', 'skyMap', 'locationMarkers', 'constellations', 'minimap', 'tileStatus', 'clearCache']),
         ]
       : state.body && state.body !== 'earth'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Layers', 'layers', ['worldImagery', 'skyMap', 'terrain', 'lighting', 'locationMarkers', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Layers', 'layers', ['worldImagery', 'skyMap', 'terrain', 'lighting', 'locationMarkers', 'constellations', 'minimap', 'tileStatus', 'detail', 'tileMemory', 'clearCache']),
         ]
       : [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
-          group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'temperatureSaturation', 'lighting', 'nightLights', 'constellations', 'minimap', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'temperatureSaturation', 'auroras', ...(MAGNETIC.offered ? ['magneticField'] : []), 'lighting', 'nightLights', 'constellations', 'minimap', 'tileStatus', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
-    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'scaleMode', 'tileStatus', 'vsync', 'xrResolution']),
+    group('display', 'Display', 'display', ['view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'vsync', 'xrResolution', 'scaleMode']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
     {
       // (read-only; its text can be selected, to copy the version)
@@ -456,9 +460,9 @@ function settingsById(state, env) {
     { id: 'locationInfo', well: state.locationInfo ?? [] },
     {
       id: 'search',
-      label: search.status ? `Search: ${search.status}` : search.text ? `Search: ${search.text}` : 'Search for a Place',
+      label: search.status ? `Search: ${search.status}` : search.text ? `Search: ${search.text}` : 'Search Location',
       icon: 'search',
-      search: { text: search.text, placeholder: 'Search for a Place', voice: env.voice ? { listening: search.status === SEARCH_LISTENING } : null },
+      search: { text: search.text, placeholder: 'Search Location', voice: env.voice ? { listening: search.status === SEARCH_LISTENING } : null },
       // the places found: one to a row (their names are long); choosing one flies there
       dropdown: search.results.length
         ? { open: true, wide: true, options: search.results.map((r, i) => ({ id: `${PICK_PREFIX}search:${i}`, value: i, label: r.name, icon: 'location' })) }
@@ -588,6 +592,18 @@ function settingsById(state, env) {
       title: state.clouds === 'off' && state.wind === 'off' ? 'Needs Clouds or Wind' : "How strongly the wind and the clouds are coloured by temperature (light blue cold, grey or white mild, orange warm): the wind's by the air's, the clouds' by their tops', as the satellites measure them",
     },
     {
+      id: 'auroras',
+      label: `Auroras: ${state.auroras ? 'On' : 'Off'}`,
+      icon: state.auroras ? 'aurorasOn' : 'aurorasOff',
+      title: "The northern and southern lights, as NOAA forecasts them for the next hour, glowing 100 to 300 km up: brighter where they're likelier to be seen (their curtains are made up). By day fainter, and from the ground not seen",
+    },
+    {
+      id: 'magneticField',
+      label: `Magnetic Field: ${state.magneticField ? 'On' : 'Off'}`,
+      icon: state.magneticField ? 'magneticFieldOn' : 'magneticFieldOff',
+      title: "The Earth's magnetic field as dashed lines, each dash lying as a compass free to tilt would, yellow where it's strongest, then red, violet and blue: along its field lines from far out, all round you nearer the ground (the measured IGRF-14 model; without the solar wind's pull on it)",
+    },
+    {
       id: 'lighting',
       label: `Lighting: ${state.lighting === 'overhead' ? 'Overhead' : 'Sun'}`,
       icon: state.lighting === 'overhead' ? 'lightingOverhead' : 'sun',
@@ -602,10 +618,16 @@ function settingsById(state, env) {
     },
     {
       id: 'skyMap',
-      label: `${state.body === 'sky' ? 'Imagery' : 'Sky Map'}: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).label}`,
-      icon: 'skybox',
-      ...(state.background === 'solid' && state.body !== 'sky' ? { disabled: true } : { dropdown: dropdown(state, 'skyMap', Object.entries(SKY_MAPS).map(([value, m]) => ({ value, label: m.label, icon: 'skybox', title: m.about })), state.skyMap ?? 'milkyWay') }),
-      title: state.background === 'solid' && state.body !== 'sky' ? 'Needs the Skybox background (Display → Background)' : `The stars behind everything: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).about}`,
+      // (in Space, the Milky Way's one of its maps; elsewhere it's Off: what Display → Background says)
+      label: state.body === 'sky' ? `Imagery: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).label}` : `Sky Map: ${skyMapOn(state.skyMap) ? SKY_MAPS[state.skyMap].label : 'Off'}`,
+      icon: state.body === 'sky' || skyMapOn(state.skyMap) ? 'skybox' : 'skyMapOff',
+      dropdown: dropdown(
+        state,
+        'skyMap',
+        Object.entries(SKY_MAPS).map(([value, m]) => (skyMapOn(value) || state.body === 'sky' ? { value, label: m.label, icon: 'skybox', title: m.about } : { value, label: 'Off', icon: 'skyMapOff', title: 'As Display → Background says' })),
+        state.skyMap ?? 'milkyWay',
+      ),
+      title: state.body === 'sky' || skyMapOn(state.skyMap) ? `The stars behind everything: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).about}` : 'A survey of the whole sky, in place of the Skybox or Solid background. Off: as Display → Background says',
     },
     {
       id: 'stars3d',
@@ -642,6 +664,29 @@ function settingsById(state, env) {
       title: state.stars3d ? 'The galaxies round the Milky Way where they really are: zoom out past its edge to go among them, or click a name to fly there; further out, the cosmic web: up to 1.5 million of them in threads and clusters round great voids, drawn brighter where they are crowded, its superclusters, voids and clusters named' : 'Needs Milky Way Stars',
     },
     {
+      id: 'quasars',
+      label: `Quasars: ${state.quasars ? 'On' : 'Off'}`,
+      icon: state.quasars ? 'quasarsOn' : 'quasarsOff',
+      disabled: !(state.stars3d && state.galaxies),
+      title: state.stars3d && state.galaxies ? "Past the cosmic web, galaxies whose central black holes blaze: zoom on out, to nearly 30 billion light years, or click a name to fly there. 300,000 of them, where they'd be today, their distances rough; a line through some shows the way their jets point, where that's measured (its tilt an estimate, its length not to scale): mostly at us, as those look the brightest" : 'Needs Milky Way Stars and Galaxies',
+    },
+    {
+      id: 'redshift',
+      label: `Redshift: ${state.redshift ? percent(state.redshift) : 'Off'}`,
+      icon: 'redshift',
+      slider: { ...REDSHIFT, value: state.redshift },
+      disabled: !state.stars3d,
+      title: state.stars3d ? "How strongly the stars and galaxies are coloured by the measured shift of their light: red going away from us, deeper the faster (the far galaxies, as space grows), blue coming toward us, white neither, dim grey not measured. As seen from the Sun, on a scale made to be seen: a star's real shift is too small for an eye" : 'Needs Milky Way Stars',
+    },
+    {
+      id: 'cmb',
+      label: `CMB Brightness: ${state.cmb ? percent(state.cmb) : 'Off'}`,
+      icon: 'cmb',
+      slider: { ...CMB, value: state.cmb },
+      disabled: state.skyMap === 'cmb',
+      title: state.skyMap === 'cmb' ? 'Imagery shows it already' : "The cosmic microwave background, the oldest light there is, behind everything in Space however far out you are, as ESA's Planck mapped it: a hair cooler (blue) or warmer (red) from place to place",
+    },
+    {
       id: 'constellations',
       label: `Constellations: ${state.constellations ? 'On' : 'Off'}`,
       icon: state.constellations ? 'constellationsOn' : 'constellationsOff',
@@ -672,6 +717,8 @@ function settingsById(state, env) {
       id: 'background',
       label: `Background: ${BACKGROUND_LABELS[state.background]}`,
       icon: state.background,
+      disabled: state.body === 'sky',
+      title: state.body === 'sky' ? 'Space has its own: Layers → Imagery, and CMB Brightness' : state.background !== 'passthrough' && skyMapOn(state.skyMap) ? `Layers → Sky Map (${SKY_MAPS[state.skyMap].label}) shows in its place` : undefined,
       dropdown: dropdown(
         state,
         'background',
@@ -782,7 +829,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, auroras: flag, magneticField: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, quasars: flag, redshift: flag ? 1 : 0, cmb: flag ? 1 : 0, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {
@@ -815,7 +862,6 @@ function labelSets(env) {
   labels.add(`Gyro Sensitivity: ${percent(GYRO_SENSITIVITY.max)}`);
   labels.add('Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
-  for (const name of Object.values(INPUT_NAMES)) labels.add(`Controls: ${name}`);
   for (const mode of WIND_MODES) labels.add(`Wind: ${WIND_LABELS[mode]}`);
   for (const mode of CLOUD_MODES) labels.add(`Clouds: ${CLOUD_LABELS[mode]}`);
   return { labels: [...labels], sliderNames: [...sliderNames], halves: [...halves] };

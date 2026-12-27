@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WGS84_A, geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.js';
 
-// Display → Tile Status: a thin outline round each tile drawn, just
+// Layers → Tile Status: a thin outline round each tile drawn, just
 // inside its edges (so neighbours' sit side by side), lying on the ground
 // (following the terrain along each edge), coloured by its zoom: red at the
 // coarsest to green at the finest (the imagery's, or the ground's shape's if

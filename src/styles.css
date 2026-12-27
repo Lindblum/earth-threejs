@@ -112,7 +112,7 @@ canvas { display: block; touch-action: none; }
   }
 }
 
-/* Options, the View panel beneath it, then Performance, in the top-left corner */
+/* Options, Performance beneath it, then the View panel, in the top-left corner */
 .hud-stack {
   position: fixed;
   z-index: 3; /* in front of the Header Label (2), where a wide panel reaches it */

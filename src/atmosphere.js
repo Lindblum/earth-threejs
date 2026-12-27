@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { WGS84_A, WGS84_B } from './geo.js';
 import { overhead } from './lighting.js';
-import { sunUniform } from './sky.js';
+import { moonlightUniform, sunUniform } from './sky.js';
 
 // The air: a blue sky by day, red and gold at sunrise and sunset, black from
 // above it; haze over far ground; the Sun's light reddened low in the sky.
@@ -142,6 +142,7 @@ export const atmosphereUniforms = {
   transmittanceTable: { value: tableTexture() },
   ecefFromWorld: { value: new THREE.Matrix4() }, // the Earth's pose, inverted (Globe.update keeps it)
   sunDirection: sunUniform, // ECEF, a unit vector
+  moonlight: moonlightUniform, // ECEF, as long as the Moon's bright (1: full)
   overhead, // (Layers → Lighting)
 };
 
@@ -156,6 +157,9 @@ const v3 = ([x, y, z]) => `vec3(${f(x)}, ${f(y)}, ${f(z)})`;
 // DAYLIGHT[1] above, as sines of its height).
 export const NIGHT = 0.06;
 export const DAYLIGHT = [-0.07, 0.1];
+// By night the Moon lights what it's up over, as far as its phase goes: cool, and far brighter beside the Sun's than the real one's
+// 1/400,000 (which wouldn't show), but weak.
+const MOONLIGHT = [0.085, 0.105, 0.14]; // a full moon's, straight overhead (NIGHT besides)
 const TINT = 0.8; // how much of the Sun's reddening shows on the ground (the rest: the sky's light, which doesn't redden)
 
 /**
@@ -164,7 +168,7 @@ const TINT = 0.8; // how much of the Sun's reddening shows on the ground (the re
  *  - atmoStretch(ecefMetres), atmoDirection(worldVector): into the stretched frame (a direction normalized)
  *  - atmosphere(o, d, tEnd, n, out L, out T): along a ray (o, d) to tEnd (km), n steps (up to 16): in-scattered light, transmittance
  *  - atmoTone(L): light to the screen; atmoOver(color, L, T): a surface seen through the air
- *  - sunlightAt(p, early): the Sun's light (NIGHT to 1, reddened when low) at stretched point p; `early`: light comes this much sooner
+ *  - sunlightAt(p, early): the Sun's light (NIGHT to 1, reddened when low; by night, the Moon's too) at stretched point p; `early`: light comes this much sooner
  *  - lightFrom(up): the light's direction (ECEF) where straight up is `up`: the Sun's, or with Lighting: Overhead, up itself (atmoLight(p): the same, stretched, at stretched point p)
  *  - altitudeKm(p): of stretched point p
  */
@@ -172,6 +176,7 @@ export const ATMOSPHERE_GLSL = /* glsl */ `
 uniform sampler2D transmittanceTable;
 uniform mat4 ecefFromWorld;
 uniform vec3 sunDirection;
+uniform vec3 moonlight;
 uniform float overhead; // 1: lit from straight above, everywhere
 const float RG = ${f(RG)};
 const float RT = ${f(RT)};
@@ -283,7 +288,8 @@ vec3 sunlightAt(vec3 p, float early) {
   float day = smoothstep(${f(DAYLIGHT[0])} - early, ${f(DAYLIGHT[1])}, mu);
   float muH = -sqrt(max(0.0, (r - RG) * (r + RG))) / r;
   vec3 tint = texture2D(transmittanceTable, lutUv(max(r, RG), max(mu, muH + 0.004))).rgb / ${v3(NOON)};
-  return mix(vec3(${f(NIGHT)}), mix(vec3(1.0), min(tint, vec3(1.0)), ${f(TINT)}), day);
+  float moonUp = max(0.0, dot(p, moonlight * STRETCH) / r); // (its height's sine, by its brightness)
+  return mix(vec3(${f(NIGHT)}) + ${v3(MOONLIGHT)} * moonUp, mix(vec3(1.0), min(tint, vec3(1.0)), ${f(TINT)}), day);
 }
 `;
 

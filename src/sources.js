@@ -312,7 +312,7 @@ export const worldMap = (id, chosen) => WORLD_MAPS[id]?.[chosen?.[id]] ?? WORLD_
 const hips = (base, ext) => (order, pix) => `https://${base}/Norder${order}/Dir${Math.floor(pix / 10000) * 10000}/Npix${pix}.${ext}`;
 const cds = (path, ext = 'jpg') => hips(`alasky.cds.unistra.fr/${path}`, ext);
 /**
- * Layers → Sky Map: the whole sky, as the stars behind everything. `milkyWay` is the skybox kept here
+ * Layers → Sky Map: the whole sky, as the stars behind everything. `milkyWay` (called Off, but in Space) is the skybox kept here
  * (public/img/skybox.jpg); the others are HiPS tiles (skyMap.js), live, no key: { label, about, url(order, pix),
  * maxOrder, tilePx (a tile's picture's side), galactic (its frame; else J2000's equator), level ([its darkest,
  * taken as black, its brightness times], linear), credit }.
@@ -328,6 +328,9 @@ export const SKY_MAPS = {
   cmb: { label: 'Microwave Background', about: "the cosmic microwave background (CMB), the oldest light there is, as ESA's Planck mapped it: a hair cooler (blue) or warmer (red) from place to place", url: cds('PLANCK/R2/COM_CMB_IQU-smica-field-Int_2048_R2.00', 'png'), maxOrder: 3, tilePx: 256, galactic: true, heat: true, credit: 'Sky: ESA/Planck (SMICA, 2015), via CDS' },
   fermi: { label: 'Fermi Gamma Rays', about: "NASA's Fermi: gamma rays, from pulsars and distant galaxies' black holes", url: cds('Fermi/Color'), maxOrder: 3, tilePx: 512, credit: 'Sky: NASA/Fermi, SkyView/HEASARC, via CDS' },
 };
+
+/** Is sky map `id` one of the surveys? (Not the skybox's own: Layers → Sky Map: Off, where Display → Background says what's behind.) */
+export const skyMapOn = (id) => Boolean(SKY_MAPS[id]?.url);
 
 /** Layers → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */
 export const BUILDINGS = {
@@ -409,6 +412,22 @@ export const RAIN = {
   bucket: WIND.bucket,
   refreshS: 1800,
   credit: 'Precipitation: NOAA GFS via AWS Open Data',
+};
+
+/** Layers → Auroras: NOAA's OVATION model's forecast, half an hour to an hour and a half ahead, made again every few minutes (see aurora.js). */
+export const AURORA = {
+  url: 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json',
+  refreshS: 300,
+  retryS: 120,
+  credit: 'Auroras: NOAA Space Weather Prediction Center (OVATION)',
+};
+
+/** Layers → Magnetic Field: the International Geomagnetic Reference Field, its 14th edition: its coefficients, 1900 to 2030 (see magneticField.js). */
+export const MAGNETIC = {
+  offered: false, // (true brings the layer back: its toggle in Layers, and a saved On)
+  url: 'https://www.ngdc.noaa.gov/IAGA/vmod/coeffs/igrf14coeffs.txt',
+  retryS: 60,
+  credit: 'Magnetic field: IGRF-14 (IAGA), via NOAA NCEI',
 };
 
 /** Layers → Country Borders: Natural Earth's 1:10m countries, as TopoJSON (world-atlas); the borders are the arcs two countries share. */

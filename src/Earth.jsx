@@ -10,6 +10,7 @@ import { WorldGlobe } from './moonGlobe.js';
 import { BODIES, EARTH, SKY, SUN, bodyCentre, bodyTurn } from './bodies.js';
 import { sunInWorld } from './SkyLayer.jsx';
 import { SkyWorld } from './skyWorld.js';
+import { ViewLoad, facing } from './viewLoad.js';
 import { noContextMenu } from './noContextMenu.js';
 import { SunGlobe } from './sunGlobe.js';
 import { skyNames } from './constellations.js';
@@ -105,6 +106,7 @@ export function Earth({ pose, globeRef, options, onStatus }) {
     for (const world of globeRef.current?.worlds.values() ?? []) world.setOptions(options);
   }, [options, globeRef]);
 
+  const viewLoad = useRef(null);
   useFrame((state, delta) => {
     const globe = globeRef.current;
     if (!globe) return;
@@ -169,7 +171,9 @@ export function Earth({ pose, globeRef, options, onStatus }) {
     const peaks = horizonPeaks(R, atMoon ? Math.max(MOON_PEAKS, ground.maxTerrain ?? 0) : PEAKS);
     const horizon = d > R ? Math.sqrt(d * d - R * R) + peaks : peaks;
     const reach = inSky ? MIN_FAR : Math.min(horizon, d + R) * pose.scale * 1.1; // (the sky's drawn at infinity)
-    const far = 2 ** Math.ceil(Math.log2(Math.max(MIN_FAR, reach)));
+    // (auroras are seen past the horizon; the magnetic field's lines go on far out past the Earth)
+    const past = inSky || atMoon ? 0 : Math.max(globe.aurora?.reach ? horizon + globe.aurora.reach : 0, globe.magnetic?.reach ? d + globe.magnetic.reach : 0) * pose.scale;
+    const far = 2 ** Math.ceil(Math.log2(Math.max(MIN_FAR, reach, past)));
     const cam = state.camera;
     if (cam.far !== far || cam.near !== NEAR) {
       cam.near = NEAR;
@@ -178,10 +182,16 @@ export function Earth({ pose, globeRef, options, onStatus }) {
     }
     setEarthDepth(ground.nearest * pose.scale, NEAR, far);
 
+    // (Performance → Tile Loading: from nothing again as the view changes)
+    const load = (viewLoad.current ??= new ViewLoad());
+    if (import.meta.env.DEV) window.__viewLoad = load;
+    const height = pose.out ? pose.orbitDistance : inSky ? pose.skyDistance : pose.clearance / pose.scale;
+    load.step({ body: pose.body.id, eye: ground.viewer.ecef, height, way: facing(camera, pose.inverse), fov: xr ? 0 : state.camera.projectionMatrix.elements[5], xr }, globe.tilesNeeded(ground), { loading: pose.body.id === 'sun' ? ground.stats.loading : 0, done: ground.loadsDone ?? 0 }, performance.now());
+
     const now = state.clock.elapsedTime;
     if (onStatus && now - told.current > REPORT_S) {
       told.current = now;
-      onStatus({ lat: pose.beneath.lat, lon: pose.beneath.lon, scale: pose.scale, clearance: pose.body === SKY ? pose.skyDistance * pose.scale : pose.clearance, away: pose.out ? { sun: pose.sunDistance, round: pose.orbitDistance, at: pose.eye.toArray() } : null, heading: pose.heading, stats: { tiles: globe.tileStats(), loadsDone: globe.loadsDoneAll(), wind: globe.stats.wind, rain: globe.stats.rain }, body: pose.body.id });
+      onStatus({ lat: pose.beneath.lat, lon: pose.beneath.lon, scale: pose.scale, clearance: pose.body === SKY ? pose.skyDistance * pose.scale : pose.clearance, away: pose.out ? { sun: pose.sunDistance, round: pose.orbitDistance, at: pose.eye.toArray() } : null, heading: pose.heading, stats: { tiles: globe.tileStats(), load: { share: load.share, view: load.views }, wind: globe.stats.wind, rain: globe.stats.rain, auroras: globe.stats.auroras, magneticField: globe.stats.magneticField }, body: pose.body.id });
     }
   });
 
@@ -586,7 +596,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
       const p = press;
       if (p && e.pointerId === p.id) {
         press = null;
-        // a click or tap (not a drag), with Display → Tile Status on: the tile asked for its next level of detail again
+        // a click or tap (not a drag), with Layers → Tile Status on: the tile asked for its next level of detail again
         const touch = e.pointerType === 'touch';
         const still = Math.hypot(e.clientX - p.x, e.clientY - p.y) < (touch ? TAP_PX : CLICK_PX);
         const now = performance.now();

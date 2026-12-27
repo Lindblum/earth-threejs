@@ -433,7 +433,6 @@ export class Places {
         tile.jobId = null;
         tile.labels = labels;
         tile.state = 'ready';
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
       },
       (e) => {
         this.inflight--;

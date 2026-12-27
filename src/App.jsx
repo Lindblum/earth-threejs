@@ -12,6 +12,7 @@ import { CardboardOverlay, canUseCardboard, enterCardboard, exitCardboard } from
 import { Stopped, rememberError, takeLastError } from './Recovery.jsx';
 import { setVibration } from './grip.js';
 import { initSound, playPauseChime, playTick, setVolume, wakeSoundInXR } from './sound.js';
+import { useViewKeys } from './viewKeys.js';
 import { readSetting, writeSetting } from './settings.js';
 import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './gyro.js';
 import { gyroUse, orbitMode, padHoldsArrow } from './gamepad.js';
@@ -20,11 +21,13 @@ import { BODIES, EARTH, SKY, WORLDS } from './bodies.js';
 import { DEG, angleDiff, formatLatLon, formatRaDec, formatSolar } from './geo.js';
 import { SOLAR_MOTIONS, solarRows } from './solar.js';
 import { nearestFor } from './skyMap.js';
-import { IMAGERY, SKY_MAPS, WORLD_MAPS, WORLD_TILES, creditRow, credits, imageryDate, worldCredits, worldMap } from './sources.js';
+import { AURORA, IMAGERY, MAGNETIC, SKY_MAPS, WORLD_MAPS, WORLD_TILES, creditRow, credits, imageryDate, skyMapOn, worldCredits, worldMap } from './sources.js';
 import { clearTileCache } from './tileCache.js';
 import { approximateLocation, keepView, lastView, preciseLocation } from './location.js';
 import {
   DETAIL,
+  CMB,
+  REDSHIFT,
   TEMPERATURE_SATURATION,
   GYRO_SENSITIVITY,
   MENU_TOGGLE,
@@ -79,11 +82,13 @@ import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
 import { LIGHTINGS, setLighting } from './lighting.js';
+import { setRedshift } from './redshift.js';
 import { setTemperatureSaturation } from './temperature.js';
 import { setLabelScale } from './places.js';
 import { lightYears } from './cosmicNames.js';
 import { REACH_LY, SKY_LY } from './EarthPose.js';
 import { searchWorlds } from './moonPlaces.js';
+import { typeInXR } from './xrTyping.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
 import { PERFORMANCE_TOGGLE, getPerf, perfFrameEnd, perfFrameStart, performancePanel, setPerf, subscribePerf, watchPerf } from './perf.js';
 
@@ -154,7 +159,7 @@ const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
 const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
 
-/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, wind, temperatureSaturation, lighting (LIGHTINGS), nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, galaxies, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
+/** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, auroras, magneticField, wind, temperatureSaturation, lighting (LIGHTINGS), nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, galaxies, quasars, redshift, cmb, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
 function loadMap() {
   const saved = loadSetting(MAP_KEY, {});
   return {
@@ -167,6 +172,8 @@ function loadMap() {
     borders: saved.borders === true,
     clouds: CLOUD_MODES.includes(saved.clouds) ? saved.clouds : saved.clouds === true ? 'layered' : 'off', // (true: On, before the dropdown)
     rain: saved.rain === true,
+    auroras: saved.auroras === true,
+    magneticField: MAGNETIC.offered && saved.magneticField === true,
     wind: WIND_MODES.includes(saved.wind) ? saved.wind : 'off',
     temperatureSaturation: snapToSlider(TEMPERATURE_SATURATION, saved.temperatureSaturation),
     lighting: LIGHTINGS.includes(saved.lighting) ? saved.lighting : 'sun',
@@ -175,7 +182,10 @@ function loadMap() {
     constellations: saved.constellations === true,
     stars3d: saved.stars3d === true,
     galaxyModel: saved.galaxyModel !== false,
+    redshift: snapToSlider(REDSHIFT, saved.redshift),
     galaxies: saved.galaxies !== false,
+    quasars: saved.quasars !== false,
+    cmb: snapToSlider(CMB, saved.cmb),
     solarMotion: SOLAR_MOTIONS[saved.solarMotion] ? saved.solarMotion : 'off',
     solarFeatures: saved.solarFeatures === true,
     minimap: saved.minimap === true,
@@ -279,6 +289,7 @@ function useViewerState() {
       setVibration: (v) => setAccessibility((a) => ({ ...a, vibration: snapToSlider(VIBRATION, v) })),
       setVolume: (v) => setAccessibility((a) => ({ ...a, volume: snapToSlider(VOLUME, v) })),
       setMap: (change) => setMap((m) => ({ ...m, ...change })),
+      toggleMinimap: () => setMap((m) => ({ ...m, minimap: !m.minimap })),
       setScale,
       toggleRealScale: () => setRealScale((v) => !v),
       setLocating,
@@ -353,14 +364,16 @@ function useViewerState() {
 
 function useKeyboard(actions) {
   useEffect(() => {
-    const tileStatus = () => {
-      playTick(); // (as its button does)
-      actions.toggleTileStatus();
+    // (each with the menu tick, as its button)
+    const ticked = (action) => () => {
+      playTick();
+      action();
     };
-    const keymap = { Enter: actions.toggleMenu, NumpadEnter: actions.toggleMenu, Escape: actions.toggleMenu, KeyT: tileStatus };
+    const keymap = { Enter: actions.toggleMenu, NumpadEnter: actions.toggleMenu, Escape: actions.toggleMenu };
+    const altKeys = { KeyM: ticked(actions.toggleMinimap), KeyT: ticked(actions.toggleTileStatus) }; // (with Alt held)
     const onKey = (e) => {
-      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.target.closest?.('input, select, textarea')) return;
-      const action = keymap[e.code];
+      if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.target.closest?.('input, select, textarea')) return;
+      const action = (e.altKey ? altKeys : keymap)[e.code];
       if (!action) return;
       e.preventDefault();
       action();
@@ -1235,6 +1248,7 @@ export default function App() {
   // Location → Search: places found by name (see geocode.js), and flying to one (see flight.js)
   const [search, setSearch] = useState({ text: '', status: null, results: [] });
   const searchField = useRef(null); // (the hidden field the headset's keyboard types into, in XR)
+  const stopTyping = useRef(null);
   const searching = useRef(null);
   const runSearch = (text) => {
     const query = text.trim();
@@ -1289,15 +1303,25 @@ export default function App() {
   };
   const runSearchRef = useRef(runSearch);
   runSearchRef.current = runSearch;
+  /** The headset's keyboard, typing a place to search for: searched for once it closes (xrTyping.js: it has no Enter to hear). */
+  const typeSearch = () => {
+    stopTyping.current?.();
+    stopTyping.current = typeInXR(searchField.current, store.getState().session, {
+      onText: (text) => setSearch((s) => ({ ...s, text, status: null })),
+      onDone: (text) => runSearchRef.current(text),
+    });
+  };
+  useEffect(() => () => stopTyping.current?.(), []);
   useEffect(() => () => listener.current?.abort(), []);
   /** Flies to a place found ({ lat, lon (degrees), km across }): high enough to see it whole; a red pin stood there (pin.js). */
   const flyToFound = (found) => {
     if (!found) return;
     setSearch((s) => ({ ...s, results: [] }));
+    stopTyping.current?.();
     searchField.current?.blur();
     if (found.whole) return void goToWorld(BODIES[found.body]); // (a world's own name: to it)
     if (found.star) {
-      actions.setMap({ stars3d: true, galaxies: true }); // (a galaxy, or the cosmic web's: there to see only with these)
+      actions.setMap({ stars3d: true, galaxies: true, ...(found.star.quasar && { quasars: true }) }); // (a galaxy, or the cosmic web's: there to see only with these)
       return void (pose.flight = flightTo(pose, SKY, 0, 0, inXR, START_PITCH, undefined, found.star));
     }
     if (found.body === 'sky') return void (pose.flight = flightTo(pose, SKY, found.lat * DEG, found.lon * DEG, inXR, START_PITCH, found.distance)); // (named there: no pin)
@@ -1487,17 +1511,19 @@ export default function App() {
   const worldHere = BODIES[where?.body] ?? EARTH;
   const inSky = worldHere === SKY;
   pose.galaxy = state.stars3d;
-  pose.reach = state.stars3d && state.galaxies ? REACH_LY.galaxies : REACH_LY.stars;
+  pose.reach = state.stars3d && state.galaxies ? (state.quasars ? REACH_LY.quasars : REACH_LY.galaxies) : REACH_LY.stars;
   pose.skyNearest = nearestFor(SKY_MAPS[state.skyMap]);
-  const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [GEOCODE_CREDIT]);
+  const groundCredits = inSky ? (state.locationMarkers ? [creditRow('Names in the sky: d3-celestial (Olaf Frohn), OpenNGC (Mattia Verga, CC BY-SA 4.0)')] : []) : atMoon ? worldCredits(worldHere.id, worldHere.name, state.terrain, state.locationMarkers, state.worldImagery) : credits(state.imagery, state.terrain, state.clouds !== 'off', state.nightLights, state.buildings, state.locationMarkers, state.wind !== 'off', state.borders, state.rain, [state.auroras && AURORA.credit, state.magneticField && MAGNETIC.credit, GEOCODE_CREDIT]);
   if (inSky && state.stars3d) groundCredits.push(creditRow('Milky Way Stars: ESA/Gaia/DPAC (CC BY-SA 3.0 IGO), distances C. Bailer-Jones et al. 2021; AT-HYG (D. Nash, CC BY-SA 4.0); H. Baumgardt’s globular clusters'));
   if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('Milky Way Model: after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
   if (inSky && state.stars3d && state.galaxies) groundCredits.push(creditRow('Galaxies: the Local Volume Database (A. Pace, CC0); further out, the NASA/IPAC Extragalactic Database’s Local Volume Sample (Cook et al. 2023), clusters pulled back to round, brighter where they’re crowded'));
+  if (inSky && state.stars3d && state.galaxies && state.quasars) groundCredits.push(creditRow('Quasars: Quaia (Storey-Fisher et al. 2023, CC BY 4.0), from ESA/Gaia/DPAC and NASA’s WISE; their axes: Plavin et al. 2022 and MOJAVE (Homan et al. 2021)'));
+  if (inSky && state.cmb > 0 && state.skyMap !== 'cmb') groundCredits.push(creditRow(SKY_MAPS.cmb.credit.replace('Sky', 'CMB')));
   if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('Globe: NASA Blue Marble, via NASA GIBS'));
   if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
   const minimapOf = state.minimap && !inSky && atMoon && worldHere.id !== 'sun' ? worldMap(worldHere.id)?.credit : null; // (its usual map, whichever's chosen for its ground)
   if (minimapOf && minimapOf !== worldMap(worldHere.id, state.worldImagery).credit) groundCredits.push(creditRow(minimapOf));
-  const creditsWell = state.background === 'solid' && !inSky ? groundCredits : [...groundCredits, creditRow(SKY_MAPS[state.skyMap].credit)]; // (the stars' too)
+  const creditsWell = state.background === 'solid' && !inSky && !skyMapOn(state.skyMap) ? groundCredits : [...groundCredits, creditRow(SKY_MAPS[state.skyMap].credit)]; // (the stars' too)
   // the status lines: where you're being found; which XR
   const xrStatus = !inXR ? null : state.handheld ? `XR: motion sensors only, ${state.stereo ? 'stereo' : 'mono'}` : phone ? `XR: phone AR, ${state.stereo ? 'stereo' : 'mono'}` : `XR: headset ${sessionMode === 'immersive-ar' ? 'AR' : 'VR'}`;
   // (where you are: in Location's well)
@@ -1505,23 +1531,22 @@ export default function App() {
     !where && state.locating ? 'Finding where you are…' : null,
     xrStatus,
   ];
-  // the Performance panel's own row: tiles loaded (every kind) since loading last stood at 0, over those and the ones loading; full while none are
-  const loadBar = useRef({ base: 0 });
+  // the Performance panel's own row: of the tiles this view has needed, how many are loaded; from nothing again as you move, turn or zoom (viewLoad.js)
+  const loadBar = useRef({});
   const tiles = where?.stats.tiles ?? [];
-  const loading = tiles.reduce((n, t) => n + (t.loading || 0), 0);
-  const loaded = where?.stats.loadsDone ?? 0;
-  if (loading === 0 || loaded < loadBar.current.base) loadBar.current.base = loaded; // (a kind's count started again: from here)
-  const fresh = loaded - loadBar.current.base;
-  const loadShare = loading === 0 ? 1 : fresh / (fresh + loading);
-  // (reddish when it's stayed low: every batch starts at 0, so not at once)
-  if (loadShare >= LOAD_LOW) loadBar.current.lowSince = null;
-  else loadBar.current.lowSince ??= performance.now();
+  const { share: loadShare, view: loadView } = where?.stats.load ?? { share: 1 };
+  // (reddish when it's stayed low in the one view: every view starts at 0, so not at once)
+  if (loadShare >= LOAD_LOW || loadBar.current.view !== loadView) loadBar.current.lowSince = null;
+  if (loadShare < LOAD_LOW) loadBar.current.lowSince ??= performance.now();
+  loadBar.current.view = loadView;
   const loadSlow = loadBar.current.lowSince != null && performance.now() - loadBar.current.lowSince > LOAD_LOW_MS;
   // (pointed at: a line per kind of tile, and how the live layers are doing)
   const loadTitle = [
     ...tiles.map((t) => `${t.name}: ${[t.drawn != null && `${t.drawn} drawn`, `${t.ready} loaded`, `${t.loading} loading`, t.deepest != null && `finest zoom ${t.deepest}`, t.extra].filter(Boolean).join(', ')}`),
     where?.stats.wind && `Wind: ${where.stats.wind}`,
     where?.stats.rain && `Precipitation: ${where.stats.rain}`,
+    where?.stats.auroras && `Auroras: ${where.stats.auroras}`,
+    where?.stats.magneticField && `Magnetic Field: ${where.stats.magneticField}`,
   ].filter(Boolean).join('\n');
   const performanceRows = [['Tile Loading', where ? `${Math.floor(loadShare * 100)}%` : '–', { ...(where && { meter: loadShare }), warn: loadSlow, title: loadTitle }]];
   // Location's well: where you are, how high, the address there, the imagery's date
@@ -1555,7 +1580,7 @@ export default function App() {
     if (typed != null) setSearch((s) => ({ ...s, text: typed, status: null }));
     else if (id === SEARCH_SUBMIT) runSearch(search.text);
     else if (id === SEARCH_VOICE) listen();
-    else if (id === 'search') searchField.current?.focus(); // (in XR: the headset's keyboard types into the hidden field)
+    else if (id === 'search') typeSearch(); // (in XR: the headset's keyboard types into the hidden field)
     else if (slide) slideTo(slide.id, slide.value);
     else if (parseSlideEnd(id) === 'textSize') actions.commitTextSize();
     else if (parseSlideEnd(id) === 'xrResolution') setRestartWanted(true);
@@ -1583,16 +1608,18 @@ export default function App() {
     else if (id === 'locationMarkers') actions.setMap({ locationMarkers: !state.locationMarkers });
     else if (id === 'borders') actions.setMap({ borders: !state.borders });
     else if (id === 'rain') actions.setMap({ rain: !state.rain });
+    else if (id === 'auroras') actions.setMap({ auroras: !state.auroras });
+    else if (id === 'magneticField') actions.setMap({ magneticField: !state.magneticField });
     else if (id === 'lighting') actions.setMap({ lighting: state.lighting === 'overhead' ? 'sun' : 'overhead' });
     else if (id === 'nightLights') actions.setMap({ nightLights: !state.nightLights });
     else if (id === 'constellations') actions.setMap({ constellations: !state.constellations });
-    else if (id === 'minimap') actions.setMap({ minimap: !state.minimap });
+    else if (id === 'minimap') actions.toggleMinimap();
     else if (id === 'solarFeatures') actions.setMap({ solarFeatures: !state.solarFeatures });
     else if (id === 'galaxyModel') actions.setMap({ galaxyModel: !state.galaxyModel });
-    else if (id === 'galaxies') {
-      const back = REACH_LY.stars / (pose.sunDistance || 1);
-      if (state.galaxies && pose.out && back < 1) pose.flight = skyFlight(pose, { away: pose.eye.toArray().map((v) => v * SKY_LY * back), focus: [0, 0, 0], lat: pose.beneath.lat, lon: pose.beneath.lon, roll: pose.skyRoll }, inXR); // (back to the Milky Way first)
-      actions.setMap({ galaxies: !state.galaxies });
+    else if (id === 'galaxies' || id === 'quasars') {
+      const back = (id === 'quasars' ? 0.9 * REACH_LY.galaxies : REACH_LY.stars) / (pose.sunDistance || 1);
+      if (state[id] && pose.out && back < 1) pose.flight = skyFlight(pose, { away: pose.eye.toArray().map((v) => v * SKY_LY * back), focus: [0, 0, 0], lat: pose.beneath.lat, lon: pose.beneath.lon, roll: pose.skyRoll }, inXR); // (back to the Milky Way, or the cosmic web, first)
+      actions.setMap({ [id]: !state[id] });
     }
     else if (id === 'stars3d') {
       if (state.stars3d && pose.out) pose.flight = skyFlight(pose, null, inXR); // (back to the Sun first)
@@ -1631,6 +1658,8 @@ export default function App() {
     else if (id === 'gyroSensitivity') actions.setGyroSensitivity(value);
     else if (id === 'volume') actions.setVolume(value);
     else if (id === 'temperatureSaturation') actions.setMap({ temperatureSaturation: snapToSlider(TEMPERATURE_SATURATION, value) });
+    else if (id === 'cmb') actions.setMap({ cmb: snapToSlider(CMB, value) });
+    else if (id === 'redshift') actions.setMap({ redshift: snapToSlider(REDSHIFT, value) });
     else if (id === 'detail') actions.setMap({ detail: snapToSlider(DETAIL, value) });
     else if (id === 'tileMemory') actions.setMap({ tileMemory: snapToSlider(TILE_MEMORY, value) });
     else if (id === 'xrResolution') actions.setXRResolution(value);
@@ -1663,6 +1692,15 @@ export default function App() {
       actions.setScreenView(next);
     }
   };
+  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half)
+  useViewKeys({
+    view,
+    views,
+    pick: (next) => {
+      playTick();
+      selectView(next);
+    },
+  });
   const labels = useMemo(() => possibleLabels({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const sliderNames = useMemo(() => possibleSliderNames({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const halves = useMemo(() => possibleHalves({ passthroughAvailable, views }), [passthroughAvailable, views]);
@@ -1672,7 +1710,7 @@ export default function App() {
     view: views.includes('hmd') ? viewPanel(inXR) : null,
     performance: performancePanel({ open: state.performanceOpen, perf, rows: performanceRows }),
   };
-  const leftPanels = [panels.options, ...(panels.view ? [panels.view] : []), panels.performance];
+  const leftPanels = [panels.options, panels.performance, ...(panels.view ? [panels.view] : [])];
   // the frames measured (perf.js) while the Performance panel's open
   useEffect(() => {
     const undo = [addEffect(perfFrameStart), addAfterEffect(perfFrameEnd)];
@@ -1680,15 +1718,17 @@ export default function App() {
   }, []);
   useEffect(() => setPerf({ vsync: state.vsync }), [state.vsync]);
   useEffect(() => watchPerf(state.performanceOpen), [state.performanceOpen]);
+  useEffect(() => setRedshift(state.redshift), [state.redshift]);
   useEffect(() => setTemperatureSaturation(state.temperatureSaturation), [state.temperatureSaturation]);
   useEffect(() => setLighting(state.lighting), [state.lighting]);
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, solarMotion: state.solarMotion, solarFeatures: state.solarFeatures, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.worldImagery, state.solarMotion, state.solarFeatures, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, solarMotion: state.solarMotion, solarFeatures: state.solarFeatures, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, auroras: state.auroras, magneticField: state.magneticField, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.worldImagery, state.solarMotion, state.solarFeatures, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.auroras, state.magneticField, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);
     if (pose.out && !pose.flight && !state.stars3d) actions.setMap({ stars3d: true }); // (flown out among them)
+    if (pose.out && !pose.flight && pose.sunDistance > 1.05 * REACH_LY.galaxies && !(state.galaxies && state.quasars)) actions.setMap({ galaxies: true, quasars: true });
     if (Math.abs(s.scale - state.scale) > state.scale * 0.01) actions.setScale(s.scale);
   };
 
@@ -1729,19 +1769,14 @@ export default function App() {
           </Suspense>
         </XR>
       </Canvas>
-      {/* in XR, Location → Search's text: the headset's keyboard types here (pressing the search row focuses it) */}
+      {/* in XR, Location → Search's text: the headset's keyboard types here (pressing the search row focuses it; its text is the keyboard's alone: xrTyping.js) */}
       <input
         ref={searchField}
         className="xr-keyboard-field"
         type="text"
         tabIndex={-1}
-        aria-hidden="true"
+        aria-label="Search Location"
         enterKeyHint="search"
-        value={search.text}
-        onChange={(e) => setSearch((s) => ({ ...s, text: e.target.value, status: null }))}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') runSearch(e.currentTarget.value);
-        }}
       />
       {state.handheld ? (
         <>

@@ -56,10 +56,11 @@ export function apeWatch(id) {
   }
 }
 
-// Dev server only, to try the puns: G turns it on and off.
+// Dev server only, to try the puns: Alt + G turns it on and off.
 if (import.meta.env.DEV)
   window.addEventListener('keydown', async (e) => {
-    if (e.code !== 'KeyG' || e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.target.matches?.('input, textarea')) return;
+    if (e.code !== 'KeyG' || e.repeat || !e.altKey || e.ctrlKey || e.metaKey || e.target.matches?.('input, textarea')) return;
+    e.preventDefault();
     await getPuns();
     if (puns) turn(!apeMode.on);
   });

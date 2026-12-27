@@ -9,14 +9,19 @@ const DEG = Math.PI / 180;
 const NAMED_FROM = 2.2e7; // light years from the Sun: nearer, the web's still faint
 const NAME_EVERY = 6; // (frames)
 const CLUSTER_NEAR = 2.5e8; // light years: nearer than this, a cluster's named before what it's in
+const FAR = 7e9; // light years: from further, the whole web's a knot, too small for names
 // each kind's look; `first`: which go before which; `within`: named no further off (light years)
 const KINDS = {
-  super: { first: 0, within: Infinity, style: { font: '700 13px', color: '#ffd9a8', mark: null } },
-  wall: { first: 0, within: Infinity, style: { font: '700 13px', color: '#ffd9a8', mark: null } },
-  void: { first: 1, within: Infinity, style: { font: 'italic 500 12.5px', color: '#8f9dbd', mark: null } },
+  super: { first: 0, within: FAR, style: { font: '700 13px', color: '#ffd9a8', mark: null } },
+  wall: { first: 0, within: FAR, style: { font: '700 13px', color: '#ffd9a8', mark: null } },
+  void: { first: 1, within: FAR, style: { font: 'italic 500 12.5px', color: '#8f9dbd', mark: null } },
   hidden: { first: 2, within: 1.7e9, style: { font: 'italic 500 11.5px', color: '#a3978a', mark: null } },
   attractor: { first: 3, within: 5e8, style: { font: '600 12.5px', color: '#ffb3c1', mark: 'ring' } },
   cluster: { first: 4, within: 7e8, style: { font: '600 12.5px', color: '#ffe49a', mark: 'ring' } },
+  // quasars.js's: the famous ones, those whose axes are drawn, and where the Milky Way hides them
+  quasar: { first: 0, within: Infinity, style: { font: '600 12.5px', color: '#b9d4ff', mark: 'ring' } },
+  jet: { first: 5, within: 1.5e9, style: { font: '500 11.5px', color: '#8ba6cf', mark: 'ring' } },
+  hiddenFar: { first: 2, within: 3e10, style: { font: 'italic 500 11.5px', color: '#a3978a', mark: null } },
 };
 const OUT_TO = 6; // times how far you are from the Sun: further off than that, not named yet
 const CLUSTER_VIEW = 4e7; // light years: how far off a cluster's flown to, or less, for its nearness
@@ -50,17 +55,18 @@ export function cosmicPlaces() {
 }
 
 export class CosmicNames extends SkyNames {
-  /** `all`: cosmicPlaces'. */
-  constructor(all, prepare) {
+  /** `all`: cosmicPlaces'; `from`: named from this far from the Sun (light years). */
+  constructor(all, prepare, from = NAMED_FROM) {
     super([], prepare);
     this.group.name = 'cosmicNames';
     this.all = all.map((m) => ({ ...m, style: KINDS[m.kind].style, at: new THREE.Vector3() }));
     this.count = 0;
+    this.from = from;
   }
 
   /** Per frame, before `update`: seen from `eye` (light years), drawn at `scale`; `sun`, how far that is from the Sun. False: none to show. */
   see(eye, scale, sun) {
-    if (sun < NAMED_FROM) return (this.group.visible = false);
+    if (sun < this.from) return (this.group.visible = false);
     this.group.visible = true;
     if (this.count++ % NAME_EVERY === 0) {
       const wanted = [];
@@ -68,7 +74,7 @@ export class CosmicNames extends SkyNames {
         const kind = KINDS[m.kind];
         const d = m.ly.distanceTo(eye);
         if (d > Math.min(kind.within, OUT_TO * Math.max(sun, 1e8))) continue;
-        m.first = (m.kind === 'cluster' && d < CLUSTER_NEAR ? -1 : kind.first) + Math.min(0.9, d / 4e9);
+        m.first = (m.kind === 'cluster' && d < CLUSTER_NEAR ? -1 : kind.first) + Math.min(0.9, d / 4e10);
         wanted.push(m);
       }
       this.names = wanted.sort((a, b) => a.first - b.first);
@@ -83,7 +89,7 @@ export class CosmicNames extends SkyNames {
   }
 
   found(m) {
-    return m.kind === 'hidden' ? null : { name: m.name, lat: 0, lon: 0, star: Object.assign(m.ly.clone(), { view: m.ly.view, whole: m.ly.whole }) };
+    return m.kind.startsWith('hidden') ? null : { name: m.name, lat: 0, lon: 0, star: Object.assign(m.ly.clone(), { view: m.ly.view, whole: m.ly.whole, quasar: m.ly.quasar }) };
   }
 
   dispose() {

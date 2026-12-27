@@ -188,6 +188,23 @@ const galaxies = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="
 <circle cx="6" cy="5.5" r="1.25" fill="currentColor"/><circle cx="19" cy="17" r="1.25" fill="currentColor"/>
 </svg>`;
 
+// Redshift: something going away, its light's waves drawn out
+const redshift = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<circle cx="6" cy="6.5" r="2.5" fill="currentColor"/><path d="M11.5 6.5h8.750M17 3.250l3.250 3.250L17 9.750M2.5 17c.7-4 1.8-4 2.5 0s1.8 4 2.5 0c.9-4 2.4-4 3.5 0s2.9 4 4.250 0c1.600-4 4.4-4 6.250 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
+// Quasars: a glowing disc round a black hole, a jet out of each side
+const quasars = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<ellipse cx="12" cy="12" rx="8.5" ry="3" transform="rotate(-25 12 12)" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="2" fill="currentColor"/>
+<path d="M10.5 8.75 7.75 2.75M13.5 15.25l2.75 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+</svg>`;
+
+// CMB Brightness: the whole sky's map, patches on it
+const cmb = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<ellipse cx="12" cy="12" rx="9.5" ry="6.5" stroke="currentColor" stroke-width="1.5"/>
+<circle cx="8" cy="10.25" r="1.5" fill="currentColor"/><circle cx="13" cy="8.75" r="1" fill="currentColor"/><circle cx="16.5" cy="11.5" r="1.75" fill="currentColor"/><circle cx="11.5" cy="13.25" r="1.25" fill="currentColor"/><circle cx="7.25" cy="14" r="0.75" fill="currentColor"/><circle cx="14.75" cy="15.5" r="0.75" fill="currentColor"/>
+</svg>`;
+
 // The Sun: a disc and its rays
 const rays = (n, from, to) => Array.from({ length: n }, (_, i) => [Math.cos((2 * Math.PI * i) / n), Math.sin((2 * Math.PI * i) / n)]).map(([x, y]) => `M${(12 + x * from).toFixed(2)} ${(12 + y * from).toFixed(2)}L${(12 + x * to).toFixed(2)} ${(12 + y * to).toFixed(2)}`).join('');
 const sunDisc = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -235,6 +252,9 @@ const world = drawn('M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM7.9 14.1c-2.7
 
 // Wind: three gusts, two curling at their ends (Lineicons has none)
 const rain = drawn('M7 14.5a4 4 0 0 1 .4-7.98A5.5 5.5 0 0 1 17.9 8.6 3.5 3.5 0 0 1 17 14.5H7M8.5 17.5l-1 2.5M12.5 17.5l-1 2.5M16.5 17.5l-1 2.5');
+// Auroras: two curtains, rays up the further. Magnetic Field: an arrow up the middle, a field line's loop either side
+const auroras = drawn('M4 13.5c2.2-3.2 4.4-3.2 6.4-1.4s4.6 1.6 9.6-3.1M4 13.5V7.75M7.25 11.25V5M10.4 12.1V6.75M13.6 13V4.5M16.9 11.6V4.75M20 9V3.75M4 18.25c2.2-2.4 4.4-2.4 6.4-1s4.6 1.2 9.6-2');
+const magneticField = drawn('M12 5.25v13.5M12 5.25 10 7.5M12 5.25l2 2.25M10.25 18.75C2 21 2 3 10.25 5.25M13.75 18.75C22 21 22 3 13.75 5.25M4.06 12.9 2.6 11.1M4.06 12.9l1.6-1.7M19.94 12.9l-1.6-1.7M19.94 12.9l1.46-1.8');
 const wind = drawn('M3 9.25h11a2.75 2.75 0 1 0-2.75-2.75M3 13h15.25a2.75 2.75 0 1 1-2.75 2.75M3 17h6.5');
 
 // Country Borders: a land's outline, a dashed border winding across it
@@ -293,6 +313,10 @@ const ICONS = {
   windOff: struck(wind),
   rainOn: rain,
   rainOff: struck(rain),
+  aurorasOn: auroras,
+  aurorasOff: struck(auroras),
+  magneticFieldOn: magneticField,
+  magneticFieldOff: struck(magneticField),
   bordersOn: borders,
   bordersOff: struck(borders),
   constellationsOn: constellation,
@@ -303,6 +327,10 @@ const ICONS = {
   timeLapse,
   lightingOverhead,
   temperature,
+  redshift,
+  quasarsOn: quasars,
+  quasarsOff: struck(quasars),
+  cmb,
   solarFeaturesOn: solarFeatures,
   solarFeaturesOff: struck(solarFeatures),
   galaxyOn: galaxy,
@@ -324,6 +352,7 @@ const ICONS = {
   // (smaller, as grid-game-threejs's: about 65% of its box, not the 81% Lineicons' fills; threejs-ui)
   gear: recolour(gear),
   skybox: recolour(globe),
+  skyMapOff: struck(recolour(globe)),
   passthrough: recolour(picture),
   soundOn: recolour(volume),
   soundOff: recolour(volumeMute),

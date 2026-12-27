@@ -13,6 +13,7 @@ The file: NED's Local Volume Sample (NASA/IPAC, public domain; Cook et al. 2023,
 
 cosmic-web.bin: how many (uint32), then a column each: right ascension (uint16, a turn), declination (int16, a quarter turn either way),
 distance (uint16, Mpc over MOST), light (uint8: its lowest 7 bits, (log(light / 0.03) / log(100)) * 127; the top one: an old, red galaxy).
+then speed (int8), away from the Sun as its light's redshift gives it (c z, not pulled back): the sign times 12 ln(1 + km/s / 5).
 In random order, so the first so many are a fair sample.
 
 cosmic-web-more.bin: the same, of all the rest with a measured redshift, for close up. Those in one of the clusters are pulled back with it;
@@ -54,6 +55,7 @@ z = (1 + c['z']) * (1 + 369.82 / C * (u @ unit(167.94, -6.944))) - 1
 at = np.linspace(0, 0.21, 4000)
 pace = 1 / np.sqrt(0.3 * (1 + at) ** 3 + 0.7)
 r = np.interp(z, at, np.concatenate([[0], np.cumsum((pace[1:] + pace[:-1]) / 2 * np.diff(at))]) * C / 70)
+speed = c['z'] * C # (km/s, as seen from the Sun)
 known = np.isfinite(c['ziDist']) & (c['ziDist'] < 25) & (c['ziDist_indicator'] == b'P')
 r[known] = c['ziDist'][known]
 ks, w1 = c['m_Ks'] - np.nan_to_num(c['A_Ks_MWext']), c['m_W1'] - np.nan_to_num(c['A_W1_MWext']) + 0.3
@@ -69,8 +71,8 @@ share *= (COUNT - even.sum()) / share[rest].sum()
 s = np.where(even | (rest & (rng.random(len(share)) < share)))[0]
 left = good.copy()
 left[s] = False
-more_u, more_r, more_red = u[left], r[left], c['ET_flag'][left] == b'T'
-u, r, bright, red, name = u[s], r[s], bright[s], c['ET_flag'][s] == b'T', c['objname'][s]
+more_u, more_r, more_red, more_speed = u[left], r[left], c['ET_flag'][left] == b'T', speed[left]
+u, r, bright, red, name, speed = u[s], r[s], bright[s], c['ET_flag'][s] == b'T', c['objname'][s], speed[s]
 print(good.sum(), 'to choose from;', even.sum(), 'over the whole sky;', len(s), 'in all')
 
 # clusters: friends of friends, reaching further along the line of sight
@@ -135,9 +137,9 @@ def light_at(p):
 
 
 
-def write(path, u, r, light, red):
+def write(path, u, r, light, red, speed):
     mix = rng.permutation(len(r))
-    u, r, light, red = u[mix], r[mix], light[mix], red[mix]
+    u, r, light, red, speed = u[mix], r[mix], light[mix], red[mix], speed[mix]
     ra, dec = np.arctan2(u[:, 1], u[:, 0]) % (2 * np.pi), np.arcsin(u[:, 2])
     with open(path, 'wb') as out:
         out.write(np.uint32(len(r)).tobytes())
@@ -145,8 +147,9 @@ def write(path, u, r, light, red):
         out.write(np.round(dec / (np.pi / 2) * 32767).astype('<i2').tobytes())
         out.write(np.round(r / MOST * 65535).astype('<u2').tobytes())
         out.write((np.round(np.log(light / 0.03) / np.log(100) * 127).astype('u1') | (red.astype('u1') << 7)).tobytes())
+        out.write(np.round(np.sign(speed) * 12 * np.log1p(abs(speed) / 5)).astype('i1').tobytes())
         print(path, len(r), 'galaxies,', out.tell(), 'bytes; furthest', round(float(r.max())), 'Mpc')
 
 
-write('public/data/cosmic-web.bin', u, r, light_at(p), red)
-write('public/data/cosmic-web-more.bin', more_u, more_r, light_at(more_u * more_r[:, None]), more_red)
+write('public/data/cosmic-web.bin', u, r, light_at(p), red, speed)
+write('public/data/cosmic-web-more.bin', more_u, more_r, light_at(more_u * more_r[:, None]), more_red, more_speed)

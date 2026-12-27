@@ -2,6 +2,7 @@ import { Component, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useSt
 import { useFrame, useLoader, useThree } from '@react-three/fiber';
 import { XROrigin, useXR } from '@react-three/xr';
 import * as THREE from 'three';
+import { skyMapOn } from './sources.js';
 import { CameraBackground, CardboardRig } from './Cardboard.jsx';
 import { GazeReticle } from './Gaze.jsx';
 import { ControllerGuide } from './ControllerGuide.jsx';
@@ -380,7 +381,9 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
   const [stickFocus, setStickFocus] = useState({});
   // the real world behind (a camera's view, or a headset's passthrough): no stars, Sun or Moon over it
   const seeThrough = !inSky && (cameraPassthrough && !cameraFailed) || (inAR && state.background === 'passthrough');
-  const showStars = inSky || (state.background !== 'solid' && !seeThrough);
+  // (a Sky Map's shown in place of the Solid background; Off, the background's as chosen)
+  const solid = state.background === 'solid' && !inSky && !skyMapOn(state.skyMap);
+  const showStars = inSky || (!solid && !seeThrough);
   return (
     <>
       {cameraPassthrough && !cameraFailed ? (
@@ -392,7 +395,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
           }}
         />
       ) : (
-        <Backdrop background={inSky ? 'skybox' : state.background} />
+        <Backdrop background={inSky || (state.background === 'solid' && !solid) ? 'skybox' : state.background} />
       )}
       <FramePacing seeThrough={false} vsync={state.vsync} />
       {!immersive && <FieldOfView fov={SCREEN_STEREO_VIEWS.includes(state.view) ? Math.min(state.fov, FLAT_MAX) : state.fov} />}
@@ -428,7 +431,7 @@ export default function Scene({ state, panels, onSelect, menuOverlay, phone, pos
       </Player>
       <Earth pose={pose} globeRef={globeRef} options={globeOptions} onStatus={onStatus} />
       {/* (after the Earth's placed for the frame) */}
-      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} galaxyModel={state.galaxyModel} galaxies={state.galaxies} bodies={!seeThrough} markers={state.locationMarkers} />
+      <SkyLayer pose={pose} stars={showStars} skyMap={state.skyMap} detail={state.detail} tileStatus={state.tileStatus} constellations={state.constellations} stars3d={state.stars3d} galaxyModel={state.galaxyModel} galaxies={state.galaxies} quasars={state.quasars} cmb={state.cmb} bodies={!seeThrough} markers={state.locationMarkers} />
       {!immersive && state.minimap && (
         <WindowMinimap
           pose={pose}

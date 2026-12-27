@@ -3,6 +3,7 @@ import { SkyNames } from './constellations.js';
 import { CosmicNames, cosmicPlaces } from './cosmicNames.js';
 import { CosmicWeb } from './cosmicWeb.js';
 import { SKY_LY } from './EarthPose.js';
+import { REDSHIFT_GLSL, redshift, speedCode } from './redshift.js';
 import { fromRaDec, J2000_FROM_GALACTIC } from './sky.js';
 import { pointMaterial, skyLeft } from './starCloud.js';
 
@@ -17,7 +18,7 @@ const KPC = 3261.564; // light years
 const LOOK = 0.8; // how strong the points are
 const GOES = [7.7, 8.4]; // light years from the Sun (log10): from here to here they go, a knot in the middle of the web by then
 /** The Milky Way itself, once it's small: at its centre. (starCloud.js's Galactic Centre) */
-const HOME = { name: 'Milky Way', ly: new THREE.Vector3(26670, 0, 0).applyQuaternion(J2000_FROM_GALACTIC), mag: -20.9, wide: 50000, view: 220000 };
+const HOME = { name: 'Milky Way', ly: new THREE.Vector3(26670, 0, 0).applyQuaternion(J2000_FROM_GALACTIC), mag: -20.9, speed: 0, wide: 50000, view: 220000 };
 
 // What the near big ones are like: `disc`, its light's scale length and thickness (kpc); `tilt` from face-on, `along`, its long way's direction
 // in the sky (east of north), `near`, the direction of the side nearer us (degrees); `bulge`, its size (kpc) and strength. Or a `cloud`: its spread (kpc) along
@@ -42,7 +43,7 @@ function compass(d) {
 
 /** A galaxy's glow: a box in its own frame (kpc), each pixel's line of sight through its Gaussians added up exactly. */
 class Glow {
-  constructor(shape, ly, order) {
+  constructor(shape, ly, speed, order) {
     const d = ly.clone().normalize();
     const { east, north } = compass(d);
     const toward = (deg) => north.clone().multiplyScalar(Math.cos(deg * DEG)).addScaledVector(east, Math.sin(deg * DEG));
@@ -77,7 +78,7 @@ class Glow {
     const size = spreads.reduce((most, s) => most.max(s), new THREE.Vector3()).multiplyScalar(2 * REACH);
     this.ly = ly;
     this.wide = shape.wide * KPC;
-    this.mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), glowMaterial(spreads, lights));
+    this.mesh = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z), glowMaterial(spreads, lights, speedCode(speed)));
     this.mesh.name = 'galaxyGlow';
     this.mesh.quaternion.setFromRotationMatrix(frame);
     this.mesh.frustumCulled = false;
@@ -86,10 +87,10 @@ class Glow {
   }
 }
 
-const glowMaterial = (spreads, lights) =>
+const glowMaterial = (spreads, lights, speed) =>
   new THREE.ShaderMaterial({
     name: 'GalaxyGlow',
-    uniforms: { spreads: { value: spreads }, lights: { value: lights }, strength: { value: 1 } },
+    uniforms: { spreads: { value: spreads }, lights: { value: lights }, strength: { value: 1 }, speed: { value: speed }, redshift },
     vertexShader: /* glsl */ `
       varying vec3 vAt; // kpc from its centre
       varying vec3 vEye;
@@ -100,6 +101,8 @@ const glowMaterial = (spreads, lights) =>
         gl_Position.z = gl_Position.w * 0.999999; // (at infinity)
       }`,
     fragmentShader: /* glsl */ `
+      ${REDSHIFT_GLSL}
+      uniform float speed;
       uniform vec3 spreads[${PARTS}];
       uniform vec3 lights[${PARTS}];
       uniform float strength;
@@ -121,6 +124,7 @@ const glowMaterial = (spreads, lights) =>
         gl_FragColor = vec4(1.0 - exp(-0.42 * light), 1.0);
         #include <colorspace_fragment>
         gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb - 0.06) / 0.94; // (its faintest dark: no edge to the box)
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b)) * redshifted(vec3(1.0), speed), redshift);
         gl_FragColor.rgb *= strength; // (as shown, not linear: added on the screen)
       }`,
     side: THREE.BackSide, // (seen from inside it too)
@@ -183,7 +187,7 @@ class GalaxyNames extends SkyNames {
 }
 
 let near = null;
-/** A promise of the Milky Way and the galaxies near it: [{ name, ly (THREE.Vector3, light years), mag, kind, view, shape (SHAPES') }], fetched once. */
+/** A promise of the Milky Way and the galaxies near it: [{ name, ly (THREE.Vector3, light years), mag, speed (km/s away from us, or null), kind, view, shape (SHAPES') }], fetched once. */
 export function nearGalaxies() {
   near ??= fetch(`${import.meta.env.BASE_URL}data/galaxies-near.json`)
     .then((r) => {
@@ -192,9 +196,9 @@ export function nearGalaxies() {
     })
     .then(({ galaxies }) => [
       { ...HOME, kind: 'home' },
-      ...galaxies.map(([name, ra, dec, ly, mag, half]) => {
+      ...galaxies.map(([name, ra, dec, ly, mag, half, speed]) => {
         const shape = SHAPES[name];
-        return { name, ly: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(ly), mag, kind: mag < -16.5 ? 'big' : 'dwarf', view: shape?.view ?? (mag < -18.5 ? 150000 : viewOf(half)), shape };
+        return { name, ly: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(ly), mag, speed, kind: mag < -16.5 ? 'big' : 'dwarf', view: shape?.view ?? (mag < -18.5 ? 150000 : viewOf(half)), shape };
       }),
     ])
     .catch((e) => {
@@ -232,7 +236,7 @@ export class GalaxyCloud {
     Promise.all([nearGalaxies(), cosmicPlaces()])
       .then(([all, far]) => {
         if (this.gone) return;
-        all.forEach(({ shape, ly }, index) => shape && this.glows.push(Object.assign(new Glow(shape, ly, this.order), { index })));
+        all.forEach(({ shape, ly, speed }, index) => shape && this.glows.push(Object.assign(new Glow(shape, ly, speed, this.order), { index })));
         this.home = { ly: HOME.ly, wide: HOME.wide, index: 0 };
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(all.flatMap((g) => g.ly.toArray()), 3));
@@ -240,6 +244,7 @@ export class GalaxyCloud {
         geometry.setAttribute('mag', this.mag);
         // (big ones warm, for their old stars; dwarfs paler)
         geometry.setAttribute('tint', new THREE.Float32BufferAttribute(all.flatMap((g) => _c.set(g.kind === 'dwarf' ? '#cfd8ff' : '#ffe7cb').toArray()), 3));
+        geometry.setAttribute('speed', new THREE.BufferAttribute(new Int8Array(all.map((g) => speedCode(g.speed))), 1));
         this.points = new THREE.Points(geometry, pointMaterial());
         this.points.material.uniforms.away.value = 1;
         this.points.frustumCulled = false;

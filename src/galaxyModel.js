@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { J2000_FROM_GALACTIC } from './sky.js';
 import { skyLeft } from './starCloud.js';
+import { redshift } from './redshift.js';
 
 // Layers → Milky Way Model, with Milky Way Stars in Space: the whole Milky Way as a soft glow, for the most of it no survey has
 // star by star. It's a model, not a map, from measurements:
@@ -19,6 +20,7 @@ const EDGE = 17; // kpc: nothing further from the centre
 const THICK = 2; // kpc: nor from its plane
 const PLAN = 512; // px across
 const STEPS = { window: 44, xr: 24 };
+const GRAIN = { window: 1, xr: 3 }; // levels (of 256): a headset's picture is smoothed, and cut to levels again, on its way to the eyes: a grain of one is lost there, and the bands are back
 const GAIN = [0.22, 1.1]; // how bright it's taken for: in the disc, and well outside it
 const _at = new THREE.Vector3();
 const _toGalactic = J2000_FROM_GALACTIC.clone().invert();
@@ -112,7 +114,7 @@ const PLAN_MS = 4; // so much of it drawn a frame, ahead of its being needed
 const material = () =>
   new THREE.ShaderMaterial({
     name: 'GalaxyModel',
-    uniforms: { plan: { value: null }, strength: { value: 1 }, gain: { value: 1 }, steps: { value: STEPS.window } },
+    uniforms: { plan: { value: null }, strength: { value: 1 }, gain: { value: 1 }, steps: { value: STEPS.window }, grainOf: { value: GRAIN.window }, turn: { value: 0 } },
     vertexShader: /* glsl */ `
       varying vec3 vAt; // kpc from the centre, z out of the plane
       varying vec3 vEye;
@@ -127,12 +129,14 @@ const material = () =>
       uniform float strength;
       uniform float gain;
       uniform int steps;
+      uniform float grainOf;
+      uniform float turn; // (the grain's, another each frame in XR: the eye evens it out)
       varying vec3 vAt;
       varying vec3 vEye;
       const vec2 BAR = vec2(${(-Math.cos(30 * DEG)).toFixed(4)}, ${Math.sin(30 * DEG).toFixed(4)});
 
       float grain(vec2 p) { // 0 to 1, a different one each pixel
-        vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
+        vec3 q = fract((p + turn).xyx * vec3(0.1031, 0.1030, 0.0973));
         q += dot(q, q.yzx + 33.33);
         return fract((q.x + q.y) * q.z);
       }
@@ -164,7 +168,7 @@ const material = () =>
           float up = 1.0 / cosh(z / 0.3);
           // the bar, long and thin, and the bulge about its middle
           vec2 q = vec2(dot(p.xy, BAR), dot(p.xy, vec2(-BAR.y, BAR.x)));
-          float bulge = 5.0 * exp(-length(vec3(q / vec2(0.8, 0.5), p.z / 0.4)));
+          float bulge = 5.0 * exp(-length(vec3(q / vec2(0.8, 0.5), p.z / 0.4))) * (1.0 - smoothstep(1.0, ${THICK.toFixed(1)}, z)); // (none left at the box's top: it was cut off in a line)
           float bar = 0.55 * exp(-0.5 * (q.y * q.y / 0.3 + p.z * p.z / 0.06)) * (1.0 - smoothstep(3.4, 5.2, abs(q.x)));
           vec3 shines = vec3(1.0, 0.80, 0.58) * m.r * up * up + vec3(1.0, 0.72, 0.45) * (bulge + bar)
             + vec3(0.50, 0.70, 1.0) * m.g * exp(-z / 0.12) + vec3(1.0, 0.30, 0.42) * m.a * exp(-z / 0.1);
@@ -177,9 +181,9 @@ const material = () =>
         #include <colorspace_fragment>
         gl_FragColor.rgb = max(vec3(0.0), gl_FragColor.rgb - 0.1) / 0.9; // (its faintest dark, as an eye would have it, not a grey fog)
         gl_FragColor.rgb *= strength; // (as shown, not linear: added to the stars on the screen)
-        // the screen's 256 levels are far enough apart in the dark to show as bands: a grain of one level hides them
+        // the screen's 256 levels are far enough apart in the dark to show as bands: a grain of a level or more hides them
         vec3 g = vec3(grain(gl_FragCoord.xy), grain(gl_FragCoord.xy + 57.3), grain(gl_FragCoord.xy + 113.9)) + vec3(grain(gl_FragCoord.xy + 171.1), grain(gl_FragCoord.xy + 229.7), grain(gl_FragCoord.xy + 283.3)) - 1.0;
-        gl_FragColor.rgb += g * min(vec3(1.0), 255.0 * gl_FragColor.rgb) / 255.0;
+        gl_FragColor.rgb += g * min(vec3(grainOf), 255.0 * gl_FragColor.rgb) / 255.0;
       }`,
     side: THREE.BackSide, // (seen from inside it too)
     transparent: false,
@@ -222,7 +226,7 @@ export class GalaxyModel {
   update(shown, eye, scale, xr) {
     const { mesh } = this;
     const u = mesh.material.uniforms;
-    u.strength.value = galaxyStrength(eye.length());
+    u.strength.value = galaxyStrength(eye.length()) * (1 - 0.8 * redshift.value); // (it has no speeds measured: Redshift is the stars')
     mesh.visible = shown && u.strength.value > 0.005;
     if (!mesh.visible) return;
     this.prepare(Infinity);
@@ -230,6 +234,8 @@ export class GalaxyModel {
     _at.copy(eye).sub(this.centre).divideScalar(KPC).applyQuaternion(_toGalactic);
     u.gain.value = THREE.MathUtils.lerp(...GAIN, smooth(Math.max(Math.abs(_at.z), Math.hypot(_at.x, _at.y) - 0.7 * EDGE), 0.5, 14));
     u.steps.value = xr ? STEPS.xr : STEPS.window;
+    u.grainOf.value = xr ? GRAIN.xr : GRAIN.window;
+    u.turn.value = xr ? (u.turn.value + 61.7) % 977 : 0;
     mesh.position.copy(this.centre).sub(eye).multiplyScalar(scale);
     mesh.scale.setScalar(scale * KPC);
   }

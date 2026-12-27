@@ -36,12 +36,12 @@ import { EARTH, SKY, reachOf, turnFromEcef } from './bodies.js';
 const SKY_SIZE = 1e5; // world m: the ball's radius
 // With Layers → Milky Way Stars on (`galaxy`), zooming out past its middle goes on backwards, away from the Sun, among the stars where
 // they really are (`out`; starCloud.js): the ball's then so many light years across that the whole Milky Way's inside it, and
-// (Layers → Galaxies: galaxyCloud.js) the galaxies far beyond. How far out you can go is `reach`.
+// (Layers → Galaxies, Quasars: galaxyCloud.js, quasars.js) the galaxies and quasars far beyond. How far out you can go is `reach`.
 // Zooming's about what you're going round (`focus`: the Sun, or a star flown to), and so is turning at Orbit: Object.
 /** The ball's radius, in light years. */
-export const SKY_LY = 3.5e9;
-/** How far from the Sun you can go (light years): round the Milky Way, and with Layers → Galaxies on, among them. */
-export const REACH_LY = { stars: 190000, galaxies: 2e9 };
+export const SKY_LY = 5e10;
+/** How far from the Sun you can go (light years): round the Milky Way; with Layers → Galaxies on, among them; and with Quasars, past the last of those. */
+export const REACH_LY = { stars: 190000, galaxies: 2e9, quasars: 4.2e10 };
 const SUN_BACK_LY = 0.05; // back this near the Sun, you're at it as a world (its reach, bodies.js, a little further)
 const NEAREST_LY = 0.1; // no nearer what you're going round; at the Sun, back in the middle
 const SUN_TAKEN = Math.cos((2.5 * Math.PI) / 180); // zoomed toward this near the Sun is toward the Sun
@@ -572,7 +572,7 @@ export class EarthPose {
   /** Out among the 3D stars at `eye` (light years from the Sun), going round `focus` (light years; the Sun). */
   goOut(eye, focus = null) {
     this.away = true;
-    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, REACH_LY.galaxies / SKY_LY);
+    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, REACH_LY.quasars / SKY_LY);
     if (focus) this.focus.set(...focus).divideScalar(SKY_LY);
     else this.focus.set(0, 0, 0);
     this.update();

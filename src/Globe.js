@@ -9,6 +9,8 @@ import { Places } from './places.js';
 import { Wind } from './wind.js';
 import { Rain } from './rain.js';
 import { Borders } from './borders.js';
+import { Aurora } from './aurora.js';
+import { MagneticField } from './magneticField.js';
 import { FADE_S, endFade, fadeFrom, setLights, tileMaterial } from './tileMaterial.js';
 import { ATMOSPHERE_GLSL, atmosphereUniforms } from './atmosphere.js';
 import { CAPTURE_LAYER, GroundCapture } from './groundCapture.js';
@@ -269,6 +271,15 @@ function baseGlobe() {
   return mesh;
 }
 
+/** The ground's tiles in view this frame, waiting or loading. */
+function* groundNeeds({ frame, wanted = [], loading = [], pending = [] }) {
+  for (const list of [wanted, loading, pending])
+    for (const item of list) {
+      const node = item.node ?? item; // (Globe's are with their priority)
+      if (node.lastWanted === frame && node.view?.inView && node.state !== 'ready' && node.state !== 'failed') yield node;
+    }
+}
+
 export class Globe {
   /** `renderer`: for uploading textures a few at a time. */
   constructor(renderer) {
@@ -339,11 +350,13 @@ export class Globe {
     return rows.filter((r) => r.name === here || r.drawn || r.ready || r.loading);
   }
 
-  /** Loads finished so far, every kind of tile (each kind's own count; one let go and made again starts at 0): Performance's progress bar. */
-  loadsDoneAll() {
-    let worlds = skyStats.loadsDone;
-    for (const w of this.worlds?.values() ?? []) if (w.stats !== skyStats) worlds += w.loadsDone ?? 0;
-    return (this.loadsDone ?? 0) + worlds + (this.buildings?.loadsDone ?? 0) + (this.places?.loadsDone ?? 0);
+  /** The tiles this view needs that aren't loaded yet, of the world you're at (`ground`: see ground()) and of the sky: Performance's Tile Loading (viewLoad.js). */
+  tilesNeeded(ground) {
+    const needed = new Set();
+    for (const t of groundNeeds(ground)) needed.add(t);
+    for (const kind of [ground.buildings, ground.places]) for (const t of kind?.tiles?.values() ?? []) if (t.lastUsed === kind.frame && (t.state === 'idle' || t.state === 'loading')) needed.add(t);
+    if (performance.now() - skyStats.at < 200) for (const t of skyStats.needed) if (t.state === 'idle' || t.state === 'loading') needed.add(t); // (the Sky Map's, while it's drawn)
+    return needed;
   }
 
   /** What's underfoot for the controls: the Earth, or at another world (pose.body), its tiles (moonGlobe.js WorldGlobe: made by `worldFor`, set by Earth.jsx). */
@@ -351,7 +364,7 @@ export class Globe {
     return pose.body.id !== 'earth' && this.worldFor ? this.worldFor(pose.body) : this;
   }
 
-  /** Display → Tile Status, this frame: outlines round the ground's tiles drawn, then the building and marker tiles wanted (see tileStatus.js). */
+  /** Layers → Tile Status, this frame: outlines round the ground's tiles drawn, then the building and marker tiles wanted (see tileStatus.js). */
   drawTileStatus(v) {
     const ts = this.tileStatus;
     ts.begin(v.ecef);
@@ -397,6 +410,8 @@ export class Globe {
     this.clouds?.userData.setModes({ layered: cloudMode === 'layered', surface: cloudMode === 'surface' });
     if ((this.options.wind ?? 'off') !== (this.wind?.mode ?? 'off')) this.showWind(this.options.wind ?? 'off');
     if (Boolean(this.options.rain) !== Boolean(this.rain)) this.showRain(this.options.rain);
+    if (Boolean(this.options.auroras) !== Boolean(this.aurora)) this.showAuroras(this.options.auroras);
+    if (Boolean(this.options.magneticField) !== Boolean(this.magnetic)) this.showMagneticField(this.options.magneticField);
     if (Boolean(this.options.borders) !== Boolean(this.borders)) this.showBorders(this.options.borders);
     if (Boolean(this.options.tileStatus) !== Boolean(this.tileStatus)) this.showTileStatus(this.options.tileStatus);
     if (Boolean(this.options.buildings) !== Boolean(this.buildings)) this.showBuildings(this.options.buildings);
@@ -459,7 +474,7 @@ export class Globe {
     entry.texture?.dispose();
   }
 
-  /** Display → Tile Status: an outline round each tile drawn (see tileStatus.js), shown or taken away. */
+  /** Layers → Tile Status: an outline round each tile drawn (see tileStatus.js), shown or taken away. */
   showTileStatus(on) {
     if (on && !this.tileStatus) {
       this.tileStatus = new TileStatus();
@@ -557,6 +572,30 @@ export class Globe {
       this.root.remove(this.rain.group);
       this.rain.dispose();
       this.rain = null;
+    }
+  }
+
+  /** Layers → Auroras (see aurora.js), shown or taken away. */
+  showAuroras(on) {
+    if (on && !this.aurora) {
+      this.aurora = new Aurora(this.light);
+      this.root.add(this.aurora.mesh);
+    } else if (!on && this.aurora) {
+      this.root.remove(this.aurora.mesh);
+      this.aurora.dispose();
+      this.aurora = null;
+    }
+  }
+
+  /** Layers → Magnetic Field: its dashed lines (see magneticField.js), shown or taken away. */
+  showMagneticField(on) {
+    if (on && !this.magnetic) {
+      this.magnetic = new MagneticField(this.light, atmosphereUniforms.ecefFromWorld);
+      this.root.add(this.magnetic.group);
+    } else if (!on && this.magnetic) {
+      this.root.remove(this.magnetic.group);
+      this.magnetic.dispose();
+      this.magnetic = null;
     }
   }
 
@@ -845,7 +884,6 @@ export class Globe {
         node.jobId = null;
         node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? -1, ground };
         node.state = 'pending';
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
         this.pending.push(node);
       },
       (e) => {
@@ -1127,6 +1165,8 @@ export class Globe {
       this.buildings.update(v, this.heightAt(v.lat, v.lon));
     }
     this.places?.update(v, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, (lat, lon) => this.heightAt(lat, lon));
+    this.aurora?.update(v);
+    this.magnetic?.update(v, this.heightAt(v.lat, v.lon) ?? 0);
     if (this.tileStatus) this.drawTileStatus(v);
     // how near the nearest of the Earth is (m): its tiles (each roughly, at its nearest), the plain globe, the clouds, the buildings
     let nearest = Math.min(clouds, this.wind?.nearest(v) ?? Infinity, this.rain?.update(v) ?? Infinity, Math.max(1, v.h), this.buildings?.nearest() ?? Infinity);
@@ -1168,6 +1208,8 @@ export class Globe {
     this.stats.deepest = this.drawn.reduce((m, n) => Math.max(m, n.z), 0);
     this.stats.wind = this.wind?.status ?? null; // (the GFS run shown, or how it's going)
     this.stats.rain = this.rain?.status ?? null;
+    this.stats.auroras = this.aurora?.status ?? null;
+    this.stats.magneticField = this.magnetic?.status ?? null;
   }
 
   /**
@@ -1291,7 +1333,7 @@ export class Globe {
    * Against the ellipsoid raised to the ground's height there (twice, to settle).
    */
   /**
-   * Display → Tile Status, a click on the ground: the drawn tile under `ray` (world) asked for
+   * Layers → Tile Status, a click on the ground: the drawn tile under `ray` (world) asked for
    * its next level of detail now, its four children's loads started afresh (any under way, or failed
    * and waiting to try again, dropped first), ahead of the queue. The number of loads started.
    */

@@ -15,9 +15,6 @@
 const FONT = 'system-ui, -apple-system, &quot;Segoe UI&quot;, Roboto, sans-serif';
 const MEASURE_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-/** The inputs, as the Controls field names them. */
-export const INPUT_NAMES = { mk: 'Mouse / Keyboard', touch: 'Touch Screen', pad: 'Gamepad', xr: 'XR Controllers' };
-
 // ---------------------------------------------------------------------------------------------
 // Which input was last touched: the mouse or keyboard (any press, the wheel, the mouse moved), a
 // gamepad (polled: a button pressed or a stick pushed past half way), or an XR controller (in a

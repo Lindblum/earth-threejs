@@ -374,7 +374,6 @@ export class Buildings {
         if (tile.jobId !== id) return; // (dropped meanwhile)
         tile.jobId = null;
         if (terrain !== this.terrain) return void (tile.state = 'idle');
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
         if (!mesh) return void (tile.state = 'empty');
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3));

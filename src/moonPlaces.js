@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BODIES, SKY, WORLDS } from './bodies.js';
 import { cosmicPlaces, lightYears } from './cosmicNames.js';
 import { nearGalaxies } from './galaxyCloud.js';
+import { quasarPlaces } from './quasars.js';
 import { distanceFor, skyNamesToSearch } from './skyMarkers.js';
 import { MarkerFader, makeMarker, markerUnder, measureMarker, outgrown, smallGlobe } from './places.js';
 import { inWindow, overlay } from './wideView.js';
@@ -46,15 +47,16 @@ export function worldNames(id) {
 const KINDS = {
   interstellar: 'interstellar object', constellation: 'constellation', star: 'star', nebula: 'nebula', remnant: 'supernova remnant', dark: 'dark nebula', planetary: 'planetary nebula', cluster: 'star cluster', globular: 'globular cluster', galaxy: 'galaxy', galaxies: 'group of galaxies', other: 'catalogue entry', object: 'group of stars',
   gcluster: 'galaxies', super: null, wall: 'galaxies', void: null, // (null: its name says it)
+  quasar: null,
   attractor: 'where the galaxies round us are drawn',
   AA: 'crater', SF: 'crater', ME: 'mare', OC: 'ocean', LC: 'lake', SI: 'bay', PA: 'marsh', MO: 'mountain', RI: 'rille', DO: 'ridge', CA: 'crater chain', VA: 'valley', RU: 'scarp', PR: 'cape', PL: 'plain', AL: 'albedo feature', ST: 'landing site', LF: 'Apollo-named feature',
   CR: 'corona', PE: 'patera', TH: 'tholus', CM: 'chasma', FL: 'lava flow', SU: 'grooves', LI: 'linea', TE: 'tessera', MN: 'mesa', PM: 'plateau', RE: 'region', FA: 'bright spot', CH: 'chaos', CO: 'hill', CB: 'hollow', TA: 'highland', ER: 'eruptive centre', SC: 'scarp', LA: 'landslide', FR: 'pancake dome', UN: 'dunes', LB: 'labyrinth', MA: 'dark spot', LN: 'tongue', SE: 'sinuous ridge', FE: 'cycloid ridge', LG: 'ringed feature', VS: 'lowland', FO: 'trough',
 };
-/** What's out among the Milky Way Stars and beyond (Layers → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, then the galaxies, `km` putting them after the Sky's own. */
+/** What's out among the Milky Way Stars and beyond (Layers → Galaxies), as the names' rows, each with its `star` (flight.js StarFlight's) last: the cosmic web's names, the galaxies, then the quasars, `km` putting them after the Sky's own. */
 async function farNames() {
-  const [far, near] = await Promise.all([cosmicPlaces(), nearGalaxies()]);
-  const row = (g, code, km) => [g.name, 0, 0, km, code, 0, g.others, `${lightYears(g.ly.length())} away`, Object.assign(g.ly.clone(), { view: g.view ?? g.ly.view, whole: g.ly.whole })];
-  return [...far.filter((g) => g.kind !== 'hidden').map((g) => row(g, g.kind === 'cluster' ? 'gcluster' : g.kind, 3)), ...near.map((g) => row(g, 'galaxy', 0.001 * -g.mag))];
+  const [far, near, quasars] = await Promise.all([cosmicPlaces(), nearGalaxies(), quasarPlaces().catch(() => ({ named: [] }))]);
+  const row = (g, code, km) => [g.name, 0, 0, km, code, 0, g.others, `${lightYears(g.ly.length())} away`, Object.assign(g.ly.clone(), { view: g.view ?? g.ly.view, whole: g.ly.whole, quasar: g.ly.quasar })];
+  return [...far.filter((g) => g.kind !== 'hidden').map((g) => row(g, g.kind === 'cluster' ? 'gcluster' : g.kind, 3)), ...near.map((g) => row(g, 'galaxy', 0.001 * -g.mag)), ...quasars.named.map((g) => row(g, 'quasar', g.kind === 'quasar' ? 2 : 0.01))];
 }
 const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); // (accents and case ignored: "tsiolkovskiy", "Tsiolkovskiy")
 

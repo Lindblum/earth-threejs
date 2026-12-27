@@ -225,7 +225,7 @@ export class WorldGlobe {
     this.roots = [new MoonNode(0, 0, 0, null, this), new MoonNode(0, 1, 0, null, this)];
   }
 
-  /** { terrain, detail, maxTiles, tileStatus, locationMarkers, worldImagery } (Display → Detail, Tile Status, Layers → Terrain, Tile Memory, Location Markers: the Earth's; Imagery there, by world). Terrain changing loads every tile again. */
+  /** { terrain, detail, maxTiles, tileStatus, locationMarkers, worldImagery } (Layers → Detail, Tile Status, Terrain, Tile Memory, Location Markers: the Earth's; Imagery there, by world). Terrain changing loads every tile again. */
   setOptions(options) {
     const terrain = options.terrain ?? true;
     const reload = terrain !== this.options.terrain;
@@ -391,7 +391,6 @@ export class WorldGlobe {
         node.jobId = null;
         node.loaded = { bitmap: image?.bitmap ?? null, iz: image?.iz ?? 0, source: image?.source ?? null, ground };
         node.state = 'pending';
-        this.loadsDone = (this.loadsDone ?? 0) + 1; // (Performance's progress bar)
         this.pending.push(node);
       },
       (e) => {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SkyNames } from './constellations.js';
 import { SKY_LY } from './EarthPose.js';
+import { REDSHIFT_GLSL, redshift, UNMEASURED } from './redshift.js';
 import { fromRaDec } from './sky.js';
 
 // Layers → Milky Way Stars, in Space: the Milky Way's stars where they really are, a point each, from public/data/stars-3d.bin
@@ -49,7 +50,7 @@ function colourOf(bpRp) {
   return _c.lerpColors(from, to, THREE.MathUtils.clamp((bpRp - a) / (b - a), 0, 1));
 }
 
-/** stars-3d.bin's stars, and the Sun first: { at (light years, the stars' frame), mag (absolute), colour }. */
+/** stars-3d.bin's stars, and the Sun first: { at (light years, the stars' frame), mag (absolute), colour, speed (redshift.js's speedCode) }. */
 function decode(buffer) {
   const n = new Uint32Array(buffer, 0, 1)[0];
   const ra = new Uint16Array(buffer, 4, n);
@@ -58,6 +59,9 @@ function decode(buffer) {
   const seen = new Uint8Array(buffer, 4 + 6 * n, n);
   const tint = new Uint8Array(buffer, 4 + 7 * n, n);
   const at = new Float32Array(3 * (n + 1));
+  const speed = new Int8Array(n + 1).fill(UNMEASURED);
+  speed[0] = 0;
+  if (buffer.byteLength >= 4 + 9 * n) speed.set(new Int8Array(buffer, 4 + 8 * n, n), 1); // (an older copy, still cached, hasn't it)
   const mag = new Float32Array(n + 1);
   const colour = new Uint8Array(3 * (n + 1));
   const colours = Array.from({ length: 256 }, (_, i) => colourOf(i / 42 - 0.5).toArray().map((v) => Math.round(v * 255)));
@@ -70,15 +74,16 @@ function decode(buffer) {
     mag[i + 1] = seen[i] / 12 - 2 - 5 * Math.log10(ly / PC / 10);
     colour.set(colours[tint[i]], 3 * (i + 1));
   }
-  return { at, mag, colour };
+  return { at, mag, colour, speed };
 }
 
 /** Points as bright as they'd look from `eye`: the stars', and the galaxies' (galaxyCloud.js). */
 export const pointMaterial = () =>
   new THREE.ShaderMaterial({
     name: 'StarCloud',
-    uniforms: { eye: { value: new THREE.Vector3() }, aside: { value: new THREE.Vector3() }, away: { value: 0 }, scale: { value: 1 }, limit: { value: 6.5 }, px: { value: 1 }, strength: { value: 1 } },
+    uniforms: { eye: { value: new THREE.Vector3() }, aside: { value: new THREE.Vector3() }, away: { value: 0 }, scale: { value: 1 }, limit: { value: 6.5 }, px: { value: 1 }, strength: { value: 1 }, redshift },
     vertexShader: /* glsl */ `
+      ${REDSHIFT_GLSL}
       uniform vec3 eye; // light years from the Sun
       uniform vec3 aside; // not away from it: where you are in the sky's ball (its wall at 1)
       uniform float away;
@@ -88,6 +93,7 @@ export const pointMaterial = () =>
       uniform float strength;
       attribute float mag;
       attribute vec3 tint;
+      attribute float speed;
       varying vec3 vColor;
       varying float vSize;
       varying float vLight;
@@ -102,7 +108,7 @@ export const pointMaterial = () =>
         float size = clamp(1.4 + 0.55 * max(over, 0.0), 1.4, 16.0) * px;
         gl_PointSize = size;
         vSize = size;
-        vColor = tint;
+        vColor = redshift > 0.0 ? pow(redshifted(pow(tint, vec3(1.0 / 2.2)), speed), vec3(2.2)) : tint;
         vLight = strength * clamp(0.14 * pow(1.75, over), 0.0, 1.0);
         if (over < -2.0 || ly < 1e-5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // (not seen)
       }`,
@@ -203,11 +209,12 @@ export class StarCloud {
     Promise.all([get('stars-3d.bin', 'arrayBuffer'), get('stars-3d-names.json', 'json')])
       .then(([buffer, { names }]) => {
         if (this.gone) return;
-        const { at, mag, colour } = decode(buffer);
+        const { at, mag, colour, speed } = decode(buffer);
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.BufferAttribute(at, 3));
         geometry.setAttribute('mag', new THREE.BufferAttribute(mag, 1));
         geometry.setAttribute('tint', new THREE.BufferAttribute(colour, 3, true));
+        geometry.setAttribute('speed', new THREE.BufferAttribute(speed, 1));
         this.points = new THREE.Points(geometry, pointMaterial());
         this.points.frustumCulled = false;
         this.points.renderOrder = this.order;
@@ -235,7 +242,8 @@ export class StarCloud {
     u.scale.value = scale;
     u.limit.value = limitFrom(ly);
     u.px.value = dpr;
-    u.strength.value = pose.out ? strengthFrom(ly, model) * THREE.MathUtils.lerp(0.35, 1, THREE.MathUtils.smoothstep(Math.log10(Math.max(pose.sunDistance, 1e-3)), -1.3, 0)) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
+    u.strength.value = pose.out ? THREE.MathUtils.lerp(strengthFrom(ly, model), strengthFrom(ly, false), model ? 0.4 * redshift.value : 0) * THREE.MathUtils.lerp(0.35, 1, THREE.MathUtils.smoothstep(Math.log10(Math.max(pose.sunDistance, 1e-3)), -1.3, 0)) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
+    // (Redshift: brighter, the Milky Way Model giving way to them, or their colours would be lost in it)
     // (^ coming in as they part from the Sky Map's own)
     if (pose.out) u.strength.value *= 1 - THREE.MathUtils.smoothstep(Math.log10(Math.max(1, pose.sunDistance)), ...GONE);
     this.points.visible = u.strength.value > 0.002;

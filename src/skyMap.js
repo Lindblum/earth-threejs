@@ -109,6 +109,10 @@ const fragmentShader = /* glsl */ `
     #endif
     gl_FragColor = vec4(max(t.rgb - level.x, 0.0) * level.y * left, fade * t.a);
     #include <colorspace_fragment>
+    #ifdef BACKDROP
+    // (faint, its shades would show as bands: a grain, half a step either way)
+    gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;
+    #endif
   }`;
 
 const _m = new THREE.Matrix4();
@@ -120,9 +124,15 @@ const _q = new THREE.Quaternion();
 export const nearestFor = (map) => THREE.MathUtils.clamp((map.url ? PIXEL / 2 ** map.maxOrder / map.tilePx : (2 * Math.PI) / SKYBOX_PX) / 0.0045, 5e-4, 0.3);
 const SKYBOX_PX = 4000; // the skybox's picture, across
 
+const BACKDROP_ORDER = 2; // (192 tiles, their pixels a quarter of a degree)
+
 export class SkyMap {
-  /** `map`: one of SKY_MAPS; `radius`: the sphere's (world m); `renderOrder`: its coarsest tiles' (the finer up to 0.5 more). */
-  constructor(renderer, map, radius, renderOrder) {
+  /**
+   * `map`: one of SKY_MAPS; `radius`: the sphere's (world m); `renderOrder`: its coarsest tiles' (the finer up to 0.5 more). `backdrop`: its
+   * light's added to what's there, not put over it (Layers → CMB Brightness), so at one order only: two over each other would be twice as bright.
+   */
+  constructor(renderer, map, radius, renderOrder, backdrop = false) {
+    this.backdrop = backdrop;
     this.renderer = renderer;
     this.map = map;
     this.radius = radius;
@@ -143,7 +153,7 @@ export class SkyMap {
     };
   }
 
-  /** Display → Tile Status: an outline round each tile (tileStatus.js), over the map, or none. */
+  /** Layers → Tile Status: an outline round each tile (tileStatus.js), over the map, or none. */
   setStatus(on) {
     if (on === Boolean(this.status)) return;
     if (on) {
@@ -200,14 +210,21 @@ export class SkyMap {
       }
       return node.under || (node.state === 'ready' && node.fade === 1);
     };
-    for (let i = 0; i < 12; i++) visit(this.node(0, i));
+    if (this.backdrop) {
+      for (let i = 0; i < 12 * 4 ** BACKDROP_ORDER; i++) {
+        const node = this.node(BACKDROP_ORDER, i);
+        if (!this.inView(node)) continue;
+        node.wantedAt = now;
+        wanted.push(node);
+      }
+    } else for (let i = 0; i < 12; i++) visit(this.node(0, i));
     // (the coarsest first: the whole sky soon, then finer)
     wanted.sort((a, b) => a.order - b.order);
     for (const node of wanted) {
       if (this.inflight >= MAX_INFLIGHT) break;
       if (node.state === 'idle' || (node.state === 'failed' && now >= node.retryAt)) this.load(node);
     }
-    const stats = { drawn: 0, ready: 0, loading: this.inflight, deepest: null };
+    const stats = { drawn: 0, ready: 0, loading: this.inflight, deepest: null, needed: wanted.filter((n) => n.state === 'idle' || n.state === 'loading'), at: performance.now() };
     for (const node of this.nodes.values()) {
       if (node.mesh) {
         node.mesh.visible = node.wantedAt === now && !node.under;
@@ -224,6 +241,7 @@ export class SkyMap {
         this.nodes.delete(node.key);
       }
     }
+    if (this.backdrop) return;
     Object.assign(skyStats, stats);
     if (this.status) {
       const drawn = wanted.filter((n) => n.mesh?.visible);
@@ -256,7 +274,6 @@ export class SkyMap {
       node.mesh = this.mesh(node, bitmap);
       this.group.add(node.mesh);
       node.state = 'ready';
-      skyStats.loadsDone++;
     } catch (e) {
       if (node.state !== 'loading') return;
       if (e?.name !== 'AbortError') console.warn(`[earth] sky map tile ${node.key} failed:`, e?.message ?? e);
@@ -286,7 +303,7 @@ export class SkyMap {
     map.needsUpdate = true;
     const material = new THREE.ShaderMaterial({
       name: 'SkyMap',
-      defines: this.map.heat ? { HEAT: 1 } : {},
+      defines: { ...(this.map.heat && { HEAT: 1 }), ...(this.backdrop && { BACKDROP: 1 }) },
       uniforms: { map: { value: map }, fade: { value: 0 }, left: this.left, level: { value: new THREE.Vector2(...(this.map.level ?? [0, 1])) } },
       vertexShader,
       fragmentShader,
@@ -296,7 +313,7 @@ export class SkyMap {
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendSrc: THREE.SrcAlphaFactor,
-      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendDst: this.backdrop ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
     });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.copy(node.centre).multiplyScalar(this.radius);
@@ -323,7 +340,7 @@ export class SkyMap {
 
   dispose() {
     this.setStatus(false);
-    Object.assign(skyStats, { drawn: 0, ready: 0, loading: 0, deepest: null });
+    if (!this.backdrop) Object.assign(skyStats, { drawn: 0, ready: 0, loading: 0, deepest: null, needed: [], at: -Infinity });
     for (const node of this.nodes.values()) this.unload(node);
     this.nodes.clear();
     this.group.removeFromParent();

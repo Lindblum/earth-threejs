@@ -295,14 +295,25 @@ export function skyAt(date, out = { stars: new THREE.Quaternion(), sun: new THRE
 export const sky = skyAt(Date.now());
 /** The direction of the Sun (a unit vector, ECEF): one uniform shared by every tile's and cloud layer's material. */
 export const sunUniform = { value: sky.sun.clone() };
+/**
+ * The Moon's light on the Earth: the way to it (ECEF), as long as it's bright: 1 at full, falling fast with its phase
+ * (a half moon gives about a tenth of a full one's light: its magnitude's Allen's), nothing at new.
+ */
+export const moonlightUniform = { value: moonlight(sky) };
+function moonlight({ sun, moon }, out = new THREE.Vector3()) {
+  // (its phase: the angle at the Moon between the Sun, so far off it's the same way as from here, and the Earth)
+  const phase = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(-out.copy(moon).normalize().dot(sun), -1, 1)));
+  return out.multiplyScalar(10 ** (-0.4 * (0.026 * phase + 4e-9 * phase ** 4)));
+}
 const REFRESH_MS = 1000;
 let refreshed = 0;
 
-/** Brings `sky` (and sunUniform) to now, at most once a second. Returns `sky`. */
+/** Brings `sky` (and sunUniform, moonlightUniform) to now, at most once a second. Returns `sky`. */
 export function updateSky(now = Date.now()) {
   if (Math.abs(now - refreshed) < REFRESH_MS) return sky;
   refreshed = now;
   skyAt(now, sky);
   sunUniform.value.copy(sky.sun);
+  moonlight(sky, moonlightUniform.value);
   return sky;
 }
