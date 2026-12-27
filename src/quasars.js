@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CosmicNames } from './cosmicNames.js';
+import { CROWDING_GLSL, shareFrom, takeTurns } from './crowding.js';
 import { SKY_LY } from './EarthPose.js';
 import { redshift, REDSHIFT_GLSL, redshiftCode } from './redshift.js';
 import { fromRaDec } from './sky.js';
@@ -27,7 +28,8 @@ const LIGHT = 0.85; // how strong the points are
 const XR_SHARE = 0.5; // (of them drawn in XR; the file's in random order)
 const TINT = [0.7, 0.83, 1];
 const VIEW = 4e8; // light years: how far off one's flown to
-const AXIS = { least: 7e7, share: 0.02 }; // light years: how long half an axis is drawn, and at least this share of how far off it is, to be seen
+const AXIS = 1e8; // light years: how long half an axis is drawn, however far off it is
+const CROWDED = 6e9; // light years: from further, fewer are drawn (crowding.js)
 /** Why it's empty each side of the Milky Way: where the web's own say so (cosmic-names.json), but further. */
 const HIDDEN = [[266.4, -28.94], [86.4, 28.94]].map(([ra, dec]) => ({ name: 'Hidden behind the Milky Way', kind: 'hiddenFar', ly: fromRaDec(ra * DEG, dec * DEG, new THREE.Vector3()).multiplyScalar(1.2e10) }));
 
@@ -100,7 +102,7 @@ export function quasarPlaces() {
 }
 
 const ADDED = { transparent: false, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor };
-const uniforms = () => ({ eye: { value: new THREE.Vector3() }, scale: { value: 1 }, from: { value: 1 }, px: { value: 1 }, strength: { value: 1 }, redshift });
+const uniforms = () => ({ eye: { value: new THREE.Vector3() }, scale: { value: 1 }, from: { value: 1 }, px: { value: 1 }, strength: { value: 1 }, share: { value: 1 }, redshift });
 
 const pointMaterial = () =>
   new THREE.ShaderMaterial({
@@ -108,6 +110,8 @@ const pointMaterial = () =>
     uniforms: uniforms(),
     vertexShader: /* glsl */ `
       ${REDSHIFT_GLSL}
+      ${CROWDING_GLSL}
+      uniform float share;
       uniform vec3 eye; // light years from the Sun
       uniform float scale; // world m a light year
       uniform float from; // light years: how far off what's looked at is
@@ -121,10 +125,11 @@ const pointMaterial = () =>
         vec3 to = position - eye;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(to * scale, 1.0);
         gl_Position.z = gl_Position.w * 0.999999; // (at infinity)
-        float nearer = clamp(from / max(length(to), 1.0), 0.3, 2.5);
+        float nearer = clamp(from / max(length(to), 1.0), 0.55, 1.8); // (not far apart, or the far ones would brighten as you leave)
         vSize = clamp(1.3 * nearer * (0.7 + 0.4 * light), 1.2, 7.0) * px;
         gl_PointSize = vSize;
-        vColor = redshifted(vec3(${TINT.join(', ')}), speed) * strength * light * min(nearer, 1.8);
+        vColor = redshifted(vec3(${TINT.join(', ')}), speed) * strength * light * min(nearer, 1.5) * kept(share);
+        if (vColor.b < 0.002) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // (not seen)
       }`,
     fragmentShader: /* glsl */ `
       varying vec3 vColor;
@@ -149,10 +154,11 @@ const axisMaterial = () =>
       varying vec3 vColor;
       void main() {
         vec3 to = position - eye;
-        float half_ = max(${AXIS.least.toExponential(1)}, ${AXIS.share} * length(to));
+        float half_ = ${AXIS.toExponential(1)};
         gl_Position = projectionMatrix * modelViewMatrix * vec4((to + toward * along * half_) * scale, 1.0);
         gl_Position.z = gl_Position.w * 0.999999;
-        vColor = strength * (along > 0.5 ? vec3(0.12, 0.3, 0.42) : along < -0.5 ? vec3(0.1, 0.06, 0.2) : vec3(0.55, 0.85, 1.0));
+        // (further off, fainter as they shorten: they'd crowd together)
+        vColor = strength * min(1.0, 50.0 * half_ / length(to)) * (along > 0.5 ? vec3(0.12, 0.3, 0.42) : along < -0.5 ? vec3(0.1, 0.06, 0.2) : vec3(0.55, 0.85, 1.0));
       }`,
     fragmentShader: /* glsl */ `
       varying vec3 vColor;
@@ -202,6 +208,7 @@ export class Quasars {
         all.setAttribute('light', new THREE.BufferAttribute(joined(famous.map(() => 3), light), 1));
         all.setAttribute('speed', new THREE.BufferAttribute(joined(famous.map((ly) => redshiftCode((table.find(([d]) => d * MPC >= ly.length()) ?? table.at(-1))[1])), speed), 1));
         this.count = light.length + famous.length;
+        takeTurns(all);
         this.points = new THREE.Points(all, pointMaterial());
 
         const lines = new THREE.BufferGeometry();
@@ -240,9 +247,9 @@ export class Quasars {
       u.from.value = Math.max(from, LEAST);
       u.px.value = xr ? 0.7 * dpr : dpr;
       u.strength.value = strength;
+      u.share.value = shareFrom(from, CROWDED);
     }
-    // (from further out, more of them lie on one another)
-    this.points.material.uniforms.strength.value *= LIGHT * THREE.MathUtils.lerp(1, 0.2, THREE.MathUtils.smoothstep(Math.log10(Math.max(1, from)), 9.6, 10.5)) * (xr ? 0.9 : 1);
+    this.points.material.uniforms.strength.value *= LIGHT * (xr ? 0.9 : 1);
     this.names.group.visible = named && this.names.see(eye, scale, sun);
     if (this.names.group.visible) this.names.update(camera, height, 0, { boxes: taken });
   }

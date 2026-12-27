@@ -7,6 +7,7 @@ import { CONSTELLATION_STYLES, FiguresAmongStars, SkyNames, loadConstellations, 
 import { ATMOSPHERE_GLSL, RT, altitudeKm, atmosphereUniforms, sunColorFrom } from './atmosphere.js';
 import { WGS84_A, WGS84_B } from './geo.js';
 import { SKY_MAPS } from './sources.js';
+import { CosmicFlows } from './cosmicFlows.js';
 import { Quasars } from './quasars.js';
 import { SkyMap } from './skyMap.js';
 import { skyMarkers } from './skyMarkers.js';
@@ -685,15 +686,15 @@ const SPHERE_TO_MOON = new THREE.Quaternion().setFromRotationMatrix(new THREE.Ma
  * (skyMap.js; `detail`: Layers → Detail; `tileStatus`: Layers → Tile Status, round its tiles); `constellations`: Map →
  * Constellations; `bodies`: the Sun and the Moon show (not over passthrough).
  */
-export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, stars3d = false, galaxyModel = true, galaxies = true, quasars = true, cmb = 0, bodies, markers = true }) {
+export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileStatus = false, constellations, stars3d = false, galaxyModel = true, galaxies = true, quasars = true, cosmicFlows = false, cmb = 0, bodies, markers = true }) {
   const gl = useThree((s) => s.gl);
   const scene = useThree((s) => s.scene);
   const size = useThree((s) => s.size);
   const dpr = useThree((s) => s.viewport.dpr);
   const things = useMemo(() => {
     const sphere = new THREE.SphereGeometry(1, 48, 24);
-    const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), galaxy: new GalaxyModel(ORDER.galaxy), galaxies: new GalaxyCloud(inTheSky, ORDER.galaxy), quasars: new Quasars(inTheSky, ORDER.galaxy), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
-    t.stars.group.add(t.galaxy.mesh, t.galaxies.group, t.quasars.group); // (Layers → Milky Way Model, round them; Layers → Galaxies, far beyond)
+    const t = { constellations: constellationsGroup(), markers: markersGroup(), stars: new StarCloud(inTheSky, ORDER.starCloud), galaxy: new GalaxyModel(ORDER.galaxy), galaxies: new GalaxyCloud(inTheSky, ORDER.galaxy), quasars: new Quasars(inTheSky, ORDER.galaxy), flows: new CosmicFlows(ORDER.galaxy), skybox: skyboxMesh(), sun: sunMesh(), moon: moonMesh(), air: airMesh(), earth: earthMesh(), names: bodyNamesMesh(), dots: dotsMesh(), sphere };
+    t.stars.group.add(t.galaxy.mesh, t.galaxies.group, t.quasars.group, t.flows.group); // (Layers → Milky Way Model, round them; Layers → Galaxies, far beyond)
     t.worlds = Object.fromEntries(SKY_IDS.slice(2).map((id) => [id, worldMesh(id, sphere)]));
     t.rings = Object.fromEntries(RINGED.map((id) => [id, ringsMesh(id)]));
     t.meshes = { earth: t.earth, moon: t.moon, ...t.worlds }; // (each world's, SKY_IDS' ids)
@@ -739,6 +740,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
       things.galaxy.dispose();
       things.galaxies.dispose();
       things.quasars.dispose();
+      things.flows.dispose();
       things.constellations.userData.among?.dispose();
       things.skybox.geometry.dispose();
       things.skybox.material.dispose(); // (its picture the background's)
@@ -873,6 +875,7 @@ export function SkyLayer({ pose, stars, skyMap = 'milkyWay', detail = 1, tileSta
     const web = things.galaxies;
     const beyond = cloud.group.visible && pose.out && galaxies && quasars;
     things.quasars.group.visible = false;
+    things.flows.update(cloud.group.visible && pose.out && galaxies && cosmicFlows, gl.xr.isPresenting, seenFrom(pose), _eyeLy, starScale(pose), pose.sunDistance);
     if (beyond) things.quasars.update(true, gl.xr.isPresenting, seenFrom(pose), _eyeLy, starScale(pose), pose.sunDistance, camera, (gl.xr.isPresenting && camera.cameras?.[0]?.viewport?.w) || size.height * dpr, gl.xr.isPresenting ? 1.5 : dpr, markers, [web.farNames, web.names].flatMap((n) => (n?.group.visible ? n.boxes : [])));
     pose.landmarks = !galaxies ? [] : things.quasars.group.visible ? [...web.landmarks, ...things.quasars.landmarks] : web.landmarks;
 

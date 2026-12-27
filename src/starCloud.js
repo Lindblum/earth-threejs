@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SkyNames } from './constellations.js';
 import { SKY_LY } from './EarthPose.js';
+import { CROWDING_GLSL, shareFrom, takeTurns } from './crowding.js';
 import { REDSHIFT_GLSL, redshift, UNMEASURED } from './redshift.js';
 import { fromRaDec } from './sky.js';
 
@@ -34,6 +35,7 @@ export const starScale = (pose) => AHEAD / Math.max(pose.orbitDistance, 1e-3);
 const LEAVING = { by: 0.85, from: [3.6, 4.7] };
 // Out of the Galaxy, all of them together are a point, too bright by far: gone by there
 const GONE = [5.3, 6];
+const CROWDED = 2500; // light years: from further, fewer are drawn (crowding.js)
 /** How bright they're drawn: less the more of them there are together, and less still over the Milky Way Model (they're mostly those near the Sun, and would drown it). */
 const strengthFrom = (ly, model) => {
   const far = Math.log10(Math.max(1, ly));
@@ -81,9 +83,11 @@ function decode(buffer) {
 export const pointMaterial = () =>
   new THREE.ShaderMaterial({
     name: 'StarCloud',
-    uniforms: { eye: { value: new THREE.Vector3() }, aside: { value: new THREE.Vector3() }, away: { value: 0 }, scale: { value: 1 }, limit: { value: 6.5 }, px: { value: 1 }, strength: { value: 1 }, redshift },
+    uniforms: { eye: { value: new THREE.Vector3() }, aside: { value: new THREE.Vector3() }, away: { value: 0 }, scale: { value: 1 }, limit: { value: 6.5 }, px: { value: 1 }, strength: { value: 1 }, share: { value: 1 }, redshift },
     vertexShader: /* glsl */ `
       ${REDSHIFT_GLSL}
+      ${CROWDING_GLSL}
+      uniform float share;
       uniform vec3 eye; // light years from the Sun
       uniform vec3 aside; // not away from it: where you are in the sky's ball (its wall at 1)
       uniform float away;
@@ -109,7 +113,7 @@ export const pointMaterial = () =>
         gl_PointSize = size;
         vSize = size;
         vColor = redshift > 0.0 ? pow(redshifted(pow(tint, vec3(1.0 / 2.2)), speed), vec3(2.2)) : tint;
-        vLight = strength * clamp(0.14 * pow(1.75, over), 0.0, 1.0);
+        vLight = strength * clamp(0.14 * pow(1.75, over), 0.0, 1.0) * (share < 0.999 ? kept(share) : 1.0);
         if (over < -2.0 || ly < 1e-5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // (not seen)
       }`,
     fragmentShader: /* glsl */ `
@@ -215,6 +219,7 @@ export class StarCloud {
         geometry.setAttribute('mag', new THREE.BufferAttribute(mag, 1));
         geometry.setAttribute('tint', new THREE.BufferAttribute(colour, 3, true));
         geometry.setAttribute('speed', new THREE.BufferAttribute(speed, 1));
+        takeTurns(geometry);
         this.points = new THREE.Points(geometry, pointMaterial());
         this.points.frustumCulled = false;
         this.points.renderOrder = this.order;
@@ -242,6 +247,7 @@ export class StarCloud {
     u.scale.value = scale;
     u.limit.value = limitFrom(ly);
     u.px.value = dpr;
+    u.share.value = pose.out ? shareFrom(ly, CROWDED) : 1;
     u.strength.value = pose.out ? THREE.MathUtils.lerp(strengthFrom(ly, model), strengthFrom(ly, false), model ? 0.4 * redshift.value : 0) * THREE.MathUtils.lerp(0.35, 1, THREE.MathUtils.smoothstep(Math.log10(Math.max(pose.sunDistance, 1e-3)), -1.3, 0)) : THREE.MathUtils.smoothstep(pose.skyDistance, 0.1, 0.8); // (magnified, the Sky Map's own are finer)
     // (Redshift: brighter, the Milky Way Model giving way to them, or their colours would be lost in it)
     // (^ coming in as they part from the Sky Map's own)

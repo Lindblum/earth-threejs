@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CROWDING_GLSL, shareFrom, takeTurns } from './crowding.js';
 import { REDSHIFT_GLSL, redshift, UNMEASURED } from './redshift.js';
 import { fromRaDec } from './sky.js';
 
@@ -19,6 +20,7 @@ const LOAD_FROM = 1e6; // light years from the Sun: nearer, it isn't wanted yet
 const COMES_IN = [6.9, 7.9]; // ...(log10) it does from here to here
 const LEAST = 3e7; // light years: seen as from at least this far off, so that beside one of them the rest aren't all dark
 const MORE_IN = [8.95, 8.4]; // light years (log10) to what's looked at: the others are none at the first, all there by the second
+const CROWDED = 1.15e9; // light years: from further, fewer are drawn (crowding.js)
 const MORE_LIGHT = 0.8; // (beside the first ones')
 const XR_SHARE = 0.5; // (of them drawn in XR; the file's in random order)
 const OLD = [1, 0.78, 0.55]; // the red, old galaxies'
@@ -53,9 +55,11 @@ async function decode(buffer) {
 const material = () =>
   new THREE.ShaderMaterial({
     name: 'CosmicWeb',
-    uniforms: { eye: { value: new THREE.Vector3() }, scale: { value: 1 }, from: { value: 1 }, px: { value: 1 }, strength: { value: 1 }, redshift },
+    uniforms: { eye: { value: new THREE.Vector3() }, scale: { value: 1 }, from: { value: 1 }, px: { value: 1 }, strength: { value: 1 }, share: { value: 1 }, redshift },
     vertexShader: /* glsl */ `
       ${REDSHIFT_GLSL}
+      ${CROWDING_GLSL}
+      uniform float share;
       uniform vec3 eye; // light years from the Sun
       uniform float scale; // world m a light year
       uniform float from; // light years: how far off what's looked at is
@@ -73,7 +77,7 @@ const material = () =>
         float nearer = clamp(from / max(length(to), 1.0), 0.1, 2.0);
         vSize = clamp(1.5 * nearer * (0.85 + 0.15 * light), 1.2, 3.6) * px;
         gl_PointSize = vSize;
-        vColor = redshifted(tint, speed) * strength * pow(light, 0.8) * min(nearer * nearer, 1.6);
+        vColor = redshifted(tint, speed) * strength * pow(light, 0.8) * min(nearer * nearer, 1.6) * kept(share);
         if (max(vColor.r, vColor.b) < 0.003) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // (not seen)
       }`,
     fragmentShader: /* glsl */ `
@@ -119,6 +123,7 @@ export class CosmicWeb {
         geometry.setAttribute('tint', new THREE.BufferAttribute(tint, 3, true));
         geometry.setAttribute('speed', new THREE.BufferAttribute(speed, 1));
         part.count = light.length;
+        takeTurns(geometry);
         part.points = new THREE.Points(geometry, material());
         part.points.frustumCulled = false;
         part.points.renderOrder = this.order;
@@ -141,7 +146,7 @@ export class CosmicWeb {
     const more = this.more && !xr ? 1 - THREE.MathUtils.smoothstep(off, MORE_IN[1], MORE_IN[0]) : 0;
     if (more > 0 && this.first.points) this.load(this.more);
     // (from further out, more of them lie on one another)
-    const each = strength * THREE.MathUtils.lerp(0.75, 0.085, THREE.MathUtils.smoothstep(off, 7.7, 9.3)) * THREE.MathUtils.lerp(1, 0.02, THREE.MathUtils.smoothstep(off, 9.2, 10.1)) * (xr ? 1.6 : 1);
+    const each = strength * THREE.MathUtils.lerp(0.75, 0.085, THREE.MathUtils.smoothstep(off, 7.7, 9.3)) * (xr ? 1.6 : 1);
     this.place(this.first, each, eye, scale, from, xr ? 0.7 * dpr : dpr, xr ? XR_SHARE : 1);
     if (this.more) this.place(this.more, each * more * MORE_LIGHT, eye, scale, from, dpr, 1);
   }
@@ -157,6 +162,7 @@ export class CosmicWeb {
     u.from.value = Math.max(from, LEAST);
     u.px.value = px;
     u.strength.value = strength;
+    u.share.value = shareFrom(from, CROWDED);
   }
 
   dispose() {

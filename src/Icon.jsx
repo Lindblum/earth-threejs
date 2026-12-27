@@ -199,6 +199,12 @@ const quasars = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="n
 <path d="M10.5 8.75 7.75 2.75M13.5 15.25l2.75 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 </svg>`;
 
+// Cosmic Flows: lines running together into a mass
+const cosmicFlows = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+<circle cx="18.5" cy="12" r="2.5" fill="currentColor"/>
+<path d="M2.75 4.5c6 0 7.5 5 11.5 6M2.75 12h9.5M2.75 19.5c6 0 7.5-5 11.5-6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+
 // CMB Brightness: the whole sky's map, patches on it
 const cmb = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
 <ellipse cx="12" cy="12" rx="9.5" ry="6.5" stroke="currentColor" stroke-width="1.5"/>
@@ -330,6 +336,8 @@ const ICONS = {
   redshift,
   quasarsOn: quasars,
   quasarsOff: struck(quasars),
+  cosmicFlowsOn: cosmicFlows,
+  cosmicFlowsOff: struck(cosmicFlows),
   cmb,
   solarFeaturesOn: solarFeatures,
   solarFeaturesOff: struck(solarFeatures),

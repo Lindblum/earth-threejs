@@ -326,7 +326,7 @@ export function menuItems(state, env) {
     ...(state.body === 'sky'
       ? [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation']),
-          group('map', 'Layers', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'galaxies', 'quasars', 'redshift', 'cmb', 'locationMarkers', 'constellations', 'minimap', 'tileStatus', 'detail', 'clearCache']),
+          group('map', 'Layers', 'layers', ['skyMap', 'stars3d', 'galaxyModel', 'galaxies', 'quasars', 'cosmicFlows', 'redshift', 'cmb', 'locationMarkers', 'constellations', 'minimap', 'tileStatus', 'detail', 'clearCache']),
         ]
       : state.body === 'sun'
       ? [
@@ -671,6 +671,13 @@ function settingsById(state, env) {
       title: state.stars3d && state.galaxies ? "Past the cosmic web, galaxies whose central black holes blaze: zoom on out, to nearly 30 billion light years, or click a name to fly there. 300,000 of them, where they'd be today, their distances rough; a line through some shows the way their jets point, where that's measured (its tilt an estimate, its length not to scale): mostly at us, as those look the brightest" : 'Needs Milky Way Stars and Galaxies',
     },
     {
+      id: 'cosmicFlows',
+      label: `Cosmic Flows: ${state.cosmicFlows ? 'On' : 'Off'}`,
+      icon: state.cosmicFlows ? 'cosmicFlowsOn' : 'cosmicFlowsOff',
+      disabled: !(state.stars3d && state.galaxies),
+      title: state.stars3d && state.galaxies ? "The way galaxies stream, beyond being carried apart as space grows: out of the voids and toward the great crowds of them, whose pull it is. Zoom out past 50 million light years; the lines go on to about 900 million. Glints run the way they go, much sped up; blue slow (100 km/s), green, gold fast (700 km/s). Worked out from where the galaxies are" : 'Needs Milky Way Stars and Galaxies',
+    },
+    {
       id: 'redshift',
       label: `Redshift: ${state.redshift ? percent(state.redshift) : 'Off'}`,
       icon: 'redshift',
@@ -829,7 +836,7 @@ function labelSets(env) {
     for (const background of backgrounds)
       for (const view of env.views)
         for (const imagery of IMAGERY_IDS) {
-          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, auroras: flag, magneticField: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, quasars: flag, redshift: flag ? 1 : 0, cmb: flag ? 1 : 0, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
+          const state = { realScale: flag, locating: flag ? 'device' : 'network', cacheCleared: flag, imagery, terrain: flag, buildings: flag, locationMarkers: flag, borders: flag, clouds: flag ? 'layered' : 'off', rain: flag, auroras: flag, magneticField: flag, wind: flag ? 'all' : 'off', temperatureSaturation: 1, lighting: flag ? 'overhead' : 'sun', nightLights: flag, constellations: flag, stars3d: flag, galaxyModel: flag, galaxies: flag, quasars: flag, cosmicFlows: flag, redshift: flag ? 1 : 0, cmb: flag ? 1 : 0, solarFeatures: flag, minimap: flag, detail: DETAIL.max, tileMemory: TILE_MEMORY.max, tileStatus: flag, volume: 1, vibration: 1, background, view, dropdowns: [], textSize: 1, controllerGuide: flag, vsync: flag, xrResolution: 1, xrResolutionActive: null, stereoDepth: 1, stereoConvergence: 10, gyroTurning: flag, gyroSensitivity: 1, orbit: flag ? 'object' : 'user' };
           for (const item of Object.values(settingsById(state, env))) {
             if (!item.label) continue; // (the location well: it wraps to the panel's width)
             if (item.half) {

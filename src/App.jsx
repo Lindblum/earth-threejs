@@ -185,6 +185,7 @@ function loadMap() {
     redshift: snapToSlider(REDSHIFT, saved.redshift),
     galaxies: saved.galaxies !== false,
     quasars: saved.quasars !== false,
+    cosmicFlows: saved.cosmicFlows === true,
     cmb: snapToSlider(CMB, saved.cmb),
     solarMotion: SOLAR_MOTIONS[saved.solarMotion] ? saved.solarMotion : 'off',
     solarFeatures: saved.solarFeatures === true,
@@ -1518,6 +1519,7 @@ export default function App() {
   if (inSky && state.stars3d && state.galaxyModel) groundCredits.push(creditRow('Milky Way Model: after Reid et al. 2019 (its arms) and Bland-Hawthorn & Gerhard 2016 (its disc and bar)'));
   if (inSky && state.stars3d && state.galaxies) groundCredits.push(creditRow('Galaxies: the Local Volume Database (A. Pace, CC0); further out, the NASA/IPAC Extragalactic Database’s Local Volume Sample (Cook et al. 2023), clusters pulled back to round, brighter where they’re crowded'));
   if (inSky && state.stars3d && state.galaxies && state.quasars) groundCredits.push(creditRow('Quasars: Quaia (Storey-Fisher et al. 2023, CC BY 4.0), from ESA/Gaia/DPAC and NASA’s WISE; their axes: Plavin et al. 2022 and MOJAVE (Homan et al. 2021)'));
+  if (inSky && state.stars3d && state.galaxies && state.cosmicFlows) groundCredits.push(creditRow('Cosmic Flows: Carrick, Turnbull, Lavaux & Hudson 2015, from the 2M++ survey'));
   if (inSky && state.cmb > 0 && state.skyMap !== 'cmb') groundCredits.push(creditRow(SKY_MAPS.cmb.credit.replace('Sky', 'CMB')));
   if (state.minimap && !atMoon && state.imagery !== 'bluemarble') groundCredits.push(creditRow('Globe: NASA Blue Marble, via NASA GIBS'));
   if (state.minimap && inSky && state.skyMap !== 'milkyWay') groundCredits.push(creditRow(SKY_MAPS.milkyWay.credit));
@@ -1616,6 +1618,7 @@ export default function App() {
     else if (id === 'minimap') actions.toggleMinimap();
     else if (id === 'solarFeatures') actions.setMap({ solarFeatures: !state.solarFeatures });
     else if (id === 'galaxyModel') actions.setMap({ galaxyModel: !state.galaxyModel });
+    else if (id === 'cosmicFlows') actions.setMap({ cosmicFlows: !state.cosmicFlows });
     else if (id === 'galaxies' || id === 'quasars') {
       const back = (id === 'quasars' ? 0.9 * REACH_LY.galaxies : REACH_LY.stars) / (pose.sunDistance || 1);
       if (state[id] && pose.out && back < 1) pose.flight = skyFlight(pose, { away: pose.eye.toArray().map((v) => v * SKY_LY * back), focus: [0, 0, 0], lat: pose.beneath.lat, lon: pose.beneath.lon, roll: pose.skyRoll }, inXR); // (back to the Milky Way, or the cosmic web, first)
