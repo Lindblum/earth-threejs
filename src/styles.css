@@ -350,6 +350,23 @@ button:hover, button[data-twin~='hover'] { background: rgb(var(--ui-accent) / 0.
 .note { margin: 8px 0 0; color: var(--muted); font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
 
 .note.error { color: var(--ui-warn); }
+/* the camera's trouble (Head Tracking, Head Turning), at the bottom in the middle */
+.toast {
+  position: fixed;
+  z-index: 3;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: var(--ui-radius);
+  background: rgba(60, 10, 10, 0.8);
+  color: #ffd9d4;
+  font-size: calc(13px * var(--text-scale));
+}
+/* the Camera Tracking panel (eye/camera.css): the rest dimmed, as with any menu */
+.cam-layer { background: rgba(0, 0, 0, 0.25); }
 
 
 /* the panel never runs off the screen: its header stays, the buttons scroll */

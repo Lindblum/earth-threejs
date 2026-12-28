@@ -11,6 +11,8 @@
 //     Controls → Gyro Turning: turning the pad itself turns and tilts the view too (gyro.js, gyroUse).
 // Browsers send no events for a pad's buttons: it's read each frame (DesktopControls, Earth.jsx).
 
+import { cameraPanel } from './cameraPanel.js';
+import { chosenPads } from './gamepads.js';
 import { MENU_TOGGLE, menuNav } from './menu.js';
 
 const DEAD = 0.18; // a stick's tilt this small is nothing...
@@ -56,7 +58,7 @@ const inUse = (p) => p.buttons.some((b) => b.pressed) || p.axes.some((v) => Math
  * the first (standard mapping preferred).
  */
 function activePad() {
-  const pads = [...(navigator.getGamepads?.() ?? [])].filter((p) => p?.connected);
+  const pads = chosenPads();
   const used = pads.find((p) => p.index !== activeIndex && inUse(p));
   if (used) {
     activeIndex = used.index;
@@ -119,6 +121,10 @@ export function readGamepad(dt) {
   }
   const pressed = buttonsOf(pad);
   dpadHeld.clear();
+  if (cameraPanel.open) {
+    was = pressed; // (the Camera Tracking panel reads the pad itself; what's held as it closes isn't pressed then)
+    return null;
+  }
   for (const [code, i] of DPAD_ARROWS) if (pressed[i]) dpadHeld.add(code);
   const before = was;
   const fresh = (i) => pressed[i] && !before[i];

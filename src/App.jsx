@@ -14,6 +14,13 @@ import { Stopped, rememberError, takeLastError } from './Recovery.jsx';
 import { setVibration } from './grip.js';
 import { initSound, playPauseChime, playTick, setVolume, wakeSoundInXR } from './sound.js';
 import { useViewKeys } from './viewKeys.js';
+import CameraPanel from './eye/CameraPanel.jsx';
+import HeadGuide from './eye/HeadGuide.jsx';
+import { useCameraTracking } from './eye/useCameraTracking.js';
+import { cameraPanel, useCameraKey } from './cameraPanel.js';
+import { ALLOW_CAMERAS, CAMERA_DEFAULTS, CAMERA_SLIDERS, CAMERA_TOGGLES } from './eye/options.js';
+import { AUTO, choosePad, useGamepads } from './gamepads.js';
+import { useHeadView } from './headView.js';
 import { readSetting, writeSetting } from './settings.js';
 import { gyroName, gyroSupported, requestGyro, restoreGyro, subscribeGyro } from './gyro.js';
 import { gyroUse, orbitMode, padHoldsArrow } from './gamepad.js';
@@ -155,10 +162,9 @@ const VSYNC_KEY = 'earth.vsync';
 const FOV_KEY = 'earth.fov';
 const LOAD_LOW = 0.8; // Performance → Tile Loading: reddish under this share loaded (as Frame Rate, perf.js)…
 const LOAD_LOW_MS = 1000; // ...for this long
-const PERFORMANCE_KEY = 'earth.performance'; // the Performance panel left open
 const TILE_STATUS_KEY = 'earth.tileStatus';
 const SCALE_KEY = 'earth.realScale'; // Display → Scale: 1:1 (true) or Variable
-const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity
+const CONTROLS_KEY = 'earth.controls'; // Controls → Gyro Turning, Gyro Sensitivity, and the camera's (eye/options.js)
 
 /** Map settings: { imagery, worldImagery ({ world -> its map's id }, where not its usual one), terrain, buildings, locationMarkers, borders, clouds ('off', 'layered' or 'surface'), rain, auroras, magneticField, wind, temperatureSaturation, lighting (LIGHTINGS), nightLights, skyMap (SKY_MAPS' id), constellations, stars3d, galaxyModel, galaxies, quasars, redshift, cmb, solarMotion (SOLAR_MOTIONS' id), solarFeatures, minimap, detail, tileMemory }, as last left. */
 function loadMap() {
@@ -215,10 +221,13 @@ function loadAccessibility() {
   };
 }
 
-/** Controls: { orbit ('user' | 'object'), gyroTurning, gyroSensitivity }. */
+/** Controls: { orbit ('user' | 'object'), gamepad, gyroTurning, gyroSensitivity, and CAMERA_DEFAULTS' }. */
 function loadControls() {
   const saved = loadSetting(CONTROLS_KEY, {}) ?? {};
-  return { orbit: saved.orbit === 'object' ? 'object' : 'user', gyroTurning: saved.gyroTurning === true, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, saved.gyroSensitivity) };
+  const camera = { ...CAMERA_DEFAULTS, ...(typeof saved.camera === 'string' && { camera: saved.camera }) };
+  for (const id of CAMERA_TOGGLES) camera[id] = saved[id] === true;
+  for (const [id, spec] of Object.entries(CAMERA_SLIDERS)) camera[id] = snapToSlider(spec, saved[id]);
+  return { orbit: saved.orbit === 'object' ? 'object' : 'user', gamepad: typeof saved.gamepad === 'string' ? saved.gamepad : AUTO, gyroTurning: saved.gyroTurning === true, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, saved.gyroSensitivity), ...camera };
 }
 
 /** Where you start, and at what scale: 1:1,000 (a city in a room, standing a giant over it). */
@@ -247,7 +256,7 @@ function useViewerState() {
   useEffect(() => setVolume(accessibility.volume), [accessibility.volume]);
   const [fov, setFov] = useKept(FOV_KEY, snapToSlider(FOV, loadSetting(FOV_KEY, FOV.default)));
   const [vsync, setVSync] = useKept(VSYNC_KEY, loadSetting(VSYNC_KEY, true) !== false);
-  const [performanceOpen, setPerformanceOpen] = useKept(PERFORMANCE_KEY, loadSetting(PERFORMANCE_KEY, false) === true);
+  const [performanceOpen, setPerformanceOpen] = useState(false); // (closed each time the page starts)
   const [tileStatus, setTileStatus] = useKept(TILE_STATUS_KEY, loadSetting(TILE_STATUS_KEY, false) === true);
   const [xrResolution, setXRResolution] = useKept(XR_RESOLUTION_KEY, snapToSlider(XR_RESOLUTION, loadSetting(XR_RESOLUTION_KEY, null)));
   const [xrResolutionActive, setXRResolutionActive] = useState(null);
@@ -286,11 +295,14 @@ function useViewerState() {
   const actions = useMemo(
     () => ({
       toggleOrbit: () => setControls((c) => ({ ...c, orbit: c.orbit === 'object' ? 'user' : 'object' })),
+      setGamepad: (gamepad) => setControls((c) => ({ ...c, gamepad })),
       toggleGyroTurning: () => setControls((c) => ({ ...c, gyroTurning: !c.gyroTurning })),
+      setCamera: (change) => setControls((c) => ({ ...c, ...change })), // (Camera Tracking's settings: eye/options.js)
       setGyroSensitivity: (v) => setControls((c) => ({ ...c, gyroSensitivity: snapToSlider(GYRO_SENSITIVITY, v) })),
       setVibration: (v) => setAccessibility((a) => ({ ...a, vibration: snapToSlider(VIBRATION, v) })),
       setVolume: (v) => setAccessibility((a) => ({ ...a, volume: snapToSlider(VOLUME, v) })),
       setMap: (change) => setMap((m) => ({ ...m, ...change })),
+      toggleLocationMarkers: () => setMap((m) => ({ ...m, locationMarkers: !m.locationMarkers })),
       toggleMinimap: () => setMap((m) => ({ ...m, minimap: !m.minimap })),
       setScale,
       toggleRealScale: () => setRealScale((v) => !v),
@@ -372,7 +384,7 @@ function useKeyboard(actions) {
       action();
     };
     const keymap = { Enter: actions.toggleMenu, NumpadEnter: actions.toggleMenu, Escape: actions.toggleMenu };
-    const altKeys = { KeyM: ticked(actions.toggleMinimap), KeyT: ticked(actions.toggleTileStatus) }; // (with Alt held)
+    const altKeys = { KeyL: ticked(actions.toggleLocationMarkers), KeyM: ticked(actions.toggleMinimap), KeyT: ticked(actions.toggleTileStatus) }; // (with Alt held)
     const onKey = (e) => {
       if (e.repeat || e.defaultPrevented || e.ctrlKey || e.metaKey || e.target.closest?.('input, select, textarea')) return;
       const action = (e.altKey ? altKeys : keymap)[e.code];
@@ -422,7 +434,7 @@ function useMenuKeys(selectRef) {
     // (the gamepad's: no mouse over a panel, so the first panel stack's, the left eye's in 3D: SBS)
     const controls = () => [...(stack ?? document.querySelector('.hud-stack') ?? document).querySelectorAll(MENU_CONTROLS)].filter((c) => !c.disabled && !c.closest('.menu-sizer'));
     const onMove = (e) => {
-      const over = Boolean(e.target.closest?.('.hud:not([data-panel="performance"])')); // (Performance takes no focus: the keys go on moving you)
+      const over = Boolean(e.target.closest?.('.hud:not([data-panel="performance"], .cam-panel)')); // (Performance takes no focus: the keys go on moving you; the Camera Tracking panel has keys of its own)
       menuPointer.over = over;
       if (over) stack = e.target.closest('.hud-stack');
       hovered = over ? controlOf(e.target) : null;
@@ -433,7 +445,7 @@ function useMenuKeys(selectRef) {
     };
     const onKey = (e) => {
       const action = MENU_KEYS[e.code];
-      if (!action || !menuPointer.over || padHoldsArrow(e.code)) return; // (an arrow a key mapper sent for the D-pad: the pad steps already)
+      if (!action || cameraPanel.open || !menuPointer.over || padHoldsArrow(e.code)) return; // (an arrow a key mapper sent for the D-pad: the pad steps already)
       // typing in the search field: the keys are its (W and S letters too), but the arrows up and down still move through the panel
       if (e.target.matches?.('input[type="search"]') && e.code !== 'ArrowUp' && e.code !== 'ArrowDown') return;
       if (e.type === 'keyup') return void act(action, { release: true });
@@ -737,6 +749,7 @@ function MenuList({ items, onSelect }) {
           <Icon name={item.icon} />
           <Label text={item.label} />
           {(item.group || item.dropdown) && <Icon name={open ? 'dropdownOpen' : 'dropdown'} />}
+          {item.more && <Icon name="more" />}
         </button>
         {item.group?.open && (
           <div className="menu-group">
@@ -893,7 +906,7 @@ function useMirroredLight(ref, active) {
  * Gyro Turning while it's on), then `world`, the one you're at, its `scale` (menu.js headerScale: a button, back to real size), and `text`: the Coordinate beneath you (Location's well's). Orbit's icon flips while
  * Shift's held with the mouse and keyboard (Shift + right-drag: the other orbit mode). One in each eye in 3D: SBS (`sbs`).
  */
-function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, ape, sbs }) {
+function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, headTurning, headTracking, ape, sbs }) {
   // (drawn again as Shift goes down or up: shownOrbit reads it)
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -910,7 +923,7 @@ function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, a
   const label = (
     <div className="header-label">
       <span className="header-icons">
-        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), input, gyro }), ...(ape ? ['ape'] : [])].map((name) => (
+        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), input, gyro, headTurning, headTracking }), ...(ape ? ['ape'] : [])].map((name) => (
           <Icon key={name} name={name} />
         ))}
       </span>
@@ -1575,7 +1588,18 @@ export default function App() {
 
   const here = savedHere(saved, where && { body: where.body, lat: where.lat, lon: where.lon, height: where.clearance / where.scale, away: where.away?.at.map((v) => v * SKY_LY) }, worldHere.radius);
   const menuState = { ...state, body: where?.body ?? 'earth', saved: saved.map((s) => s.name), savedHere: here, search, locationInfo, creditsWell, ...(state.textSizeDragged != null ? { textSize: state.textSizeDragged } : {}) };
-  const items = menuItems(menuState, { inXR, passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, voice: Boolean(SpeechRecognizer) });
+  // Controls → Camera Tracking: the camera, its panel, home (eye/useCameraTracking.js; the view's: headView.js)
+  const tracking = useCameraTracking({ app: 'earth', settings: state, inXR });
+  const gamepads = useGamepads(); // Controls → Gamepad's list
+  cameraPanel.open = tracking.open && !inXR;
+  const openCameraPanel = () => {
+    if (state.menuOpen) actions.toggleMenu();
+    tracking.setOpen(true);
+  };
+  useCameraKey(inXR || !state.camera || tracking.open ? null : openCameraPanel);
+  useHeadView(tracking, state, !inXR);
+
+  const items = menuItems(menuState, { inXR, passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, gamepads, cameras: tracking.cameras, cameraError: tracking.cameraError, voice: Boolean(SpeechRecognizer) });
   const onSelect = (id) => {
     const slide = parseSlide(id);
     const typed = parseSearchText(id);
@@ -1592,6 +1616,7 @@ export default function App() {
     else if (id.startsWith(PICK_PREFIX)) {
       const choice = pickedChoice(items, id);
       if (!choice) return;
+      if (choice.value === ALLOW_CAMERAS) return tracking.allow(); // (the browser's prompt; the list stays open, to choose from once they're named)
       actions.closeDropdown(choice.id);
       choose(choice.id, choice.value);
     } else if (id === MENU_TOGGLE) actions.toggleMenu();
@@ -1609,7 +1634,7 @@ export default function App() {
     else if (id === 'scaleMode') actions.toggleRealScale();
     else if (id === 'terrain') actions.setMap({ terrain: !state.terrain });
     else if (id === 'buildings') actions.setMap({ buildings: !state.buildings });
-    else if (id === 'locationMarkers') actions.setMap({ locationMarkers: !state.locationMarkers });
+    else if (id === 'locationMarkers') actions.toggleLocationMarkers();
     else if (id === 'borders') actions.setMap({ borders: !state.borders });
     else if (id === 'rain') actions.setMap({ rain: !state.rain });
     else if (id === 'auroras') actions.setMap({ auroras: !state.auroras });
@@ -1640,6 +1665,8 @@ export default function App() {
     else if (id === 'vsync') actions.toggleVSync();
     else if (id === 'orbit') actions.toggleOrbit();
     else if (id === 'gyroTurning') actions.toggleGyroTurning();
+    else if (CAMERA_TOGGLES.includes(id)) actions.setCamera({ [id]: !state[id] });
+    else if (id === 'calibrate') openCameraPanel();
     else if (id === 'findGyro') {
       // (the browser's device picker: needs a click or a key, not a gamepad's press)
       setGyroStatus(null);
@@ -1655,6 +1682,7 @@ export default function App() {
     orbitMode.on = !orbitMode.on; // (at once, for the frames before the menu's redrawn)
     actions.toggleOrbit();
   };
+  choosePad(state.gamepad);
   gyroUse.on = state.gyroTurning && Boolean(gyro) && !inXR; // (DesktopControls reads it each frame)
   gyroUse.sensitivity = state.gyroSensitivity;
   const slideTo = (id, value) => {
@@ -1683,6 +1711,8 @@ export default function App() {
     else if (id === 'solarMotion') actions.setMap({ solarMotion: value });
     else if (id === 'clouds') actions.setMap({ clouds: value });
     else if (id === 'theme') setTheme(value);
+    else if (id === 'gamepad') actions.setGamepad(value);
+    else if (id === 'camera') actions.setCamera({ camera: value });
     else if (id === 'background') actions.setBackground(value);
     else if (id === 'view') selectView(value);
   };
@@ -1698,13 +1728,17 @@ export default function App() {
       actions.setScreenView(next);
     }
   };
-  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half)
+  // Alt + 2: Normal; Alt + 3: 3D: SBS (Half); Alt + P: Performance
   useViewKeys({
     view,
-    views,
+    views: cameraPanel.open ? [] : views,
     pick: (next) => {
       playTick();
       selectView(next);
+    },
+    performance: () => {
+      playTick();
+      actions.togglePerformance();
     },
   });
   const labels = useMemo(() => possibleLabels({ passthroughAvailable, views }), [passthroughAvailable, views]);
@@ -1798,9 +1832,14 @@ export default function App() {
       ) : (
         <>
           <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
-          <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} input={input} gyro={gyroUse.on} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} input={input} gyro={gyroUse.on} headTurning={tracking.headTurning} headTracking={tracking.headTracking} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
           {/* Options open: all but the panels dims, whatever the input, till it's closed (a click outside does too); after the Header Label, to cover it (threejs-ui) */}
           {state.menuOpen && <div className="menu-dim" aria-hidden="true" />}
+          <HeadGuide guide={tracking.guide} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          {tracking.open && (
+            <CameraPanel key={state.camera} tracker={tracking.tracker} settings={state} onSetting={actions.setCamera} onClose={() => tracking.setOpen(false)} />
+          )}
+          {tracking.error && !tracking.open && <p className="toast">Camera: {tracking.error}</p>}
         </>
       )}
     </>

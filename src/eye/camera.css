@@ -1,0 +1,65 @@
+/* The Camera Tracking panel and the head's outline (threejs-ui CAMERA.md); the fields themselves are the menu's own
+   (.hud, .hud-body, .menu-btn, .menu-slider: the app's styles.css) */
+/* The panel: a menu panel (.hud) centred over the app, the menu's text sizes */
+.cam-layer { position: fixed; inset: 0; z-index: 50; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; padding: 12px; }
+.hud.cam-panel { /* (over .hud's own size, whichever stylesheet comes first) */
+  width: var(--hud-width, min(1100px * var(--text-scale), 100%)); /* (room for three fields to a row) */
+  max-width: 100%;
+  max-height: min(var(--hud-height, 100dvh), 100dvh - 24px); /* (a size kept from a bigger window never outgrows this one: its corner stays in reach) */
+  font-size: calc(14px * var(--text-scale));
+}
+.cam-panel .hud-body { display: flex; flex-direction: column; gap: var(--ui-gap); }
+/* the camera's picture, resized by its bottom-right corner: its height only ever follows its width, at the camera's
+   own aspect (set from the video), though the corner takes both ways: for its diagonal cursor */
+.cam-picture {
+  flex: none;
+  align-self: center;
+  width: min(640px, 100%, 80dvh); /* (on a short window, room left for the fields) */
+  height: auto !important;
+  aspect-ratio: 16 / 9;
+  min-width: 200px;
+  max-width: 100%;
+  resize: both;
+  overflow: hidden;
+  border-radius: var(--ui-radius);
+}
+.cam-picture canvas { display: block; width: 100%; height: 100%; background: #000; }
+.cam-words { margin: 0; text-align: center; color: var(--muted); }
+.cam-words.move { color: var(--ui-caution); font-weight: 600; } /* which way to move the head */
+.cam-words.ok { color: var(--ui-good); }
+/* its fields, three to a row: home and the camera's, Head Tracking's, Head Turning's; the sliders' tracks as wide as in
+   every menu. A panel too narrow for that: the buttons on the left, their sliders on the right; then one column (em: so by Text Size too). */
+.cam-panel .hud-body { container-type: inline-size; }
+.cam-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ui-gap); }
+.cam-fields > button { grid-column: 1; }
+/* (a value is never cut short: the name gives way) */
+.cam-panel .cam-fields .label { gap: 8px; }
+.cam-panel .cam-fields .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cam-panel .cam-fields .value { flex: none; overflow: visible; }
+@container (max-width: 75em) {
+  .cam-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cam-fields > .menu-slider { grid-column: 2; }
+}
+@container (max-width: 50em) {
+  .cam-fields { grid-template-columns: minmax(0, 1fr); }
+  .cam-fields > .menu-slider { grid-column: 1; }
+}
+/* its corner, as the menu's panels' */
+.cam-resize {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.45;
+  background: var(--muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M10 15L15 10M5.5 15L15 5.5M1 15L15 1'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M10 15L15 10M5.5 15L15 5.5M1 15L15 1'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
+}
+.cam-resize:hover { opacity: 1; }
+
+/* the head's outline as it nears the edge of the camera's picture (HeadGuide.jsx): over the scene, beneath the menus */
+.head-guide { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }

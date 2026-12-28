@@ -5,6 +5,8 @@ import { Globe } from './Globe.js';
 import { menuNav, menuPointer } from './menu.js';
 import { gyroUse, orbitMode, padHoldsArrow, readGamepad } from './gamepad.js';
 import { takeGyro } from './gyro.js';
+import { headCamera } from './headView.js';
+import { cameraPanel } from './cameraPanel.js';
 import { depthClear, earthApart, setEarthDepth } from './earthDepth.js';
 import { WorldGlobe } from './moonGlobe.js';
 import { BODIES, EARTH, SKY, SUN, bodyCentre, bodyTurn } from './bodies.js';
@@ -156,6 +158,7 @@ export function Earth({ pose, globeRef, options, onStatus }) {
         camera.updateMatrixWorld();
       }
     } else if (!pose.flight?.free) pose.follow(head, (lat, lon) => ground.heightAt(lat, lon), Math.min(delta, 0.1), xr, (lat, lon) => ground.surfaceAt(lat, lon)); // (in XR, the Earth's centre kept straight below you)
+    if (!xr) headCamera(camera, pose, Math.min(delta, 0.1)); // Controls → Head Tracking, Head Turning
     // an eye's height in pixels
     const eye = xr ? camera.cameras?.[0]?.viewport?.w : null;
     if (atMoon) ground.update(camera, pose, eye || size.height * viewport.dpr, sunInWorld(pose, _sun));
@@ -690,6 +693,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
   useFrame((_, delta) => {
     if (gl.xr.isPresenting) return;
     const dt = Math.min(delta, 0.1);
+    const aim = aimRef.current?.(); // (what's under the crosshair as it was drawn: before the camera's stood back in its place)
     // the camera stands at eye height over the floor, tilted; turning is the world's
     camera.position.set(0, EYE, 0);
     if (pose.body === SKY) pose.foldPitch(); // (nothing's level there: tilted, the stars are)
@@ -719,7 +723,6 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     // the gamepad (see gamepad.js): Options, or flying the way you look
     const pad = readGamepad(dt);
-    const aim = aimRef.current?.();
     if (pad?.fly && aim) {
       pose.flight = flightToHit(pose, aim, false, globeRef.current?.ground(pose));
       playTick();
@@ -769,7 +772,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     // Controls → Gyro Turning: the pad turned turns the view as far (× Gyro Sensitivity), beside the right stick;
     // not in Options nor during a flight (a hand never holds quite still: it mustn't end one). Always taken, so turns don't pile up meanwhile.
     const gyro = takeGyro();
-    if (gyroUse.on && !menuNav.open && !pose.flight && (gyro.yaw || gyro.pitch)) {
+    if (gyroUse.on && !menuNav.open && !cameraPanel.open && !pose.flight && (gyro.yaw || gyro.pitch)) {
       const k = gyroUse.sensitivity * THREE.MathUtils.DEG2RAD;
       if (gyro.yaw) pose.turnAbout(camera.position, -gyro.yaw * k * upsideDown(pitch.current)); // (gyro yaw +: turned left; turnAbout +: right, as the stick)
       if (gyro.pitch) pitch.current = tilted(pitch.current + gyro.pitch * k);
@@ -789,7 +792,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     }
     const k = keys.current;
     if (!k.size && !sticks.current.keys) return;
-    if (menuPointer.over) return k.clear(); // (the mouse moved onto a panel: the keys are its now)
+    if (menuPointer.over || cameraPanel.open) return k.clear(); // (the mouse moved onto a panel: the keys are its now)
     const held = (...codes) => codes.some((c) => k.has(c) && !padHoldsArrow(c)); // (an arrow sent for the D-pad by a key mapper: the pad's)
     const boost = held('ShiftLeft', 'ShiftRight') ? BOOST : 1; // (Shift: faster, as an XR trigger)
     const forward = (held('KeyW', 'ArrowUp') ? 1 : 0) - (held('KeyS', 'ArrowDown') ? 1 : 0);

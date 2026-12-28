@@ -590,8 +590,8 @@ export function XRPanel({ panel, onSelect, groupRef, focusKey }) {
         right = x0 - 24;
       }
       const list = item.group ?? (item.search ? null : item.dropdown); // (the search row: no chevron; its places show beneath it)
-      if (list) {
-        const icon = iconImage(list.open ? 'dropdownOpen' : 'dropdown', redraw);
+      if (list || item.more) {
+        const icon = iconImage(item.more ? 'more' : list.open ? 'dropdownOpen' : 'dropdown', redraw);
         if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, right - TRAILING, r.y + (r.h - TRAILING) / 2, TRAILING, TRAILING);
         right -= TRAILING + ICON_GAP;
       }

@@ -9,6 +9,8 @@ import { XR_RESOLUTION } from './xrResolution.js';
 import { SOLAR_MOTIONS } from './solar.js';
 import { IMAGERY, IMAGERY_IDS, MAGNETIC, SKY_MAPS, WORLD_MAPS, skyMapOn, worldMap } from './sources.js';
 import { BODIES, SKY, WORLDS } from './bodies.js';
+import { CAMERA_ITEMS, cameraItems } from './eye/options.js';
+import { gamepadItem } from './gamepads.js';
 import { controlsGuide } from './controlsGuide.js';
 import { controlsFor } from './controls.js';
 import { FLAT_MAX } from './wideView.js';
@@ -319,7 +321,7 @@ export function menuItems(state, env) {
   // Controls: the gyro's settings, then a drawing of what the input last touched does (controlsGuide.js)
   const input = env.input ?? 'mk';
   const controlsOpen = state.groups.includes('controls');
-  const controls = group('controls', 'Controls', 'controls', ['orbit', 'gyroTurning', 'findGyro', 'gyroSensitivity']);
+  const controls = group('controls', 'Controls', 'controls', ['orbit', 'gamepad', 'gyroTurning', 'findGyro', 'gyroSensitivity', ...CAMERA_ITEMS]);
   controls.group.guide = controlsOpen ? controlsGuide(input, controlsFor(state.realScale, state.orbit === 'object')) : null;
   return [
     // (at the Moon or another world, only what's there: its own maps, none of the Earth's layers; Search finds every world's names, and the Earth's places)
@@ -399,6 +401,7 @@ function settingsById(state, env) {
           ? 'The right stick and right-drag spin the world round its centre. Shift + right-drag: look round, on the spot. R3 or Select switches it'
           : 'The right stick and right-drag look round, where you stand. Shift + right-drag: spin the world round its centre. R3 or Select switches it'
     },
+    gamepadItem(state.gamepad, env.gamepads, (choices, current) => dropdown(state, 'gamepad', choices, current), inXRView), // (gamepads.js)
     {
       id: 'gyroTurning',
       label: `Gyro Turning: ${state.gyroTurning ? 'On' : 'Off'}`,
@@ -431,6 +434,10 @@ function settingsById(state, env) {
       disabled: !gyro.name || !state.gyroTurning || inXRView,
       title: !state.gyroTurning ? 'Turn Gyro Turning on first' : gyro.name ? 'How far the view turns for a turn of the controller (100%: as far)' : 'No gyro found in a gamepad',
     },
+    // Camera, Camera Tracking (its panel), Head Tracking and Head Turning (eye/options.js; headView.js)
+    ...cameraItems(state, env, (choices, current) => dropdown(state, 'camera', choices, current), {
+      recentre: 'Set Home Position, in Camera Tracking',
+    }).map((item) => (inXRView ? { ...item, disabled: true, dropdown: undefined, title: 'Not in XR: the headset follows your head there' } : item)),
     {
       id: 'stereoDepth',
       label: `3D Depth: ${percent(state.stereoDepth)}`,
@@ -876,6 +883,8 @@ function labelSets(env) {
   labels.add(`Field of View: ${FOV.max}°`);
   labels.add('Gyro Turning: Off');
   labels.add(`Gyro Sensitivity: ${percent(GYRO_SENSITIVITY.max)}`);
+  labels.add('Camera: Integrated Camera'); // (a longer name's cut short)
+  labels.add('Gamepad: Switch Pro Controller');
   labels.add('Gyro Controller: No Gyro in It');
   labels.add('Gyro Controller: PS4-Style Controller');
   for (const mode of WIND_MODES) labels.add(`Wind: ${WIND_LABELS[mode]}`);

@@ -18,8 +18,8 @@ export const openLink = (id) => window.open(id.slice(LINK_PREFIX.length), '_blan
 export const aboutRows = (title) => [
   [title, 'The Earth, the Moon, other worlds and the sky, from satellite imagery and live data', 0],
   ['Version', commit ? `${version} (${commit}), ${date}` : `${version} (development)`, 0],
-  ['Built With', `three.js r${REVISION}, React ${REACT}, react-three (fiber, xr), Lineicons`, 0],
+  ['Built With', `three.js r${REVISION}, React ${REACT}, react-three (fiber, xr), MediaPipe, Lineicons`, 0],
   ['Source', SOURCE, 0],
-  ['Assets', 'Sky: ESO/S. Brunier (CC BY 4.0), recoloured. Names in the sky: d3-celestial, OpenNGC (CC BY-SA 4.0). Stars: AT-HYG (CC BY-SA 4.0), ESA/Gaia/DPAC (CC BY-SA 3.0 IGO). Flags: Twemoji (CC BY 4.0). Maps and live data: credited at the foot of Options as they show', 0],
-  ['Privacy', "Where you start comes from your IP address (GeoJS, ipapi.co); My Location asks this device. The map services are asked for the places you look at, and OpenStreetMap for their addresses and your searches; a spoken search uses the browser's speech service. Settings and saved locations are kept in this browser", 0],
+  ['Assets', 'Sky: ESO/S. Brunier (CC BY 4.0), recoloured. Names in the sky: d3-celestial, OpenNGC (CC BY-SA 4.0). Stars: AT-HYG (CC BY-SA 4.0), ESA/Gaia/DPAC (CC BY-SA 3.0 IGO). Flags: Twemoji (CC BY 4.0). Face model: MediaPipe (Google). Maps and live data: credited at the foot of Options as they show', 0],
+  ['Privacy', "Where you start comes from your IP address (GeoJS, ipapi.co); My Location asks this device. The map services are asked for the places you look at, and OpenStreetMap for their addresses and your searches; a spoken search uses the browser's speech service. The camera, if you turn it on, is read on this device and never sent. Settings and saved locations are kept in this browser", 0],
 ];

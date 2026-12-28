@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import basicSsl from '@vitejs/plugin-basic-ssl';
+import { mediapipeWasm } from './src/eye/mediapipeWasm.js';
 
 // The XR headset emulator is only used in dev; stub it out of production bundles so its ~6 MB of sample rooms aren't shipped.
 const stubXrEmulator = {
@@ -42,7 +43,7 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, ROOT, '');
   return {
     define: { __BUILD__: JSON.stringify(buildInfo(command)) },
-    plugins: [react(), stubXrEmulator, ...(mode === 'xr' ? [basicSsl()] : [])],
+    plugins: [react(), stubXrEmulator, mediapipeWasm, ...(mode === 'xr' ? [basicSsl()] : [])],
     base: BASE,
     resolve: { dedupe: ['three'] },
     server: {
