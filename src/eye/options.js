@@ -38,7 +38,7 @@ export const usesCamera = (state, env) => (state.headTracking || state.headTurni
  * right button"), key: the panel's key, turning: a sentence of the app's own on Head Turning }.
  * `more`: an ellipsis at the button's right (icon `more`): it opens a panel of its own.
  */
-export function cameraItems(state, env, dropdown, { recentre = 'R3', key = 'C', turning = '' } = {}) {
+export function cameraItems(state, env, dropdown, { recentre = 'R3', key = 'Alt + C', turning = '' } = {}) {
   const hidden = (env.cameras ?? []).some((c) => !c.deviceId);
   const cameras = (env.cameras ?? []).filter((c) => c.deviceId);
   const camera = cameras.findIndex((c) => c.deviceId === state.camera);
@@ -56,7 +56,7 @@ export function cameraItems(state, env, dropdown, { recentre = 'R3', key = 'C', 
           { value: '', label: 'None', icon: 'camera' },
           ...cameras.map((c, i) => ({ value: c.deviceId, label: cameraName(c, i), icon: 'camera', title: c.label || undefined })),
           ...(hidden || !cameras.length
-            ? [{ value: ALLOW_CAMERAS, label: hidden ? 'Allow Cameras…' : 'None Found', icon: 'camera', disabled: !hidden, title: hidden ? 'The browser lists the cameras once the page may use one: it asks' : 'No camera is connected' }]
+            ? [{ value: ALLOW_CAMERAS, label: hidden ? 'Allow Cameras…' : 'None Found', icon: 'camera', disabled: !hidden, title: hidden ? 'The browser lists the cameras once the page may use one: it asks (blocked before? The camera icon in the address bar lets it be)' : 'No camera is connected' }]
             : []),
         ],
         none ? '' : state.camera,

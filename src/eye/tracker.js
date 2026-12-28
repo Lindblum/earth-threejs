@@ -56,6 +56,9 @@ export async function allowCameras() {
   stream.getTracks().forEach((t) => t.stop());
 }
 
+/** Whether `e` is the user saying no to the camera, at the prompt or before: not an error (the system blocking it is). */
+export const turnedDown = (e) => e?.name === 'NotAllowedError' && !/system/i.test(e.message);
+
 /** A camera that couldn't be opened: why, in words. */
 export function cameraError(e) {
   if (e?.name === 'NotAllowedError') return 'The camera was not allowed (the camera icon in the address bar lets it be)';
@@ -82,6 +85,7 @@ export class EyeTracker {
     this.latest = null;
     this.status = 'off'; // 'off' | 'starting' | 'on' | 'error'
     this.error = null;
+    this.turnedDown = false; // (an error: the user's no)
     this.listeners = new Set();
     this.running = false;
     this.lastVideoTime = -1;
@@ -128,6 +132,7 @@ export class EyeTracker {
     } catch (e) {
       if (gen !== this.gen) return; // (stale: its failure is no one's)
       this.deviceId = null;
+      this.turnedDown = turnedDown(e);
       this.setStatus('error', cameraError(e));
     }
   }

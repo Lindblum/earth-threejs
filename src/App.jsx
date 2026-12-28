@@ -99,6 +99,7 @@ import { searchWorlds } from './moonPlaces.js';
 import { typeInXR } from './xrTyping.js';
 import { readSavedLocations, savedHere, uniqueName, writeSavedLocations } from './savedLocations.js';
 import { PERFORMANCE_TOGGLE, getPerf, perfFrameEnd, perfFrameStart, performancePanel, setPerf, subscribePerf, watchPerf } from './perf.js';
+import { useKeepPlace } from './keepPlace.js';
 
 // How the display settings work:
 //   Background (Solid / Skybox / Passthrough): what is behind the globe. Changes live.
@@ -705,7 +706,7 @@ function MenuList({ items, onSelect }) {
           {open && (
             <div className="menu-options wide" role="listbox">
               {item.dropdown.options.map((option) => (
-                <button key={option.id} className="menu-option" role="option" title={option.label} onClick={() => onSelect(option.id)}>
+                <button key={option.id} className="menu-option" data-id={option.id} role="option" title={option.label} onClick={() => onSelect(option.id)}>
                   {option.icon && <Icon name={option.icon} />}
                   <span className="option-label">{option.label}</span>
                 </button>
@@ -741,6 +742,7 @@ function MenuList({ items, onSelect }) {
       <Fragment key={item.id}>
         <button
           className="menu-btn"
+          data-id={item.id}
           disabled={item.disabled}
           title={item.title}
           aria-expanded={item.group || item.dropdown ? open : undefined}
@@ -765,6 +767,7 @@ function MenuList({ items, onSelect }) {
                 <button
                   key={option.id}
                   className={`menu-option${option.selected ? ' selected' : ''}`}
+                  data-id={option.id}
                   role="option"
                   aria-selected={option.selected}
                   disabled={option.disabled}
@@ -980,6 +983,7 @@ function Hud({ panels, onSelect, error, sbs, resizable }) {
   useClickOutside(panel, panels[0].open, () => onSelect(MENU_TOGGLE));
   useMirroredScroll(panel, sbs);
   useMirroredLight(panel, sbs);
+  useKeepPlace(panel, panels[0].open, MENU_CONTROLS);
   // Options opened, or open as the page starts: its button (top left) lit, the keys and the gamepad stepping on from it
   // (threejs-ui; the button's drawn anew as the panel opens, so the focus it had is gone). In 3D: SBS, the left eye's copy.
   // Lit by data-lit too, until it loses the focus: opened by a click, the browser doesn't count the focus as visible.
@@ -1599,6 +1603,9 @@ export default function App() {
   useCameraKey(inXR || !state.camera || tracking.open ? null : openCameraPanel);
   useHeadView(tracking, state, !inXR);
 
+  const cameraTrouble = tracking.open ? null : tracking.error || tracking.cameraError; // (its panel, open, says it itself)
+  // what's gone wrong, at the foot of Options (threejs-ui README, Errors): the app's own, then the camera's, one a line
+  const menuError = [error, cameraTrouble && `Camera: ${cameraTrouble}`].filter(Boolean).join('\n') || null;
   const items = menuItems(menuState, { inXR, passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, gamepads, cameras: tracking.cameras, cameraError: tracking.cameraError, voice: Boolean(SpeechRecognizer) });
   const onSelect = (id) => {
     const slide = parseSlide(id);
@@ -1821,17 +1828,17 @@ export default function App() {
       {state.handheld ? (
         <>
           <CardboardOverlay split={state.stereo} onExit={exitXR} />
-          {menuOverlay && <Hud panels={[panels.options, panels.performance]} onSelect={onSelect} error={error} />}
+          {menuOverlay && <Hud panels={[panels.options, panels.performance]} onSelect={onSelect} error={menuError} />}
         </>
       ) : sessionActive ? (
         menuOverlay && (
           <XROverlay>
-            <Hud panels={[panels.options, panels.performance]} onSelect={onSelect} error={error} />
+            <Hud panels={[panels.options, panels.performance]} onSelect={onSelect} error={menuError} />
           </XROverlay>
         )
       ) : (
         <>
-          <Hud panels={leftPanels} onSelect={onSelect} error={error} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
+          <Hud panels={leftPanels} onSelect={onSelect} error={menuError} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
           <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} input={input} gyro={gyroUse.on} headTurning={tracking.headTurning} headTracking={tracking.headTracking} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
           {/* Options open: all but the panels dims, whatever the input, till it's closed (a click outside does too); after the Header Label, to cover it (threejs-ui) */}
           {state.menuOpen && <div className="menu-dim" aria-hidden="true" />}
@@ -1839,7 +1846,6 @@ export default function App() {
           {tracking.open && (
             <CameraPanel key={state.camera} tracker={tracking.tracker} settings={state} onSetting={actions.setCamera} onClose={() => tracking.setOpen(false)} />
           )}
-          {tracking.error && !tracking.open && <p className="toast">Camera: {tracking.error}</p>}
         </>
       )}
     </>

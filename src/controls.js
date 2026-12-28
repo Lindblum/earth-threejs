@@ -53,7 +53,7 @@ export const CONTROLS = {
       { keys: ['Q', '/', 'E'], action: 'Turn' },
       { keys: ['R', '/', 'F'], action: 'Scale up / down' },
       { keys: ['Enter', '/', 'Esc'], action: 'Options' },
-      { keys: ['C'], action: 'Camera Tracking' },
+      { keys: ['Alt', 'C'], action: 'Camera Tracking' },
       { keys: ['Alt', '2'], action: 'View Mode: Normal (2D)' },
       { keys: ['Alt', '3'], action: 'View Mode: 3D: SBS (Half)' },
       { keys: ['Alt', 'P'], action: 'Performance on / off' },

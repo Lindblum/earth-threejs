@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HeadWatch } from './headWatch.js';
 import { homePlace, loadHome } from './position.js';
 import { nameApp } from './store.js';
-import { EyeTracker, allowCameras, cameraError, listCameras } from './tracker.js';
+import { EyeTracker, allowCameras, cameraError, listCameras, turnedDown } from './tracker.js';
 
 /**
  * The camera tracking's state (threejs-ui CAMERA.md). `app`: what it keeps is under this name;
@@ -10,11 +10,11 @@ import { EyeTracker, allowCameras, cameraError, listCameras } from './tracker.js
  *   open, setOpen(bool)   the Camera Tracking panel
  *   tracker               the camera's (tracker.js): `latest`, its last frame, for HeadTracker's read()
  *   home                  { place, forward } for HeadTracker's setHome(), or null (none set)
- *   headTracking, headTurning   whether each is at work now (its setting on, a camera, not in XR)
+ *   headTracking, headTurning   whether each is at work now (its setting on, the camera running, not in XR)
  *   cameras, cameraError  the menu's `env` (cameraItems)
  *   allow()               the Camera dropdown's ALLOW_CAMERAS chosen
  *   guide()               what HeadGuide.jsx draws now
- *   error                 why the camera isn't working, or null
+ *   error                 why the camera isn't working, or null (null too if the user turned it down: that's an answer, not an error)
  */
 export function useCameraTracking({ app, settings, inXR = false, startOpen = false }) {
   const tracker = useMemo(() => {
@@ -27,8 +27,10 @@ export function useCameraTracking({ app, settings, inXR = false, startOpen = fal
   const [status, setStatus] = useState('off');
   const { camera } = settings;
   const usable = Boolean(camera) && !inXR;
-  const headTracking = usable && Boolean(settings.headTracking);
-  const headTurning = usable && Boolean(settings.headTurning);
+  const wanted = usable && Boolean(settings.headTracking || settings.headTurning);
+  const running = usable && status === 'on';
+  const headTracking = running && Boolean(settings.headTracking);
+  const headTurning = running && Boolean(settings.headTurning);
 
   // the cameras (their names come once one has been allowed)
   const list = useCallback(() => listCameras().then(setCameras).catch(() => {}), []);
@@ -38,22 +40,25 @@ export function useCameraTracking({ app, settings, inXR = false, startOpen = fal
     const off = tracker.subscribe((what) => {
       if (what !== 'status') return;
       setStatus(tracker.status);
-      if (tracker.status === 'on') list();
+      if (tracker.status === 'on' || tracker.status === 'error') list(); // (turned down, they're hidden again)
     });
     return () => {
       navigator.mediaDevices?.removeEventListener?.('devicechange', list);
       off();
     };
   }, [tracker, list]);
+  const use = useRef(null); // the camera to be on now, or null
   const allow = useCallback(() => {
     setProblem(null);
     allowCameras()
-      .catch((e) => setProblem(cameraError(e)))
+      .then(() => use.current && tracker.start(use.current)) // (turned down before, and wanted: now it can)
+      .catch((e) => !turnedDown(e) && setProblem(cameraError(e)))
       .then(list);
-  }, [list]);
+  }, [tracker, list]);
 
-  // the camera's on while the panel's open, or either feature is at work
-  const on = usable && (open || headTracking || headTurning);
+  // the camera's on while the panel's open, or either feature is wanted
+  const on = usable && (open || wanted);
+  use.current = on ? camera : null;
   useEffect(() => {
     if (on) tracker.start(camera);
     else tracker.stop();
@@ -77,5 +82,5 @@ export function useCameraTracking({ app, settings, inXR = false, startOpen = fal
     return watch.current && tracker.status === 'on' && w && h ? watch.current.update(tracker.latest, performance.now(), w, h) : null;
   }, [tracker]);
 
-  return { open, setOpen, tracker, home, headTracking, headTurning, cameras, cameraError: problem, allow, guide, error: on && status === 'error' ? tracker.error : null };
+  return { open, setOpen, tracker, home, headTracking, headTurning, cameras, cameraError: problem, allow, guide, error: on && status === 'error' && !tracker.turnedDown ? tracker.error : null };
 }

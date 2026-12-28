@@ -11,10 +11,16 @@
 
 import { FARTHEST, NEAREST } from './position.js';
 
-// the tracker's jitter (a few mm, more in depth) let through only past this much, so a still head
+// the tracker's jitter (a few mm, more in depth): a move smaller than this is mostly held back, a bigger
+// one mostly let through (no edge between, so a slow move doesn't stick and start), and a still head
 // holds the view still; twice as much where the app asks (aiming, where the least shake shows)
-const BACKLASH = { x: 0.5, y: 0.5, z: 1.2 }; // cm
-const GLIDE_S = 0.035; // the 30 Hz camera's steps glided over at the app's frame rate
+const SLACK = { x: 0.5, y: 0.5, z: 1.2 }; // cm
+// The webcam's readings (30 a second, 15 in dim light) come unevenly, and fewer than the frames drawn: they're
+// put back on the even beat they were taken at, and the view played through them a beat late, so it
+// moves on evenly between one and the next.
+const PERIOD = { first: 1 / 30, least: 1 / 120, most: 0.15 }; // s: the beat
+const LATE_S = 0.014; // later still, for a reading that's late
+const ROUND_S = 0.015; // the corners at each reading rounded off
 const REACH = 60; // cm: the most the head is taken to move across or up
 // Tracking Smoothing (0..0.95; 0: only the steadying above and the filters' own): a median of more
 // frames (single bad ones thrown out), the filters' cut-offs lowered, at rest and as speed loosens
@@ -27,7 +33,7 @@ const BETA = 0.06;
 const TURN_ACROSS = 23.4;
 const TURN_UP = 13.7;
 const MOST_TURN = (60 * Math.PI) / 180; // the most the face is taken to turn, across or up
-const TURN_BACKLASH = (0.25 * Math.PI) / 180; // (as BACKLASH, for the face's angle)
+const TURN_SLACK = (0.25 * Math.PI) / 180; // (as SLACK, for the face's angle)
 const FACING_S = 0.15; // the facing a new home takes, steadied over about this
 const STALE_MS = 400; // the face unseen this long: no turn
 
@@ -50,13 +56,40 @@ function offsetFrom(place, home) {
   return { x: -x, y, z: -z };
 }
 
-/** `shown` glided (`share` of the way, 0..1) after `target`, `held` being that less the backlash (`slack(k)`): a small shake moves nothing. */
-function follow(target, held, shown, slack, share) {
-  for (const k of Object.keys(target)) {
-    const b = slack(k);
-    if (target[k] - held[k] > b) held[k] = target[k] - b;
-    else if (held[k] - target[k] > b) held[k] = target[k] + b;
-    shown[k] += (held[k] - shown[k]) * share;
+/** A few values as the view shows them: played evenly through their readings, a little late. */
+class Glide {
+  constructor(keys) {
+    this.keys = keys;
+    this.reset();
+  }
+
+  reset() {
+    this.shown = Object.fromEntries(this.keys.map((k) => [k, 0]));
+    this.held = { ...this.shown }; // (the last reading, its jitter held back)
+    this.path = []; // the last few of those, [{ at (s, the beat's), ...values }]
+    this.clock = null; // the beat's time, by the frames drawn
+  }
+
+  /** `target`: the values of the reading taken `at` (s, on the beat); `slack(k)`: the jitter held back; `late`: how far behind to play (s); `round`: the rounding (s). */
+  step(target, at, slack, dt, late, round) {
+    this.clock = this.clock === null ? at : this.clock + dt;
+    if (at !== this.path.at(-1)?.at) {
+      const off = at - this.clock;
+      this.clock += Math.abs(off) > 0.1 ? off : off * 0.05;
+      if (!this.path.length) this.path.push({ at: at - PERIOD.first, ...this.held });
+      for (const k of this.keys) {
+        const d = target[k] - this.held[k];
+        this.held[k] += d * (d * d / (d * d + slack(k) ** 2)) ** 2;
+      }
+      this.path.push({ at, ...this.held });
+    }
+    const now = this.clock - late;
+    while (this.path.length > 2 && this.path[1].at <= now) this.path.shift();
+    const [a, b] = this.path;
+    const share = Math.min(1, Math.max(0, (now - a.at) / (b.at - a.at)));
+    const near = 1 - Math.exp(-dt / round);
+    for (const k of this.keys) this.shown[k] += (a[k] + (b[k] - a[k]) * share - this.shown[k]) * near;
+    return this.shown;
   }
 }
 
@@ -105,6 +138,8 @@ export class HeadTracker {
     this.saved = null;
     this.places = new Steady(true);
     this.turns = new Steady();
+    this.moveGlide = new Glide(['x', 'y', 'z']);
+    this.turnGlide = new Glide(['yaw', 'pitch']);
     this.setSmoothing(0, 0);
     this.reset();
   }
@@ -132,16 +167,16 @@ export class HeadTracker {
     this.turned = null; // Head Turning's { x, y }, steadied
     this.seenAt = -Infinity;
     this.lastTime = null;
+    this.period = PERIOD.first; // s between readings, as they've been coming
+    this.beat = null; // s: when the last was taken, evened out
     this.places.reset();
     this.centre();
   }
 
   centre() {
     this.turns.reset();
-    this.shown = { x: 0, y: 0, z: 0 };
-    this.held = { x: 0, y: 0, z: 0 }; // (the target past the backlash)
-    this.shownTurn = { yaw: 0, pitch: 0 };
-    this.heldTurn = { yaw: 0, pitch: 0 };
+    this.moveGlide.reset();
+    this.turnGlide.reset();
   }
 
   /** R3 / the right button: where the head is next becomes home. */
@@ -152,7 +187,8 @@ export class HeadTracker {
   /** Takes in the tracker's frame `latest` (or null), once each. */
   read(latest) {
     if (!latest?.face || latest.time === this.lastTime || !latest.place.every(Number.isFinite) || latest.place[2] > -5) return;
-    const t = latest.time / 1000;
+    const apart = (latest.time - (this.lastTime ?? -Infinity)) / 1000;
+    const t = this.onBeat(latest.time / 1000, apart);
     const forward = latest.rotation.slice(6); // (the head's z axis: the way it faces)
     this.place = this.places.filter(latest.place, t, this.placeSteadying);
     const k = this.facing ? 1 - Math.exp(-(latest.time - this.lastTime) / 1000 / FACING_S) : 1;
@@ -170,6 +206,17 @@ export class HeadTracker {
       const [sx, sy] = this.turns.filter([-x / z / Math.tan(TURN_ACROSS * DEG), y / Math.hypot(x, z) / Math.tan(TURN_UP * DEG)], t, this.turnSteadying);
       this.turned = { x: sx, y: sy };
     }
+  }
+
+  /** The time (s) of a reading come at `time`, `apart` from the last, on the even beat they were taken at. */
+  onBeat(time, apart) {
+    if (this.beat === null || apart > PERIOD.most) return (this.beat = time); // (the first, or the face was lost)
+    this.period += (Math.max(PERIOD.least, apart) - this.period) * 0.05;
+    const next = this.beat + this.period;
+    const off = time - next;
+    // (off by half a beat: a reading was missed, or the beat has changed)
+    this.beat = Math.abs(off) > this.period / 2 ? Math.max(time, this.beat + PERIOD.least) : next + off * 0.1;
+    return this.beat;
   }
 
   /** Head Turning: how far the face is turned from home's facing, { x (right), y (up) }, ±1 at the view's edges; or null with no face at `now` (performance.now()). */
@@ -192,11 +239,11 @@ export class HeadTracker {
       yaw: limit(-Math.atan(this.turned.x * Math.tan(TURN_ACROSS * DEG))),
       pitch: limit(Math.atan(this.turned.y * Math.tan(TURN_UP * DEG))),
     };
-    follow(target, this.heldTurn, this.shownTurn, () => TURN_BACKLASH * (steadier ? 2 : 1), 1 - Math.exp(-dt / GLIDE_S));
-    return { yaw: this.shownTurn.yaw * multiplier, pitch: this.shownTurn.pitch * multiplier };
+    const shown = this.turnGlide.step(target, this.beat, () => TURN_SLACK * (steadier ? 2 : 1), dt, this.period + LATE_S, ROUND_S);
+    return { yaw: shown.yaw * multiplier, pitch: shown.pitch * multiplier };
   }
 
-  /** The head from home, unsteadied by the backlash, for words: { x, y, z } (cm), or null. */
+  /** The head from home, its last jitter not held back, for words: { x, y, z } (cm), or null. */
   away() {
     return this.home && this.place ? offsetFrom(this.place, this.home) : null;
   }
@@ -210,8 +257,7 @@ export class HeadTracker {
     const d = -this.home.place[2];
     const near = Math.max(-0.7 * d, Math.min(0, NEAREST - d));
     const target = { x: clamp(o.x, -REACH, REACH), y: clamp(o.y, -REACH, REACH), z: clamp(o.z, near, Math.max(0, FARTHEST - d)) };
-    const a = 1 - Math.exp(-dt / (GLIDE_S + GLIDE_MORE_S * this.smoothing));
-    follow(target, this.held, this.shown, (k) => BACKLASH[k] * (steadier ? 2 : 1), a);
-    return { ...this.shown };
+    const round = ROUND_S + GLIDE_MORE_S * this.smoothing;
+    return { ...this.moveGlide.step(target, this.beat, (k) => SLACK[k] * (steadier ? 2 : 1), dt, this.period + LATE_S, round) };
   }
 }
