@@ -354,6 +354,7 @@ button:hover, button[data-twin~='hover'] { background: rgb(var(--ui-accent) / 0.
 .note { margin: 8px 0 0; color: var(--muted); font-size: calc(12px * var(--text-scale)); line-height: 1.45; }
 
 .note.error { color: var(--ui-warn); white-space: pre-line; } /* (one a line) */
+.hud[data-panel='performance'] .note { width: 0; min-width: 100%; } /* (wraps: a long one doesn't widen the panel) */
 /* the Camera Tracking panel (eye/camera.css): the rest dimmed, as with any menu */
 .cam-layer { background: rgba(0, 0, 0, 0.25); }
 
