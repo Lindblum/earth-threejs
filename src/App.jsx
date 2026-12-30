@@ -190,7 +190,7 @@ function loadMap() {
     nightLights: saved.nightLights === true,
     skyMap: SKY_MAPS[saved.skyMap] ? saved.skyMap : 'milkyWay',
     constellations: saved.constellations === true,
-    stars3d: saved.stars3d === true,
+    stars3d: saved.stars3d !== false, // (on unless turned off: without it zooming out stops in Space, at the Sun)
     galaxyModel: saved.galaxyModel !== false,
     redshift: snapToSlider(REDSHIFT, saved.redshift),
     galaxies: saved.galaxies !== false,
@@ -1051,7 +1051,7 @@ function HudPanel({ others = {}, panelRef, panels, onSelect, error, size, onResi
   return (
     <div className="hud-stack" ref={panelRef}>
       {panels.map((panel, i) => (
-        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={i === 0 ? error : null} size={i === 0 ? size : others[panel.id]?.size} onResize={i === 0 ? onResize : others[panel.id]?.onResize} stretch={stretch} />
+        <Panel key={panel.id} panel={panel} onSelect={onSelect} error={panel.id === 'performance' ? error : null} size={i === 0 ? size : others[panel.id]?.size} onResize={i === 0 ? onResize : others[panel.id]?.onResize} stretch={stretch} />
       ))}
     </div>
   );
@@ -1614,7 +1614,7 @@ export default function App() {
   useHeadView(tracking, state, !inXR);
 
   const cameraTrouble = tracking.open ? null : tracking.error || tracking.cameraError; // (its panel, open, says it itself)
-  // what's gone wrong, at the foot of Options (threejs-ui README, Errors): the app's own, then the camera's, one a line
+  // what's gone wrong, at the foot of the Performance panel (threejs-ui README, Errors): the app's own, then the camera's, one a line
   const menuError = [error, cameraTrouble && `Camera: ${cameraTrouble}`].filter(Boolean).join('\n') || null;
   const items = menuItems(menuState, { inXR, passthroughAvailable, views, phone, input, checking: !support.checked && !phone, gyro: { supported: gyroSupported(), name: gyro, status: gyroStatus }, gamepads, cameras: tracking.cameras, cameraError: tracking.cameraError, voice: Boolean(SpeechRecognizer) });
   const onSelect = (id) => {
