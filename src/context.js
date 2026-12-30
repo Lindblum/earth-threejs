@@ -25,6 +25,7 @@ const FIND_TURN = 0.7; // ...and one that isn't, zoomed in on, is turned to, so 
 const BY_THE_SUN = (3 * Math.PI) / 180;
 
 const _right = new THREE.Vector3(1, 0, 0);
+const _back = new THREE.Vector3(0, 0, 1);
 const _turn = new THREE.Quaternion();
 const _eye = new THREE.Vector3();
 const _at = new THREE.Vector3();
@@ -78,7 +79,7 @@ export function outToStars(pose, head) {
   const turn = pose.ecefTurn(new THREE.Quaternion()).multiply(sky.stars); // (the stars' frame into the world)
   eye.applyQuaternion(_turn.copy(sky.stars).invert()).divideScalar(LY);
   pose.settling = null;
-  pose.enterSky(turn.premultiply(_turn.setFromAxisAngle(_right, -pose.pitch)));
+  pose.enterSky(turn.premultiply(_turn.setFromAxisAngle(_right, -pose.pitch)).premultiply(_turn.setFromAxisAngle(_back, -pose.roll)));
   SKY.at.set(0, 0, 0);
   pose.head.copy(head);
   pose.goOut(eye.toArray());

@@ -24,18 +24,24 @@ export const VIEW_TOGGLE = 'view:toggle';
 /** The Header Label's scale: pressed, back to real size. */
 export const SCALE_RESET = 'scale:reset';
 
+const raised = (power) => String(power).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d]);
+
 /** The scale among the 3D stars, `ly` light years being drawn 3 m long: "1:4.7 × 10²⁰". */
 export function starScaleLabel(ly) {
   const n = (ly * 9.4607e15) / 3;
   const power = Math.floor(Math.log10(n));
-  return `1:${(Math.floor((n / 10 ** power) * 10) / 10).toFixed(1)} × 10${String(power).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[d])}`;
+  return `1:${(Math.floor((n / 10 ** power) * 10) / 10).toFixed(1)} × 10${raised(power)}`;
 }
 
-/** The world's scale as shown: "1:1" is real size, "1:1,000" a thousandth of it, "10:1" ten times. */
+/** The world's scale as shown: "1:1" is real size, "1:1,000" a thousandth of it, "10:1" ten times; from a billionth "1:4.7 × 10⁹". */
 export function scaleLabel(scale) {
   if (scale >= 1) return `${scale >= 9.95 ? Math.round(scale) : +scale.toFixed(1)}:1`;
   const n = 1 / scale;
-  for (const [big, name] of [[1e12, 'tn'], [1e9, 'bn']]) if (n >= big) return `1:${n / big < 9.95 ? (n / big).toFixed(1) : Math.round(n / big).toLocaleString('en-US')} ${name}`; // (among the planets)
+  if (n >= 9.95e8) {
+    // (among the planets)
+    const [by, power] = n.toExponential(1).split('e+');
+    return `1:${by} × 10${raised(power)}`;
+  }
   const digits = Math.max(0, Math.floor(Math.log10(n)) - 1);
   const rounded = Math.round(n / 10 ** digits) * 10 ** digits;
   return `1:${rounded.toLocaleString('en-US')}`;

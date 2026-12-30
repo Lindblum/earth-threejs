@@ -10,6 +10,7 @@ import { XRPanel } from './XRMenuPanel.jsx';
 import { Probes, headerPlaque, useControllers } from './Grab.jsx';
 import { SCREEN_STEREO_VIEWS, SOLID_BACKGROUND, VIEW_ICONS } from './menu.js';
 import { apeMode } from './apeMode.js';
+import { theVoid } from './theVoid.js';
 import { EARTH } from './bodies.js';
 import { getLastInput } from './controlsGuide.js';
 import { drawHeaderLabel, headerIcons } from './headerLabel.js';
@@ -25,7 +26,7 @@ import { MINIMAP_RADIUS, Minimap, minimapView } from './minimap.js';
 import { FLAT_MAX, WideRenderer, setFieldOfView, setFlat } from './wideView.js';
 
 const BASE = import.meta.env.BASE_URL;
-const SKY_URL = `${BASE}img/skybox.jpg`;
+const SKY_URL = `${BASE}img/space.jpg`;
 
 /** Renders `fallback` if a child throws, e.g. a texture that failed to download. */
 class AssetBoundary extends Component {
@@ -312,11 +313,11 @@ function XRHeaderLabel({ world, scale, onSelect, text, view }) {
   );
   useFrame((_, delta) => {
     if (!gl.xr.isPresenting) return;
-    const icons = [...headerIcons({ view, input: getLastInput() }), ...(apeMode.on && world === EARTH.name ? ['ape'] : [])]; // (Gyro Turning is windowed only)
+    const icons = [...headerIcons({ view, input: getLastInput() }), ...(apeMode.on && world === EARTH.name ? ['ape'] : []), ...(theVoid.open ? ['octopus'] : [])]; // (Gyro Turning is windowed only)
     const key = `${ui.id}|${icons.join()}|${world}|${scale.label}|${text}`;
     if (key !== plaque.text) {
       plaque.text = key;
-      plaque.parts = drawHeaderLabel(plaque.canvas, { icons, parts: [world, scale.label, text], mainPx: 38 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
+      plaque.parts = drawHeaderLabel(plaque.canvas, { icons, parts: [world, scale.label, ...(text ? [text] : [])], mainPx: 38 }, () => (plaque.text = null)); // (an icon loaded: drawn again)
       plaque.texture.needsUpdate = true;
     }
     const cam = gl.xr.getCamera();

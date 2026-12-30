@@ -87,6 +87,7 @@ import {
 } from './menu.js';
 import { isToggle, switchState, toggleProps } from './toggle.js';
 import { apeMode } from './apeMode.js';
+import { NOWHERE, inVoid, onVoid, theVoid } from './theVoid.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
 import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
@@ -916,6 +917,7 @@ function useMirroredLight(ref, active) {
  * Shift's held with the mouse and keyboard (Shift + right-drag: the other orbit mode). One in each eye in 3D: SBS (`sbs`).
  */
 function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, headTurning, headTracking, ape, sbs }) {
+  const octopus = useSyncExternalStore(onVoid, () => theVoid.open);
   // (drawn again as Shift goes down or up: shownOrbit reads it)
   const [, redraw] = useState(0);
   useEffect(() => {
@@ -932,7 +934,7 @@ function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, h
   const label = (
     <div className="header-label">
       <span className="header-icons">
-        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), input, gyro, headTurning, headTracking }), ...(ape ? ['ape'] : [])].map((name) => (
+        {[...headerIcons({ view: VIEW_ICONS[view], orbit: shownOrbit(orbit), input, gyro, headTurning, headTracking }), ...(ape ? ['ape'] : []), ...(octopus ? ['octopus'] : [])].map((name) => (
           <Icon key={name} name={name} />
         ))}
       </span>
@@ -943,7 +945,7 @@ function HeaderLabel({ world, scale, onSelect, text, view, orbit, input, gyro, h
           {scale.label}
         </button>
       </span>
-      <span className="header-text">{text}</span>
+      {text && <span className="header-text">{text}</span>}
     </div>
   );
   if (!sbs) return label;
@@ -1372,7 +1374,7 @@ export default function App() {
   };
   const saveHere = () => {
     const view = pose.toJSON();
-    const at = pose.out ? fromTheSun(pose.sunDistance) : pose.body === SKY ? formatRaDec(pose.beneath.lon, pose.beneath.lat) : pose.body.id === 'sun' ? formatSolar(pose.beneath.lat, pose.beneath.lon) : formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
+    const at = pose.out ? inVoid(pose.sunDistance) ? NOWHERE : fromTheSun(pose.sunDistance) : pose.body === SKY ? formatRaDec(pose.beneath.lon, pose.beneath.lat) : pose.body.id === 'sun' ? formatSolar(pose.beneath.lat, pose.beneath.lon) : formatLatLon(pose.beneath.lat, pose.beneath.lon, 2);
     // (named by the address's first parts, the house number left out; off the Earth, or with none, by where it is)
     const parts = pose.body.id === 'earth' && typeof address === 'string' ? address.split(',').map((p) => p.trim()).filter((p) => p && !/^\d/.test(p)) : [];
     const name = parts.length ? parts.slice(0, 2).join(', ') : pose.body.id !== 'earth' ? `${pose.body.name}, ${at}` : at;
@@ -1579,10 +1581,12 @@ export default function App() {
   // Location's well: where you are, how high, the address there, the imagery's date
   const nearer = where ? 1 / (where.clearance / where.scale) : 1; // (in Space: how many times nearer the stars than from its middle)
   const among = inSky ? where?.away : null; // (out among the 3D stars)
-  const coordinate = among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where?.body === 'sun' ? formatSolar(where.lat, where.lon) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 3) : '–'; // (also the Header Label)
+  const outside = Boolean(among) && inVoid(among.sun); // (theVoid.js)
+  const worldName = outside ? 'The Void' : worldHere.name;
+  const coordinate = outside ? NOWHERE : among ? fromTheSun(among.sun) : where && inSky ? formatRaDec(where.lon, where.lat, nearer > 20) : where?.body === 'sun' ? formatSolar(where.lat, where.lon) : where ? formatLatLon(where.lat, where.lon, where.scale < 1e-5 ? 2 : 3) : '–'; // (also the Header Label)
   const locationInfo = among ? [
-    ['Distance', fromTheSun(among.sun)],
-    ['Looking', formatRaDec(where.lon, where.lat)],
+    ['Distance', coordinate],
+    ['Looking', outside ? NOWHERE : formatRaDec(where.lon, where.lat)],
     ['Imagery', SKY_MAPS[state.skyMap].label],
   ] : inSky ? [
     ['Coordinate', coordinate],
@@ -1757,7 +1761,8 @@ export default function App() {
   const labels = useMemo(() => possibleLabels({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const sliderNames = useMemo(() => possibleSliderNames({ passthroughAvailable, views }), [passthroughAvailable, views]);
   const halves = useMemo(() => possibleHalves({ passthroughAvailable, views }), [passthroughAvailable, views]);
-  const scale = headerScale({ scale: state.scale, realScale: state.realScale, magnified: inSky ? magnification(nearer) : null, among: among ? starScaleLabel(among.round) : null });
+  const scale = headerScale({ scale: state.scale, realScale: state.realScale, magnified: inSky ? magnification(nearer) : null, among: outside ? NOWHERE : among ? starScaleLabel(among.round) : null });
+  const headerText = outside ? '' : coordinate; // (in the void one ??? stands for the scale and the distance both: no number)
   const panels = {
     options: optionsPanel({ open: state.menuOpen, status, items, labels, sliderNames, halves }),
     view: views.includes('hmd') ? viewPanel(inXR) : null,
@@ -1814,8 +1819,8 @@ export default function App() {
               globeOptions={globeOptions}
               onStatus={onStatus}
               onScale={actions.setScale}
-              header={coordinate}
-              world={worldHere.name}
+              header={headerText}
+              world={worldName}
               worldScale={scale}
               inSky={inSky}
             />
@@ -1845,7 +1850,7 @@ export default function App() {
       ) : (
         <>
           <Hud panels={leftPanels} onSelect={onSelect} error={menuError} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} resizable />
-          <HeaderLabel world={worldHere.name} scale={scale} onSelect={onSelect} text={coordinate} view={state.view} orbit={state.orbit === 'object'} input={input} gyro={gyroUse.on} headTurning={tracking.headTurning} headTracking={tracking.headTracking} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
+          <HeaderLabel world={worldName} scale={scale} onSelect={onSelect} text={headerText} view={state.view} orbit={state.orbit === 'object'} input={input} gyro={gyroUse.on} headTurning={tracking.headTurning} headTracking={tracking.headTracking} ape={apeMode.on && worldHere.id === 'earth'} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />
           {/* Options open: all but the panels dims, whatever the input, till it's closed (a click outside does too); after the Header Label, to cover it (threejs-ui) */}
           {state.menuOpen && <div className="menu-dim" aria-hidden="true" />}
           <HeadGuide guide={tracking.guide} sbs={SCREEN_STEREO_VIEWS.includes(state.view) ? (state.view === 'sbsFull' ? 'full' : 'half') : null} />

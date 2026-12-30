@@ -4,6 +4,7 @@ import { CROWDING_GLSL, shareFrom, takeTurns } from './crowding.js';
 import { SKY_LY } from './EarthPose.js';
 import { redshift, REDSHIFT_GLSL, redshiftCode } from './redshift.js';
 import { fromRaDec } from './sky.js';
+import { theVoid } from './theVoid.js';
 
 // Layers → Quasars, with Galaxies in Space: past the cosmic web (cosmicWeb.js), the quasars, galaxies whose central black holes blaze, out to
 // nearly 30 billion light years: 300,000 of them, a point each, from public/data/quasars.bin (made by scripts/make-quasars.py from Quaia, Gaia's and WISE's).
@@ -233,11 +234,11 @@ export class Quasars {
 
   /** Per frame, as GalaxyCloud's update; `taken`: the boxes of names to keep clear of. */
   update(shown, xr, from, eye, scale, sun, camera, height, dpr, named, taken) {
-    this.group.visible = shown && sun > LOAD_FROM;
+    this.group.visible = shown && sun > LOAD_FROM && theVoid.deep < 1;
     if (!this.group.visible) return;
     this.load();
     if (!this.points) return;
-    const strength = quasarStrength(sun);
+    const strength = quasarStrength(sun) * (1 - theVoid.deep);
     this.points.visible = this.axes.visible = strength > 0.005;
     this.points.geometry.setDrawRange(0, Math.round((xr ? XR_SHARE : 1) * this.count));
     for (const { material } of [this.points, this.axes]) {

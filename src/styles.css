@@ -75,6 +75,10 @@ canvas { display: block; touch-action: none; }
   padding-right: var(--ui-gap);
   border-right: 1px solid var(--border);
 }
+.header-scale:last-child { /* (nothing after it) */
+  padding-right: 0;
+  border-right: 0;
+}
 .header-scale button { /* (pressed: back to real size) */
   pointer-events: auto;
   align-self: stretch;

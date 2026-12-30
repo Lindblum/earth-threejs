@@ -52,6 +52,7 @@ export const CONTROLS = {
       { keys: ['Shift'], action: 'Held: move faster' },
       { keys: ['Q', '/', 'E'], action: 'Turn' },
       { keys: ['R', '/', 'F'], action: 'Scale up / down' },
+      { keys: ['PgUp', '/', 'PgDn'], action: 'Scale up / down' },
       { keys: ['Enter', '/', 'Esc'], action: 'Options' },
       { keys: ['Alt', 'C'], action: 'Camera Tracking' },
       { keys: ['Alt', '2'], action: 'View Mode: Normal (2D)' },
@@ -83,6 +84,8 @@ export const CONTROLS = {
     view: 'Orbit: User / Object',
     LT: 'Zoom out',
     RT: 'Zoom in',
+    LB: 'Roll left (with RB: level)',
+    RB: 'Roll right (with LB: level)',
     start: 'Options',
     dpad: `↑ / ↓: rise / sink
 In Options: step;

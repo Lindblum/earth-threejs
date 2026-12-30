@@ -6,6 +6,7 @@
 //     turns and tilts the view; L3 (pressed) goes faster until the stick's let go, as Shift does;
 //     LT / RT zoom out / in (the world's scale: pulled further, faster), as F / R do;
 //     A flies to the name, or world, in the middle of the view (lit blue: labelAim.js);
+//     LB / RB roll the view left / right; both together level it (near a world: in Space nothing's level);
 //     D-pad up / down rises and comes down (faster the higher you are; L3's boost too);
 //     R3 or Back / Share / Select (View on an Xbox pad) switches Controls → Orbit: User / Object (orbitMode).
 //     Controls → Gyro Turning: turning the pad itself turns and tilts the view too (gyro.js, gyroUse).
@@ -23,6 +24,8 @@ const REPEAT_EVERY = 0.11; // ...and then this often
 // standard mapping: https://w3c.github.io/gamepad/#remapping
 const A = 0;
 const B = 1;
+const LB = 4;
+const RB = 5;
 const LT = 6;
 const RT = 7;
 const SELECT = 8; // (Back, Share, View, −: the button left of the middle)
@@ -74,7 +77,7 @@ function activePad() {
 /**
  * Reads the pad for this frame (`dt` s): works the menu, and returns what moves you, or null
  * (no pad, or Options open): { move: { x (right), y (forward) }, turn: { x (right), y (up) },
- * boost (L3: faster, 0 or 1), zoom (-1 to 1: RT in, LT out), fly (A pressed: to what's named in the middle of the view), rise (1 up, -1 down, 0: the D-pad) }, sticks with their dead zones taken out.
+ * boost (L3: faster, 0 or 1), zoom (-1 to 1: RT in, LT out), fly (A pressed: to what's named in the middle of the view), rise (1 up, -1 down, 0: the D-pad), roll (1 right, -1 left: RB, LB), level (both) }, sticks with their dead zones taken out.
  */
 /**
  * The arrow keys whose D-pad direction the pad holds right now. A key mapper (JoyToKey, Steam Input's desktop layout)
@@ -175,6 +178,8 @@ export function readGamepad(dt) {
     fly: down(A),
     boost: sprint ? 1 : 0,
     zoom: (pad.buttons[RT]?.value ?? 0) - (pad.buttons[LT]?.value ?? 0),
+    roll: (pressed[RB] ? 1 : 0) - (pressed[LB] ? 1 : 0),
+    level: Boolean(pressed[LB] && pressed[RB]),
     rise: (pressed[UP] ? 1 : 0) - (pressed[DOWN] ? 1 : 0),
   };
 }

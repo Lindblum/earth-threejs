@@ -7,7 +7,7 @@ import * as THREE from 'three';
 // Frames: ECI is the equator and equinox's (x toward the vernal equinox, z
 // the celestial pole); ECEF the Earth's (x toward 0° longitude, z the North
 // Pole); galactic coordinates as the IAU's (x toward the galactic centre, z
-// the north galactic pole). The skybox (public/img/skybox.jpg) is a
+// the north galactic pole). The skybox (public/img/space.jpg) is a
 // galactic panorama: the galactic centre in the middle, longitude growing
 // to the left (as the sky seen from inside, north up; the image as found
 // had it mirrored, and was flipped), north at the top.

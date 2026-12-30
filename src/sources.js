@@ -313,7 +313,7 @@ const hips = (base, ext) => (order, pix) => `https://${base}/Norder${order}/Dir$
 const cds = (path, ext = 'jpg') => hips(`alasky.cds.unistra.fr/${path}`, ext);
 /**
  * Layers → Sky Map: the whole sky, as the stars behind everything. `milkyWay` (called Off, but in Space) is the skybox kept here
- * (public/img/skybox.jpg); the others are HiPS tiles (skyMap.js), live, no key: { label, about, url(order, pix),
+ * (public/img/space.jpg); the others are HiPS tiles (skyMap.js), live, no key: { label, about, url(order, pix),
  * maxOrder, tilePx (a tile's picture's side), galactic (its frame; else J2000's equator), level ([its darkest,
  * taken as black, its brightness times], linear), credit }.
  */

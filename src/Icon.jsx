@@ -286,6 +286,8 @@ ${vibrationBody}
 <path d="M3.5 3.5l17 17" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
 </svg>`;
 
+// (in the Header Label alone: see theVoid.js) an octopus: its head, two eyes, its arms curling out
+const octopus = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M7.5 13.25C6.4 11.9 5.75 10.5 5.75 8.9 5.75 5.5 8.5 2.75 12 2.75s6.25 2.75 6.25 6.15c0 1.6-.65 3-1.75 4.35M7.5 13.25c0 2.1-.85 3.25-2.5 3.25-1.35 0-2.25-.85-2.25-2.1M16.5 13.25c0 2.1.85 3.25 2.5 3.25 1.35 0 2.25-.85 2.25-2.1M10.4 14.25c0 4.4-.95 6.75-3 6.75-1.2 0-1.95-.75-1.95-1.85M13.6 14.25c0 4.4.95 6.75 3 6.75 1.2 0 1.95-.75 1.95-1.85" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9.75" cy="9.6" r="1.1" fill="currentColor"/><circle cx="14.25" cy="9.6" r="1.1" fill="currentColor"/></svg>`;
 // (in the Header Label alone: see apeMode.js) an ape's face: its ears, the brow over its eyes, its muzzle
 const ape = `<svg width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><path d="M5.75 9.5C5.75 5.75 8.25 3.25 12 3.25s6.25 2.5 6.25 6.25M5.75 9.5a2.4 2.4 0 1 0 .35 4.75M18.25 9.5a2.4 2.4 0 1 1-.35 4.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M12 9c-1-1.6-4.25-1.35-4.25 1.25 0 1.3.55 1.95.55 2.6-1.5 1-2.2 2.2-2.2 3.55 0 2.6 2.4 4.35 5.9 4.35s5.9-1.75 5.9-4.35c0-1.35-.7-2.55-2.2-3.55 0-.65.55-1.3.55-2.6C16.25 7.65 13 7.4 12 9Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M9 16.9c1.6 1.35 4.4 1.35 6 0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="10" cy="10.9" r="1" fill="currentColor"/><circle cx="14" cy="10.9" r="1" fill="currentColor"/></svg>`;
 
@@ -306,6 +308,7 @@ const ICONS = {
   inputPad: controls,
   inputXR,
   ape,
+  octopus,
   location: recolour(mapMarker),
   myLocation: recolour(locationArrow),
   bookmark: recolour(bookmark),

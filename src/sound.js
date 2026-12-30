@@ -29,6 +29,12 @@ function audio() {
   return ctx;
 }
 
+/** For sounds made elsewhere (theVoid.js): { ctx, out }, or null while there's no sound to be made. */
+export function soundOut() {
+  const c = audio();
+  return c?.state === 'running' ? { ctx: c, out } : null;
+}
+
 /** Accessibility → Volume: 0 (off) to 1. */
 export function setVolume(v) {
   volume = Math.max(0, Math.min(1, v || 0));

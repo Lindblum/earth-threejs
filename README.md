@@ -27,7 +27,7 @@ npm run preview    # the build, on http://localhost:5277
 | Precipitation | NOAA GFS, as the wind: its rate at the hour (PRATE), whether it's snow (CSNOW), and its ground (HGT) |
 | Auroras | NOAA SWPC's [OVATION](https://www.swpc.noaa.gov/products/aurora-30-minute-forecast) forecast, live, no key: the chance of seeing them at each degree, for the next hour or so, made from the solar wind measured upstream; asked again every 5 minutes |
 | Country Borders | [Natural Earth](https://www.naturalearthdata.com) 1:10m countries (the [world-atlas](https://github.com/topojson/world-atlas) TopoJSON): the arcs two countries share |
-| Stars | `public/img/skybox.jpg`: [ESO/S. Brunier's Milky Way panorama](https://www.eso.org/public/images/eso0932a/) (CC BY 4.0), recoloured |
+| Stars | `public/img/space.jpg`: [ESO/S. Brunier's Milky Way panorama](https://www.eso.org/public/images/eso0932a/) (CC BY 4.0), recoloured |
 | Sky Map | [HiPS](https://aladin.cds.unistra.fr/hips/) tiles, live, no key: DSS2, 2MASS, AllWISE, H-alpha, Planck (dust, and the cosmic microwave background) and Fermi from CDS Strasbourg, Gaia DR4 from ESA |
 | Milky Way Model | Worked out in `src/galaxyModel.js`: the arms from [Reid et al. (2019)](https://arxiv.org/abs/1910.03357), the disc and bar from [Bland-Hawthorn & Gerhard (2016)](https://arxiv.org/abs/1602.07702); past where the arms were measured, a guess |
 | Galaxies | The [Local Volume Database](https://github.com/apace7/local_volume_database) v1.1.3 (A. Pace, CC0), as `public/data/galaxies-near.json` (`scripts/make-near-galaxies.py`): 807 confirmed galaxies with measured distances. Andromeda, Triangulum and the Magellanic Clouds are glows shaped after their measured size and tilt (`src/galaxyCloud.js`) |
@@ -74,12 +74,13 @@ Credits for what's on show are at the bottom right (in XR, under the Options tit
 
 | | Desktop | Gamepad | XR |
 | --- | --- | --- | --- |
-| Scale | Wheel; R / F (at Scale 1:1: toward / away from the ground in the middle of the view) | RT / LT: in / out (pulled further, faster), as R / F | Both grips: hands apart or together (not at Scale 1:1) |
+| Scale | Wheel; R / F or Page Up / Page Down (at Scale 1:1: toward / away from the ground in the middle of the view) | RT / LT: in / out (pulled further, faster), as R / F | Both grips: hands apart or together (not at Scale 1:1) |
 | Move | Drag; WASD / arrows (level; far from the world, the way you look, the view held still, as the left stick); Shift: faster | Left stick: fly the way you look (up and down too); L3: faster (till the stick's let go) | Left stick, the way the controller points; faster when higher up, and with a trigger |
 | Fly to a name (a place, a world, a star…; lit blue while pointed at) | Click or tap it | A, with it in the middle of the view | Trigger, pointing at it |
 | Up / down | R / F | Left stick, looking up or down | Right stick up / down |
 | Turn | Right-drag: swing round the point under the mouse; middle-drag: look round on the spot; Q / E | Right stick left / right | Right stick left / right; or both grips |
 | Tilt | Right-drag up / down (lower toward the horizon / higher over the point, still looking at it); middle-drag up / down | Right stick up / down | Your head |
+| Roll | In Space: Q / E | LB / RB (L1 / R1): left / right; both together: level again (near a world) | Your head |
 | Real size | The scale in the Header Label, top middle (stands you on the ground), or Display → Scale: 1:1 (keeps it real size, the view as it was) | — | The same |
 | Menus | `Enter` / `Esc` toggles Options. `Alt+2` sets View Mode to Normal, `Alt+3` to 3D: SBS (Half); `Alt+L` turns Location Markers on and off, `Alt+M` the Minimap, `Alt+T` Tile Status, `Alt+P` Performance; `Alt+C` opens Camera Tracking (a camera chosen). With the mouse over a panel, WASD / arrows step and set sliders, `Enter` / `Space` press, `Backspace` goes back | Start toggles Options. While it's open, the D-pad or either stick steps through it (← / → set sliders), A (Cross) presses, B (Circle) goes back a level, and at the top closes it | Options docks on the left controller. While you point at a panel, that controller's stick scrolls it and the other stick steps through it; A / X press. B / Y, on either controller, closes the open menu a level at a time, wherever you point. Grip a panel to move it; tap twice to dock or undock it |
 

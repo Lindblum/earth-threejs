@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VOID_LY, pushEdge, theVoid } from './theVoid.js';
 import { surfaceNormal } from './geo.js';
 import { EARTH, SKY, reachOf, turnFromEcef } from './bodies.js';
 
@@ -62,6 +63,7 @@ const AROUND = 0.35; // world m: the ground this far round the head counts too (
 const AROUND_POINTS = 12; // (on two rings: half of them at half the way out)
 
 const _x = new THREE.Vector3(1, 0, 0);
+const _z = new THREE.Vector3(0, 0, 1);
 const _y = new THREE.Vector3(0, 1, 0);
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -130,6 +132,7 @@ export class EarthPose {
     this.nearby = null; // the nearest world but the one you're at: { body, distance (m) } (context.js)
     this.settling = null; // just handed over to another world, not level yet (see settle)
     this.skyNearest = 0.001; // ...and how near its wall you can go (by how fine the Sky Map is)
+    this.roll = 0; // the window's roll near a world (rad, over 0: to the left), about the way you look; in Space it's the stars that are turned
     this.skyRoll = 0; // ...the way up the view is there, clockwise of north (rad)
     this.setLocation(0, 0);
   }
@@ -561,6 +564,16 @@ export class EarthPose {
     return this.out ? this.eye.distanceTo(this.focus) * SKY_LY : 0;
   }
 
+  /** How far out you can go (its radii). */
+  get edge() {
+    return (theVoid.open && this.reach === REACH_LY.quasars ? VOID_LY : this.reach) / SKY_LY;
+  }
+
+  /** Stopped at the edge of it all, going out: true if it gives (theVoid.js). */
+  pushOut() {
+    return this.reach === REACH_LY.quasars && this.eye.length() > (0.8 * this.reach) / SKY_LY && !theVoid.open && pushEdge();
+  }
+
   /** Back in the Sky's middle, at the Sun. */
   comeBack() {
     this.away = false;
@@ -572,7 +585,7 @@ export class EarthPose {
   /** Out among the 3D stars at `eye` (light years from the Sun), going round `focus` (light years; the Sun). */
   goOut(eye, focus = null) {
     this.away = true;
-    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, REACH_LY.quasars / SKY_LY);
+    this.eye.set(...eye).divideScalar(SKY_LY).clampLength(0, VOID_LY / SKY_LY);
     if (focus) this.focus.set(...focus).divideScalar(SKY_LY);
     else this.focus.set(0, 0, 0);
     this.update();
@@ -586,7 +599,7 @@ export class EarthPose {
     this.away = false;
     this.eye.set(0, 0, 0);
     this.focus.set(0, 0, 0);
-    this.pitch = 0;
+    this.pitch = this.roll = 0;
     this.update();
   }
 
@@ -615,8 +628,10 @@ export class EarthPose {
     if (this.galaxy && !this.out && this.eye.lengthSq() < 1e-12) this.away = true; // (from the Sun: off among the 3D stars)
     if (this.out) {
       const far = Math.max(this.eye.distanceTo(this.focus), NEAREST_LY / SKY_LY);
-      const most = Math.max(this.reach / SKY_LY, this.eye.length()); // (no further, if you're past it already)
-      this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), far / OUT_CLEARANCE).clampLength(0, most);
+      const most = Math.max(this.edge, this.eye.length()); // (no further, if you're past it already)
+      this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), far / OUT_CLEARANCE);
+      if (this.eye.length() > most * (1 + 1e-9)) this.pushOut();
+      this.eye.clampLength(0, most);
       return void this.update();
     }
     this.eye.addScaledVector(_n.copy(delta).applyQuaternion(_q.copy(this.q).invert()), 1 / SKY_SIZE).clampLength(0, 1 - this.skyNearest);
@@ -669,7 +684,9 @@ export class EarthPose {
     const ahead = _v.copy(this.focus).sub(this.eye).dot(line);
     const at = _n.copy(this.eye).addScaledVector(line, ahead > 0.2 * from ? ahead : from);
     const sun = this.eye.length();
-    if (factor > 1 && sun > 0 && -this.eye.dot(line) / sun > SUN_TAKEN) at.set(0, 0, 0);
+    // (out past the last of it all, in is always back toward it, whichever way you look, till you're well inside: theVoid.js)
+    const beyond = theVoid.open || sun > (1.001 * REACH_LY.quasars) / SKY_LY;
+    if (factor > 1 && sun > 0 && (beyond || -this.eye.dot(line) / sun > SUN_TAKEN)) at.set(0, 0, 0);
     else if (factor > 1 && at.distanceTo(this.focus) < 0.03 * from) at.copy(this.focus); // (what you were going round)
     else if (factor > 1) {
       const big = this.landmarks.find((g) => {
@@ -680,7 +697,7 @@ export class EarthPose {
       if (big) at.copy(big);
     }
     const to = this.eye.clone().sub(at).divideScalar(factor).add(at);
-    if (to.length() > Math.max(this.reach / SKY_LY, sun)) return 1; // (`sun`: how far you are from it now)
+    if (to.length() > Math.max(this.edge, sun) && !(factor < 1 && this.pushOut())) return 1; // (`sun`: how far you are from it now)
     if (factor > 1) {
       this.focus.copy(at);
       const sunward = at.lengthSq() === 0;
@@ -694,11 +711,11 @@ export class EarthPose {
     return factor;
   }
 
-  /** The window's tilt taken into the turn of the stars (there's no level there for it to be from): the view's the same. */
+  /** The window's tilt (and roll) taken into the turn of the stars (there's no level there for it to be from): the view's the same. */
   foldPitch() {
-    if (!this.pitch) return;
-    this.q.premultiply(_q.setFromAxisAngle(_x, -this.pitch)).normalize();
-    this.pitch = 0;
+    if (!this.pitch && !this.roll) return;
+    this.q.premultiply(_q.setFromAxisAngle(_x, -this.pitch)).premultiply(_q.setFromAxisAngle(_z, -this.roll)).normalize();
+    this.pitch = this.roll = 0;
     this.update();
   }
 
