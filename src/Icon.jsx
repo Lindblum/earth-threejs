@@ -375,7 +375,6 @@ const ICONS = {
   // (smaller, as grid-game-threejs's: about 65% of its box, not the 81% Lineicons' fills; threejs-ui)
   gear: recolour(gear),
   skybox: recolour(globe),
-  skyMapOff: struck(recolour(globe)),
   passthrough: recolour(picture),
   soundOn: recolour(volume),
   soundOff: recolour(volumeMute),

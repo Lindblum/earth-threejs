@@ -312,13 +312,13 @@ export const worldMap = (id, chosen) => WORLD_MAPS[id]?.[chosen?.[id]] ?? WORLD_
 const hips = (base, ext) => (order, pix) => `https://${base}/Norder${order}/Dir${Math.floor(pix / 10000) * 10000}/Npix${pix}.${ext}`;
 const cds = (path, ext = 'jpg') => hips(`alasky.cds.unistra.fr/${path}`, ext);
 /**
- * Layers → Sky Map: the whole sky, as the stars behind everything. `milkyWay` (called Off, but in Space) is the skybox kept here
+ * Layers → Sky Map: the whole sky, as the stars behind everything. `milkyWay` (ESO Panorama) is the skybox kept here
  * (public/img/space.jpg); the others are HiPS tiles (skyMap.js), live, no key: { label, about, url(order, pix),
  * maxOrder, tilePx (a tile's picture's side), galactic (its frame; else J2000's equator), level ([its darkest,
  * taken as black, its brightness times], linear), credit }.
  */
 export const SKY_MAPS = {
-  milkyWay: { label: 'Milky Way', about: "ESO's panorama of the Milky Way by Serge Brunier, tinted blue (kept with the app)", credit: 'Sky: ESO/S. Brunier (CC BY 4.0), recoloured' },
+  milkyWay: { label: 'ESO Panorama', about: "ESO's panorama of the Milky Way by Serge Brunier (kept with the app)", credit: 'Sky: ESO/S. Brunier (CC BY 4.0)' },
   dss: { label: 'DSS2 Colour', about: 'photographs from the Palomar and Siding Spring telescopes: visible light', url: cds('DSS/DSSColor'), maxOrder: 9, tilePx: 512, credit: 'Sky: Digitized Sky Survey, STScI/NASA, coloured by CDS' },
   gaia: { label: 'Gaia Stars', about: "ESA's Gaia: the light of the stars it measured, in their colours", url: hips('skies.esac.esa.int/Gaia/dr4/RGB', 'png'), maxOrder: 8, tilePx: 512, galactic: true, credit: 'Sky: ESA/Gaia/DPAC, S. Moreira, A. Moitinho (CC BY-SA 3.0 IGO)' },
   twoMass: { label: '2MASS Near Infrared', about: 'near infrared light, which comes through much of the dust', url: cds('2MASS/Color'), maxOrder: 9, tilePx: 512, credit: 'Sky: 2MASS, University of Massachusetts & IPAC/Caltech, via CDS' },
@@ -329,7 +329,7 @@ export const SKY_MAPS = {
   fermi: { label: 'Fermi Gamma Rays', about: "NASA's Fermi: gamma rays, from pulsars and distant galaxies' black holes", url: cds('Fermi/Color'), maxOrder: 3, tilePx: 512, credit: 'Sky: NASA/Fermi, SkyView/HEASARC, via CDS' },
 };
 
-/** Is sky map `id` one of the surveys? (Not the skybox's own: Layers → Sky Map: Off, where Display → Background says what's behind.) */
+/** Is sky map `id` one of the surveys? (Not the skybox's own: Layers → Sky Map: ESO Panorama, where Display → Background says what's behind.) */
 export const skyMapOn = (id) => Boolean(SKY_MAPS[id]?.url);
 
 /** Layers → Buildings: OpenStreetMap's buildings, from OpenFreeMap's vector tiles (OpenMapTiles' schema; no key). Its TileJSON names the current build's tiles. */

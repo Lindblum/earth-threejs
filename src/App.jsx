@@ -90,7 +90,7 @@ import { apeMode } from './apeMode.js';
 import { NOWHERE, inVoid, onVoid, theVoid } from './theVoid.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
-import { Flight, flightOver, flightTo, flightToSun, heightFor, skyFlight } from './flight.js';
+import { Flight, flightOver, flightTo, heightFor, skyFlight } from './flight.js';
 import { LIGHTINGS, setLighting } from './lighting.js';
 import { setRedshift } from './redshift.js';
 import { setTemperatureSaturation } from './temperature.js';
@@ -1719,7 +1719,7 @@ export default function App() {
   };
   const choose = (id, value) => {
     if (id === 'search') flyToFound(search.results[value]);
-    else if (id === 'world') value === 'sunStar' ? (pose.flight = flightToSun(pose, inXR)) : goToWorld(BODIES[value]);
+    else if (id === 'world') goToWorld(BODIES[value]);
     else if (id === 'savedLocations') flyToSaved(saved[value]);
     else if (id === 'imagery') actions.setMap({ imagery: value });
     else if (id === 'worldImagery') actions.setMap({ worldImagery: { ...state.worldImagery, [worldHere.id]: value } });

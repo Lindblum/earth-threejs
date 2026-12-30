@@ -538,7 +538,7 @@ function settingsById(state, env) {
       id: 'world',
       label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
       icon: 'world',
-      dropdown: dropdown(state, 'world', [...[...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : 'world' })), ...(state.body === 'sky' ? [{ value: 'sunStar', label: 'Sun as a Star', icon: 'stars3dOn', title: "The Sun, in the sky's middle, as a star among the Milky Way Stars" }] : [])], state.body ?? 'earth'),
+      dropdown: dropdown(state, 'world', [...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : 'world' })), state.body ?? 'earth'),
       title: 'Fly to another world, over the side of it facing you: the Sun, as it is now, the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or Space, to go in among the stars, and the Sun in its middle. A click on a world in the sky flies there too, or on a constellation’s name, to it',
     },
     {
@@ -632,16 +632,16 @@ function settingsById(state, env) {
     },
     {
       id: 'skyMap',
-      // (in Space, the Milky Way's one of its maps; elsewhere it's Off: what Display → Background says)
-      label: state.body === 'sky' ? `Imagery: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).label}` : `Sky Map: ${skyMapOn(state.skyMap) ? SKY_MAPS[state.skyMap].label : 'Off'}`,
-      icon: state.body === 'sky' || skyMapOn(state.skyMap) ? 'skybox' : 'skyMapOff',
+      // (ESO Panorama is the Skybox's picture: but in Space, there only as Display → Background says)
+      label: `${state.body === 'sky' ? 'Imagery' : 'Sky Map'}: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).label}`,
+      icon: 'skybox',
       dropdown: dropdown(
         state,
         'skyMap',
-        Object.entries(SKY_MAPS).map(([value, m]) => (skyMapOn(value) || state.body === 'sky' ? { value, label: m.label, icon: 'skybox', title: m.about } : { value, label: 'Off', icon: 'skyMapOff', title: 'As Display → Background says' })),
+        Object.entries(SKY_MAPS).map(([value, m]) => ({ value, label: m.label, icon: 'skybox', title: skyMapOn(value) || state.body === 'sky' ? m.about : `${m.about}, while Display → Background is Skybox` })),
         state.skyMap ?? 'milkyWay',
       ),
-      title: state.body === 'sky' || skyMapOn(state.skyMap) ? `The stars behind everything: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).about}` : 'A survey of the whole sky, in place of the Skybox or Solid background. Off: as Display → Background says',
+      title: state.body === 'sky' || skyMapOn(state.skyMap) ? `The stars behind everything: ${(SKY_MAPS[state.skyMap] ?? SKY_MAPS.milkyWay).about}` : `The stars behind everything: ${SKY_MAPS.milkyWay.about}, while Display → Background is Skybox. The others show in place of any but Passthrough`,
     },
     {
       id: 'stars3d',
@@ -872,7 +872,6 @@ function labelSets(env) {
   labels.add('Saved Locations: 100');
   for (const w of [...WORLDS, SKY]) labels.add(`World: ${w.name}`);
   for (const maps of Object.values(WORLD_MAPS)) for (const m of Object.values(maps)) labels.add(`Imagery: ${m.label}`);
-  labels.add('World: Sun as a Star');
   for (const m of Object.values(SOLAR_MOTIONS)) labels.add(`Time-Lapse: ${m.label}`);
   for (const m of Object.values(SKY_MAPS)) labels.add(`Sky Map: ${m.label}`); // (in Space, "Imagery: …": shorter)
   labels.add('Forget Location');

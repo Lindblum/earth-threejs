@@ -755,9 +755,6 @@ export function skyFlight(pose, to, xr) {
   return to ? new Then(back, (p) => new SkyFlight(p, to, xr)) : back;
 }
 
-/** Flies to the Sun, in the Sky's middle: near enough to see it as a star among the others (the 3D ones). */
-export const flightToSun = (pose, xr) => skyFlight(pose, { star: new THREE.Vector3() }, xr);
-
 /** From the Sky to world `target`, over (`lat`, `lon`) (rad; null: facing you): first back to the Sky's middle, then a BodyFlight from far off. */
 class SkyLeave {
   constructor(pose, target, lat, lon, xr, startPitch, view) {
