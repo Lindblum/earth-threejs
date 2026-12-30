@@ -20,13 +20,17 @@ const LOST_MS = 300; // (a frame or two without a face isn't out of sight)
 
 const percent = (v) => `${Math.round(v * 100)}%`;
 
-/** "Name: Value", as the menu's fields read. */
+/** "Name: Value", as the menu's fields read. `data-switch`: an On / Off, for an app whose styles draw those as switches. */
 function FieldLabel({ text }) {
   const [name, value] = text.split(': ');
   return (
     <span className="label">
       <span className="name">{value ? `${name}:` : name}</span>
-      {value && <span className="value">{value}</span>}
+      {value && (
+        <span className="value" data-switch={value === 'On' || value === 'Off' ? value : undefined}>
+          {value}
+        </span>
+      )}
     </span>
   );
 }

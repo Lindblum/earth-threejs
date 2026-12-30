@@ -346,7 +346,7 @@ export function menuItems(state, env) {
           group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'temperatureSaturation', 'auroras', ...(MAGNETIC.offered ? ['magneticField'] : []), 'lighting', 'nightLights', 'constellations', 'minimap', 'tileStatus', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
-    group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'fov', 'vsync', 'xrResolution', 'scaleMode']),
+    group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'vsync', 'xrResolution', 'fov', 'scaleMode']),
     group('accessibility', 'Accessibility', 'accessibility', ['volume', 'vibration', 'textSize', 'controllerGuide']),
     {
       // (read-only; its text can be selected, to copy the version)

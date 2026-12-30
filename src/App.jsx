@@ -85,6 +85,7 @@ import {
   headerScale,
   starScaleLabel,
 } from './menu.js';
+import { isToggle, switchState, toggleProps } from './toggle.js';
 import { apeMode } from './apeMode.js';
 import { headerIcons, shownOrbit } from './headerLabel.js';
 import { GEOCODE_CREDIT, addressAt, addressZoom, searchPlaces } from './geocode.js';
@@ -564,13 +565,17 @@ const getDomOverlay = () => store.getState().session?.domOverlayState != null;
 
 const describe = (e) => `${e?.name ?? 'Error'}${e?.message ? ` - ${e.message}` : ''}`;
 
-/** "Name: Value": the name on the left, the value against the right edge. */
-function Label({ text }) {
+/** "Name: Value": the name on the left, the value against the right edge; `toggle`: an On or Off as a switch (toggle.js). */
+function Label({ text, toggle }) {
   const { name, value } = splitLabel(text);
   return (
     <span className="label">
       <span className="name">{value ? `${name}:` : name}</span>
-      {value && <span className="value">{value}</span>}
+      {value && (
+        <span className="value" data-switch={toggle ? switchState(value) : undefined}>
+          {value}
+        </span>
+      )}
     </span>
   );
 }
@@ -586,13 +591,13 @@ function MenuButtons({ items, labels, sliderNames = [], halves = [], onSelect })
           sliderNames.includes(splitLabel(label).name) ? (
             <div key={label} className="menu-btn menu-slider">
               <Icon name="layers" />
-              <Label text={label} />
+              <Label text={label} toggle />
               <input type="range" tabIndex={-1} />
             </div>
           ) : (
             <div key={label} className="menu-btn">
               <Icon name="layers" />
-              <Label text={label} />
+              <Label text={label} toggle />
               <Icon name="dropdown" />
             </div>
           ),
@@ -603,7 +608,7 @@ function MenuButtons({ items, labels, sliderNames = [], halves = [], onSelect })
             {[0, 1].map((i) => (
               <div key={i} className="menu-btn">
                 <Icon name="layers" />
-                <Label text={label} />
+                <Label text={label} toggle />
               </div>
             ))}
           </div>
@@ -746,10 +751,11 @@ function MenuList({ items, onSelect }) {
           disabled={item.disabled}
           title={item.title}
           aria-expanded={item.group || item.dropdown ? open : undefined}
+          {...toggleProps(item)}
           onClick={() => onSelect(item.id)}
         >
           <Icon name={item.icon} />
-          <Label text={item.label} />
+          <Label text={item.label} toggle={isToggle(item)} />
           {(item.group || item.dropdown) && <Icon name={open ? 'dropdownOpen' : 'dropdown'} />}
           {item.more && <Icon name="more" />}
         </button>
