@@ -93,6 +93,9 @@ export function viewPanel(inXR) {
   return { id: 'view', toggle: { id: VIEW_TOGGLE, icon: inXR ? 'monitor' : 'vr', label }, title: label, open: false, items: [] };
 }
 
+/** The time-lapse playing at the Sun: a map with no archive plays its last day for the last 30. */
+const solarMotion = ({ solarMotion: id = 'off', worldImagery }) => (SOLAR_MOTIONS[id].days && !worldMap('sun', worldImagery).archive ? 'day' : id);
+
 /** Options → Background, in list order (passthrough last). */
 export const BACKGROUNDS = ['solid', 'skybox', 'passthrough'];
 const BACKGROUND_LABELS = { solid: 'Solid', skybox: 'Skybox', passthrough: 'Passthrough (XR Only)' };
@@ -652,10 +655,10 @@ function settingsById(state, env) {
     // --- the Sun's (solar.js) ---
     {
       id: 'solarMotion',
-      label: `Time-Lapse: ${SOLAR_MOTIONS[state.solarMotion ?? 'off'].label}`,
+      label: `Time-Lapse: ${SOLAR_MOTIONS[solarMotion(state)].label}`,
       icon: 'timeLapse',
-      dropdown: dropdown(state, 'solarMotion', Object.entries(SOLAR_MOTIONS).map(([value, m]) => ({ value, label: m.label, icon: 'timeLapse' })), state.solarMotion ?? 'off'),
-      title: "The Sun's pictures of the last hours played over and over, so its plasma's seen to move: loops, prominences, flares (about 10 to 40 MB)",
+      dropdown: dropdown(state, 'solarMotion', Object.entries(SOLAR_MOTIONS).map(([value, m]) => ({ value, label: m.label, icon: 'timeLapse', ...(m.days && !worldMap('sun', state.worldImagery).archive && { disabled: true, title: 'Only the past day of Sunspots pictures is kept where a page may read it' }) })), solarMotion(state)),
+      title: "The Sun's pictures of the last hours played over and over, so its plasma's seen to move: loops, prominences, flares (about 10 to 40 MB). Last 30 Days plays what's loaded so far, finer the longer you watch (up to about 400 MB)",
     },
     {
       id: 'solarFeatures',

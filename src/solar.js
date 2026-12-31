@@ -13,8 +13,19 @@ const DEG = Math.PI / 180;
 export const SUN_RADIUS = 695.7e6; // m
 const ARCSEC = DEG / 3600;
 
-const suvi = (band) => ({ feed: `suvi-primary-${band}`, px: 1280, focal: 1 / (2.5 * ARCSEC), height: 1.015, corona: true, credit: 'The Sun: NOAA GOES SUVI, via NOAA SWPC' });
-/** The Sun's maps (sources.js WORLD_TILES.sun): `feed`, its pictures' list; `px` across; `focal`, px a radian (the visible one's measured from its disc); `height`, where it's seen, in Sun's radii (the corona's over the surface: measured from how its features turn); `corona`: it shows what's round the Sun; `tint`, `gain`: a grey one coloured, and brightened; `even`: see measure. */
+// The older pictures' colours (sunWorker.js): [lo, hi, colours], log10 of the light at the ramp's ends, and its colours from one to the
+// other: read off NOAA's own finished pictures, against the exposures they were made from.
+const RAMPS = {
+  304: [-1.23, 2.11, '2200002c00003700004100004c00005800006300006e00007900008500008f00009b0000a50000b00300bc1200c62000d33100df4000ea4f00f45c00ff6900ff7700ff8400ff931fffa03affaf5affbc75ffcc95ffdbb4ffe8cffff5ebffffff'],
+  171: [-1.55, 1.74, '0000000a07001710002218002e20003928004631005239005f42006b4a00765200835b008f63009b6b00a67300b27b00bd8300c98b00d49300e29c00eda400f9ac00ffb400ffbd00ffc51bffcd3affd55affde7dffe69cffeebcfff7dbfffffaffffffffffff'],
+  195: [-0.85, 1.45, '000000320a00491501581f03672a0674350b7f40108a4b1693551c9b5f23a46a2cac7535b37f3fbb8a4ac29557c99f63d0aa71d6b47fdcbf8fe2c99ee7d3aeeddec1f3e8d3f8f3e7'],
+  284: [-1.52, 1.69, '000216000e3b02184e04225d072c690b367510407f154a891c5593235f9b2b69a33474ab3e7eb34888ba5493c1619ec86da7ce7ab1d489bbda98c5e0a9d0e6badaebcbe4f1e0eff6f3f9fbffffffffffffffffffffffffffffffffffffffffff'],
+  131: [-2.10, 0.21, '000000000202001111001f1f002c2c003838004444004f4f005c5c006868007575008080008d8d00999900a6a605b2b216bfbf25caca36d7d745e3e356f0f066fcfc78ffff'],
+  '094': [-1.57, 1.84, '000000001a0600280e023317043d200646290a4f330e583d1360471967501f6f5a2777642e7e6d3685763f8d7f4794884f9c9257a49b5faba467b2ad6fbab677c2c07fc9c987d0d28fd8dc97e0e59fe7eea7eef7aff6ffb7feffbfffff'],
+};
+const ARCHIVE = { 304: 'He303', 171: 'Fe171', 195: 'Fe195', 284: 'Fe284', 131: 'Fe131', '094': 'Fe093' }; // (their names in it)
+const suvi = (band) => ({ archive: { band: ARCHIVE[band], ramp: RAMPS[band] }, feed: `suvi-primary-${band}`, px: 1280, focal: 1 / (2.5 * ARCSEC), height: 1.015, corona: true, credit: 'The Sun: NOAA GOES SUVI, via NOAA SWPC; its last 30 days, NOAA Open Data' });
+/** The Sun's maps (sources.js WORLD_TILES.sun): `feed`, its pictures' list; `px` across; `focal`, px a radian (the visible one's measured from its disc); `height`, where it's seen, in Sun's radii (the corona's over the surface: measured from how its features turn); `corona`: it shows what's round the Sun; `tint`, `gain`: a grey one coloured, and brightened; `even`: see measure; `archive`: its older pictures (sunWorker.js). */
 export const SOLAR_MAPS = {
   default: { label: 'Prominences (304 Å)', about: 'extreme ultraviolet of helium at about 50,000 °C: prominences standing off the edge, filaments (the same, seen from above) dark across the face', ...suvi('304'), color: '#ff6a1c' },
   loops: { label: 'Plasma Loops (171 Å)', about: 'extreme ultraviolet of iron at about 600,000 °C: plasma strung along the magnetic field in loops and plumes', ...suvi('171'), color: '#c99a18' },
@@ -25,7 +36,7 @@ export const SOLAR_MAPS = {
   visible: { label: 'Sunspots (Visible)', about: "the visible surface, at about 5,500 °C, with its sunspots (NASA's SDO, warmed in colour)", feed: 'sdo-hmii', px: 512, focal: 50595, height: 1, corona: false, tint: '#ffd9a0', gain: 3, even: { floor: 0.0005, most: 25 }, color: '#e8b46a', credit: 'The Sun: NASA SDO/HMI, via NOAA SWPC' },
 };
 /** Layers → Time-Lapse at the Sun. */
-export const SOLAR_MOTIONS = { off: { label: 'Off' }, hours: { label: 'Last 3 Hours', hours: 3 }, day: { label: 'Last 24 Hours', hours: 24 } };
+export const SOLAR_MOTIONS = { off: { label: 'Off' }, hours: { label: 'Last 3 Hours', hours: 3 }, day: { label: 'Last 24 Hours', hours: 24 }, month: { label: 'Last 30 Days', hours: 24, days: 30 } }; // (`days`: from the archive, or for a map without one, `hours`)
 const MOVIE_FRAMES = 30; // at most
 const MOVIE_PX = 800;
 
@@ -76,6 +87,20 @@ export function movieOf(list, hours) {
   const span = list.filter((p) => p.time >= from);
   const n = Math.min(MOVIE_FRAMES, span.length);
   return Array.from({ length: n }, (_, i) => span[Math.round((i * (span.length - 1)) / Math.max(1, n - 1))]);
+}
+
+// Last 30 Days: a picture every so many hours, more of them the longer it's watched: first a few, days apart, then those between.
+const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches; // (phones and headsets: fewer, smaller)
+const ARCHIVE_STEP = (COARSE ? 12 : 6) * 3600e3;
+export const ARCHIVE_PX = COARSE ? 640 : 800;
+/** The times (ms) wanted of the archive for the last `days`, in the order to get them: the oldest, then halving the gaps. */
+export function archiveTimes(days, now = Date.now()) {
+  const last = Math.floor((now - 2 * 3600e3) / ARCHIVE_STEP); // (an hour's exposures come in a while after)
+  const n = Math.round((days * 86400e3) / ARCHIVE_STEP);
+  const out = [];
+  const taken = new Set();
+  for (let step = 2 ** Math.ceil(Math.log2(n)); step >= 1; step /= 2) for (let i = 0; i < n; i += step) if (!taken.has(i)) (taken.add(i), out.push((last - n + 1 + i) * ARCHIVE_STEP));
+  return out;
 }
 
 /** A picture as a bitmap, `small` for a time-lapse. */

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { SUN, SUN_SMALL } from './bodies.js';
 import { worldMap } from './sources.js';
-import { SOLAR_MOTIONS, loadBitmap, LEVELS, SEEN, loadFeatures, measure, movieOf, paintPicture, pictures, refreshReports, solarNow, viewFromEarth } from './solar.js';
+import { ARCHIVE_PX, SOLAR_MOTIONS, archiveTimes, loadBitmap, LEVELS, SEEN, loadFeatures, measure, movieOf, paintPicture, pictures, refreshReports, solarNow, viewFromEarth } from './solar.js';
 import { MoonPlaces } from './moonPlaces.js';
 import { intersectSphere } from './moonGlobe.js';
 import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from './earthDepth.js';
@@ -14,13 +14,18 @@ import { EARTH_DEPTH, EARTH_DEPTH_PARS, EARTH_ORDER, earthDepthUniforms } from '
 // as that's come at edge on, and gone where it'd cross in front of the ball.
 //
 // Layers → Time-Lapse plays the pictures of the last hours, each put on from where the Earth was then, one fading into
-// the next. Layers → Solar Features lays SUVI's own map of what's what over it.
+// the next: whichever have come so far, each at its own moment, so the film's there at once and grows finer. Its Last 30
+// Days are from NOAA's archive (sunWorker.js), a few days apart at first; the Sun's turned under you as they play, the
+// side the Earth saw kept where it is now, or it'd go round out of sight. Layers → Solar Features lays SUVI's own map of what's what over it.
 
 const PICTURE_S = 240; // a new picture's looked for this often
 const REPORTS_S = 300;
 const RETRY_S = 30;
-const FRAME_S = 0.35; // a time-lapse's frame shows this long,
-const HOLD_S = 1.5; // and the last this much longer
+const FILM_S = 10; // a time-lapse of hours lasts this long,
+const MONTH_S = 24; // and one of days
+const HOLD_S = 1.5; // (the last picture shown this much longer)
+const TURN = (2 * Math.PI) / (27.2753 * 86400e3); // the Sun's, as the Earth sees it (rad/ms)
+const COUNTED = 15; // how many of the archive's count as loading: the rest only make it finer
 const AT_ONCE = 4;
 const REACH = 1.62; // Sun's radii: how far out the pictures go
 
@@ -62,7 +67,12 @@ const surfaceShader = {
     }
     void main() {
       vec3 n = normalize(vAt);
-      vec4 c = mix(look(mapA, a, n), look(mapB, b, n), blend);
+      vec4 ca = look(mapA, a, n);
+      vec4 cb = look(mapB, b, n);
+      // (each only so far as it saw this place)
+      float wa = ca.a * (1.0 - blend);
+      float wb = cb.a * blend;
+      vec4 c = vec4((ca.rgb * wa + cb.rgb * wb) / max(wa + wb, 1e-4), wa + wb);
       vec3 light = mix(average, c.rgb, c.a * ready);
       vec4 k = texture2D(features, placeIn(f, n * f.height));
       light = mix(light, k.rgb, 0.45 * k.a * marked * smoothstep(${SEEN[0].toFixed(2)}, ${SEEN[1].toFixed(2)}, dot(n, f.to)));
@@ -188,6 +198,9 @@ export class SunGlobe {
     this.map = worldMap('sun');
     this.now = null; // the latest picture: { texture, time, view, map }
     this.movie = []; // the time-lapse's, as they come, in order
+    this.queue = []; // the archive's still to get (times),
+    this.asked = new Map(); // those on their way,
+    this.missed = new Set(); // and those it hasn't got
     this.marks = null; // Solar Features: loadFeatures'
     this.dueAt = { picture: 0, reports: 0, features: 0 };
     this.clock = 0;
@@ -252,6 +265,9 @@ export class SunGlobe {
   dropMovie() {
     this.movieAbort?.abort();
     this.movieAbort = null;
+    this.worker?.terminate();
+    this.worker = null;
+    this.missed = new Set();
     for (const f of this.movie) this.drop(f);
     this.movie = [];
     this.clock = 0;
@@ -285,8 +301,11 @@ export class SunGlobe {
         if (before) this.drop(before);
         this.loadsDone++;
       }
-      const { hours } = SOLAR_MOTIONS[options.motion] ?? {};
-      if (hours && options.motion === this.options.motion) this.getMovie(movieOf(list, hours), map);
+      const { hours, days } = SOLAR_MOTIONS[options.motion] ?? {};
+      if (hours && options.motion === this.options.motion) {
+        if (days && map.archive) this.getArchive(archiveTimes(days), map);
+        else this.getMovie(movieOf(list, hours), map);
+      }
     } catch (e) {
       console.warn('[earth] the Sun’s picture unavailable:', e?.message ?? e);
       if (map === this.map) this.dueAt.picture = performance.now() / 1000 + RETRY_S;
@@ -325,6 +344,49 @@ export class SunGlobe {
           this.stats.loading--;
         }
       }
+    };
+    for (let i = 0; i < AT_ONCE; i++) next();
+  }
+
+  /** The archive's pictures for `times` (in the order wanted): those not had yet fetched, one after another while they're watched. */
+  getArchive(times, map) {
+    const wanted = new Set(times);
+    for (const f of this.movie) if (!wanted.has(f.slot)) this.drop(f);
+    this.movie = this.movie.filter((f) => wanted.has(f.slot));
+    if (this.worker) return void (this.queue = times.filter((t) => !this.missed.has(t) && !this.asked.has(t) && !this.movie.some((f) => f.slot === t)));
+    this.queue = times.filter((t) => !this.missed.has(t) && !this.movie.some((f) => f.slot === t));
+    if (!this.queue.length) return;
+    const worker = (this.worker = new Worker(new URL('./sunWorker.js', import.meta.url), { type: 'module' }));
+    const abort = (this.movieAbort = new AbortController());
+    this.asked = new Map(); // (those on their way: time -> whether it counts as loading)
+    const count = () => (this.stats.loading -= [...this.asked.values()].filter(Boolean).length);
+    abort.signal.addEventListener('abort', () => (count(), this.asked.clear()));
+    const next = () => {
+      if (abort.signal.aborted) return;
+      if (document.hidden) return void setTimeout(next, 1000); // (not watched)
+      const time = this.queue.shift();
+      if (time == null) {
+        if (!this.asked.size && this.worker === worker) (worker.terminate(), (this.worker = null));
+        return;
+      }
+      const counts = this.movie.length + this.asked.size < COUNTED;
+      this.asked.set(time, counts);
+      if (counts) this.stats.loading++;
+      worker.postMessage({ id: time, band: map.archive.band, ramp: map.archive.ramp, time, px: ARCHIVE_PX });
+    };
+    worker.onmessage = ({ data: { id, bitmap, time, none, error } }) => {
+      if (abort.signal.aborted || this.gone) return void bitmap?.close();
+      if (this.asked.get(id)) this.stats.loading--;
+      this.asked.delete(id);
+      if (bitmap) {
+        const texture = this.texture(bitmap);
+        bitmap.close(); // (on the graphics card now: there are many)
+        this.movie.push({ texture, time, slot: id, view: viewFromEarth(time), map });
+        this.movie.sort((a, b) => a.time - b.time);
+        this.loadsDone++;
+      } else if (none) this.missed.add(id);
+      else console.warn('[earth] an archived picture of the Sun failed:', error); // (tried again with the next look for new ones)
+      next();
     };
     for (let i = 0; i < AT_ONCE; i++) next();
   }
@@ -369,12 +431,32 @@ export class SunGlobe {
 
   /** The two pictures showing now, and how far from one to the other. */
   showing() {
-    const m = this.movie;
+    const days = this.monthly();
+    const m = days && this.now?.map === this.map ? [...this.movie.filter((f) => f.time < this.now.time), this.now] : this.movie;
     const playing = this.options.motion !== 'off' && m.length > 1;
     if (!playing) return this.now ? [this.now, this.now, 0] : null;
-    const at = (this.clock / FRAME_S) % (m.length - 1 + HOLD_S / FRAME_S);
-    const i = Math.min(m.length - 1, Math.floor(at));
-    return [m[i], m[Math.min(m.length - 1, i + 1)], i >= m.length - 1 ? 0 : at - i];
+    // (by the pictures' own times: one more come, the film goes on from the same moment)
+    const from = m[0].time;
+    const film = days ? MONTH_S : FILM_S;
+    const at = from + Math.min(1, (this.clock % (film + HOLD_S)) / film) * (m.at(-1).time - from);
+    const i = Math.max(0, m.findLastIndex((f) => f.time <= at));
+    const [a, b] = [m[i], m[Math.min(m.length - 1, i + 1)]];
+    return [a, b, a === b ? 0 : (at - a.time) / (b.time - a.time)];
+  }
+
+  /** Playing days, not hours? */
+  monthly() {
+    return Boolean(SOLAR_MOTIONS[this.options.motion]?.days && this.map.archive);
+  }
+
+  /** How far the Sun's turned (rad) from the moment between `a` and `b` to the latest picture's: what it's turned under you by, to keep the side seen then before you. */
+  turned(a, b, blend) {
+    const lon = (f) => Math.atan2(f.view.to.y, f.view.to.x);
+    const at = a.time + (b.time - a.time) * blend;
+    const now = lon(this.now);
+    const by = (f) => now - (lon(f) - TURN * (at - f.time));
+    const [first, second] = [by(a), by(b)];
+    return first + Math.atan2(Math.sin(second - first), Math.cos(second - first)) * blend;
   }
 
   /** Per frame (at the Sun): as WorldGlobe's. */
@@ -388,7 +470,8 @@ export class SunGlobe {
     const u = this.uniforms;
     const showing = this.showing();
     u.ready.value = showing ? 1 : 0;
-    u.marked.value = this.options.features && this.marks ? 1 : 0;
+    const film = this.monthly() && showing && showing[0] !== showing[1]; // (the marks and names are now's)
+    u.marked.value = this.options.features && this.marks && !film ? 1 : 0;
     const map = showing?.[0].map ?? this.map;
     if (this.now?.map === map) u.average.value.fromArray(this.now.measured.average);
     else u.average.value.set(map.color);
@@ -405,13 +488,16 @@ export class SunGlobe {
       // the corona's plane, facing where the Earth was
       this.corona.quaternion.setFromRotationMatrix(_m.makeBasis(a.view.right, a.view.up, a.view.to));
       if (blend) this.corona.quaternion.slerp(_q.setFromRotationMatrix(_m.makeBasis(b.view.right, b.view.up, b.view.to)), blend);
+      const turned = film && this.now ? this.turned(a, b, blend) : 0;
+      this.ball.quaternion.setFromAxisAngle(_z, turned);
+      if (film && this.now) this.corona.quaternion.setFromRotationMatrix(_m.makeBasis(this.now.view.right, this.now.view.up, this.now.view.to)); // (which stays where it is)
     }
     this.root.updateMatrixWorld(true);
     const ecef = camera.getWorldPosition(new THREE.Vector3()).applyMatrix4(pose.inverse);
     const geo = SUN.toGeodetic(ecef.x, ecef.y, ecef.z);
     this.viewer = { ecef, lat: geo.lat, lon: geo.lon, h: geo.h, scale: pose.scale, pixelsPerRadian: (viewportHeight / 2) * Math.abs(camera.projectionMatrix.elements[5] || 1) };
     this.nearest = Math.max(1, geo.h);
-    if (this.places) this.places.group.visible = SUN.radius / this.viewer.ecef.length() > SUN_SMALL;
+    if (this.places) this.places.group.visible = !film && SUN.radius / this.viewer.ecef.length() > SUN_SMALL;
     this.places?.update(this.viewer, camera, { width: viewportHeight * (camera.aspect || 1), height: viewportHeight }, () => 0);
     this.stats.drawn = showing ? 1 : 0;
     this.stats.ready = (this.now ? 1 : 0) + this.movie.length;
@@ -449,3 +535,4 @@ export class SunGlobe {
 
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
+const _z = new THREE.Vector3(0, 0, 1);
