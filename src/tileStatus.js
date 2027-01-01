@@ -13,6 +13,9 @@ import { WGS84_A, geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.
 // for it, the stretch is its own colour, lightened. Settled: the outline alone.
 // Drawn over the Earth (no depth test), so ground in front never hides it.
 //
+// What's loaded as several frames in time (the Cloud Time-Lapse's images, the Sun's pictures) has a square for each,
+// one inside another: the latest outermost, each further in the one before it in time (addFrames).
+//
 // Every kind of tile gets its outlines: the Earth's and the Moon's ground
 // (by zoom, as above), and the building and marker tiles, each in its own
 // colour and further in from the edge (they share the ground's grid), with
@@ -32,6 +35,9 @@ const RING_SHARE = 0.25; // the loading stretch: this share of the way round...
 const RING_S = 1.2; // ...going round once in this many seconds
 const RING_WIDTH = 1; // ...this many times the outline's width (the same: over it), and lighter: a zoom's colour is close to the next's
 const PER_TILE = (4 * SIDE_STEPS + Math.ceil(4 * SIDE_STEPS * RING_SHARE) + 3) * 6; // vertices, at most: the outline and its loading stretch, 6 a step
+
+const FRAME_PITCH = 1.6; // frames' squares: this many of their own widths apart
+const FRAMES_ROOM = 0.3; // ...together within this share of the tile from its edge (many: the thinner)
 
 const _c = new THREE.Color();
 const _ring = new THREE.Color();
@@ -151,10 +157,12 @@ export class TileStatus {
   /**
    * An outline round `node` (its `shape`: mercatorShape, moonShape), in colour `colour`; `ring`: the
    * loading stretch's colour, or null; `inset`: further in from the edge, in outline widths; `basis`:
-   * the most width (m) the outline's width and inset are shares of (a big tile's would be thick).
+   * the most width (m) the outline's width and inset are shares of (a big tile's would be thick);
+   * `thick`: × the outline's width; `steps`: along each side (a tile far round its world: more).
    */
-  add(node, shape, colour, ring = null, inset = 0, basis = Infinity) {
-    if (this.count + 1 > this.capacity) this.grow(this.capacity * 2);
+  add(node, shape, colour, ring = null, inset = 0, basis = Infinity, thick = 1, steps = SIDE_STEPS) {
+    const room = Math.ceil(steps / SIDE_STEPS);
+    while (this.count + room > this.capacity) this.grow(this.capacity * 2);
     const viewer = this.viewer;
     // (all of it facing away from the viewer, its middle and corners: over the horizon, or seen from beneath)
     let away = !shape.inside; // (`inside`: a ball seen from in it, all of it facing you)
@@ -166,7 +174,7 @@ export class TileStatus {
       }
     }
     if (away) return;
-    this.count++;
+    this.count += room;
     const pos = this.positions;
     const col = this.colors;
     const fac = this.facings;
@@ -193,7 +201,7 @@ export class TileStatus {
     // a ribbon from s0 to s1 round the perimeter, a quad a step (at the side steps between, so it bends round corners)
     const ribbon = (s0, s1, c, w = WIDTH) => {
       const stops = [s0];
-      for (let t = Math.floor(s0 * SIDE_STEPS) + 1; t / SIDE_STEPS < s1; t++) stops.push(t / SIDE_STEPS);
+      for (let t = Math.floor(s0 * steps) + 1; t / steps < s1; t++) stops.push(t / steps);
       stops.push(s1);
       let outer = at(s0, edge);
       let inner = at(s0, edge + w);
@@ -206,15 +214,29 @@ export class TileStatus {
         inner = n2;
       }
     };
-    ribbon(0, 4, colour, WIDTH * share);
+    ribbon(0, 4, colour, WIDTH * thick * share);
     if (ring) {
       // (drawn after the outline: over it)
       const start = this.phase * 4;
       const end = start + 4 * RING_SHARE;
-      const w = WIDTH * RING_WIDTH * share;
+      const w = WIDTH * RING_WIDTH * thick * share;
       if (end <= 4) ribbon(start, end, ring, w);
       else (ribbon(start, 4, ring, w), ribbon(0, end - 4, ring, w));
     }
+  }
+
+  /**
+   * A tile's frames in time, a square each, one inside another: `states` of them, the latest (outermost) first: 'ready' (in
+   * `colour`), 'loading' (dim, a light stretch running round it), or else (to come, or there's none) dim.
+   */
+  addFrames(node, shape, colour, states, basis = Infinity, steps = SIDE_STEPS) {
+    const share = Math.min(1, basis / shape.width(node));
+    const pitch = Math.min(FRAME_PITCH, FRAMES_ROOM / (states.length * WIDTH * share)); // (outline widths)
+    states.forEach((state, i) => {
+      _c.copy(colour);
+      if (state !== 'ready') _c.multiplyScalar(state === 'loading' ? 0.2 : 0.05); // (those to come hardly there: there may be a great many)
+      this.add(node, shape, _c, state === 'loading' ? _ring.copy(colour).lerp(_white, 0.6) : null, i * pitch, basis, pitch / FRAME_PITCH, steps);
+    });
   }
 
   /** The width (m) of the finest of `drawn` (a body's ground tiles), with `shape`: a basis for add. */

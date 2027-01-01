@@ -92,6 +92,8 @@ canvas { display: block; touch-action: none; }
 }
 .header-scale button:hover { background: rgb(var(--ui-accent) / 0.3); }
 .sbs-eye > .header-label { pointer-events: none; }
+/* while the page starts, its bar's there instead (index.html) */
+body:has(#startup) .header-label { visibility: hidden; }
 /* on a narrow screen (a phone, upright): beside the gear, small enough to fit there */
 @media (max-width: 520px) {
   :root:not([data-large-text]) :not(.sbs-eye) > .header-label {

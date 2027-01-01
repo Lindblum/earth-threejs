@@ -7,8 +7,32 @@
     <meta name="description" content="A WebXR globe: satellite imagery on terrain, streamed by distance; hold the world with both hands to scale it." />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <title>Earth</title>
+    <style>
+      /* the bar while the page starts (src/startup.js): here, so it's there before the app is; where the Header Label goes, and looking like it (styles.css), till it's over; in front of Options, which opens over it on a narrow screen */
+      html, body { margin: 0; background: #000; }
+      #startup { position: fixed; z-index: 4; top: max(12px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; min-height: calc(30px * var(--text-scale, 1)); max-width: calc(100vw - 16px); padding: 0 10px; box-sizing: border-box; border: 1px solid var(--border, rgba(255, 255, 255, 0.14)); border-radius: 8px; background: var(--panel, rgba(10, 14, 28, 0.72)); color: var(--text, #e8ecf6); font: calc(14px * var(--text-scale, 1))/1.2 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; pointer-events: none; transition: opacity 0.3s 0.2s; }
+      #startup.over { opacity: 0; }
+      #startup > span { flex: none; width: min(180px, 36vw); height: 4px; border-radius: 2px; overflow: hidden; background: rgb(var(--ui-ink, 255 255 255) / 0.16); }
+      #startup.failed > span { display: none; }
+      #startup.failed { padding-block: 6px; }
+      @media (max-width: 520px) { #startup:not(.failed) { left: auto; right: max(20px, 5vw); top: 20px; transform: none; } }
+      @media (max-width: 640px) { :root[data-large-text] #startup:not(.failed) b { display: none; } }
+      #startup i { display: block; height: 100%; background: rgb(var(--ui-accent, 90 160 255)); transform-origin: left; transform: scaleX(0); transition: transform 0.3s; animation: startup 12s cubic-bezier(0.1, 0.6, 0.3, 1) forwards; }
+      @keyframes startup { to { transform: scaleX(0.4); } }
+      @keyframes startup-first { to { transform: scaleX(0.65); } }
+    </style>
+    <script>
+      // (the app itself didn't come)
+      addEventListener('error', (e) => {
+        const says = document.querySelector('#startup b');
+        if (!says || e.target.tagName !== 'SCRIPT') return;
+        says.textContent = 'Couldn’t load Earth. Check your connection, then reload.';
+        says.parentNode.classList.add('failed');
+      }, true);
+    </script>
   </head>
   <body>
+    <div id="startup" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><b style="font-weight: 500">Loading…</b><span><i></i></span></div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

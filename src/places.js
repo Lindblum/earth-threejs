@@ -115,7 +115,7 @@ export function measureMarker(l) {
   const w0 = markW + widthOf(font, text) + 2 * pad;
   const h0 = Math.ceil(size * 1.4) + 2 * pad;
   const k = labelScale;
-  return { style, text, font, flag, flagFont, flagW, markW, pad, w0, h0, k, w: w0 * k, h: h0 * k, anchorX: (style.mark ? pad + 4 : w0 / 2) * k };
+  return { style, text, font, flag, flagFont, flagW, markW, pad, w0, h0, k, w: w0 * k, h: h0 * k, anchorX: (style.left ? w0 - pad - 4 : style.mark ? pad + 4 : w0 / 2) * k };
 }
 
 /** A marker's sprite: its canvas drawn, the sprite's anchor on its dot (or its middle). { sprite, w, h (screen px) }. `l.style`: its own style (else by its kind: styleOf); `lit`: its text in this colour (labelAim.js). */
@@ -183,7 +183,7 @@ export function makeMarker(l, lit = null) {
     ctx.fillText(flag, pad + markW - flagW, cy);
     ctx.font = font;
   }
-  const tx = pad + markW;
+  const tx = style.left ? pad : pad + markW;
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
   ctx.lineWidth = 3;
   ctx.strokeText(text, tx, cy);
@@ -196,7 +196,7 @@ export function makeMarker(l, lit = null) {
   const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false, sizeAttenuation: false });
   const sprite = new THREE.Sprite(material);
   // (anchored on its mark; a name without one, on its middle)
-  sprite.center.set(style.mark ? mx / w : 0.5, 0.5);
+  sprite.center.set(style.left ? 1 - (pad + 4) / w : style.mark ? mx / w : 0.5, 0.5);
   sprite.renderOrder = EARTH_ORDER.clear - 1; // (after the ground and clouds, before the depth's cleared for hands and panels)
   sprite.raycast = () => {};
   sprite.frustumCulled = false; // (laid out in view; a bent view sees past the camera's own: wideView.js)

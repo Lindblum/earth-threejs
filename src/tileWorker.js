@@ -442,7 +442,7 @@ function analyseTemperatures(K, w, h, bx, by, wrap, vis = null, geo = null) {
     }
   // (between blocks' middles, bilinearly; blocks with no data: their neighbours')
   const bgAt = (x, y) => {
-    const fx = Math.min(bw - 1, Math.max(0, x / bx - 0.5));
+    const fx = wrap ? x / bx - 0.5 : Math.min(bw - 1, Math.max(0, x / bx - 0.5));
     const fy = Math.min(bh - 1, Math.max(0, y / by - 0.5));
     const x0 = Math.floor(fx);
     const y0 = Math.floor(fy);
@@ -454,7 +454,7 @@ function analyseTemperatures(K, w, h, bx, by, wrap, vis = null, geo = null) {
       [x0, y0 + 1, (1 - (fx - x0)) * (fy - y0)],
       [x0 + 1, y0 + 1, (fx - x0) * (fy - y0)],
     ]) {
-      const b = background[Math.min(bh - 1, yy) * bw + Math.min(bw - 1, xx)];
+      const b = background[Math.min(bh - 1, yy) * bw + (wrap ? (xx + bw) % bw : Math.min(bw - 1, xx))]; // (round the world: the same either side of the date line)
       if (!Number.isNaN(b)) {
         total += b * wgt;
         weight += wgt;
@@ -635,6 +635,23 @@ function visibleOf(image, w, h) {
   return v;
 }
 
+const GAP_PX = 8;
+/** The world's image `v` (w × h, NaN where none) joined at the date line, in place: NOAA's mosaics have an empty column at either edge, a clear line down the clouds there. */
+function closeGap(v, w, h) {
+  if (!v) return;
+  for (let row = 0; row < w * h; row += w) {
+    let east = 0; // (how many are empty: at its right edge, and its left)
+    while (east <= GAP_PX && Number.isNaN(v[row + w - 1 - east])) east++;
+    let west = 0;
+    while (west <= GAP_PX && Number.isNaN(v[row + west])) west++;
+    const gap = east + west;
+    if (!gap || gap > GAP_PX) continue; // (more: no satellite sees there)
+    const a = v[row + w - 1 - east];
+    const b = v[row + west];
+    for (let i = 0; i < gap; i++) v[row + ((w - east + i) % w)] = a + ((b - a) * (i + 1)) / (gap + 1);
+  }
+}
+
 async function clouds({ id, url, visUrl, time, elevationUrl: elevationTemplate }) {
   const elevationUrl = (z, x, y) => elevationTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y);
   // (the visible mosaic: by day, and only if it comes)
@@ -650,6 +667,8 @@ async function clouds({ id, url, visUrl, time, elevationUrl: elevationTemplate }
   const K = new Float32Array(w * h);
   for (let k = 0; k < w * h; k++) K[k] = px[k * 4 + 3] > 0 ? gmgsiKelvin(px[k * 4]) : NaN;
   const vis = visibleOf(visImage, w, h);
+  closeGap(K, w, h);
+  closeGap(vis, w, h);
   const geo = { north: 90, south: -90, west: -180, east: 180, time };
   const out = analyseTemperatures(K, w, h, Math.max(4, Math.round((BLOCK_DEG * w) / 360)), Math.max(4, Math.round((BLOCK_DEG * h) / 180)), true, vis, geo);
   const { shade, width: shadeWidth, height: shadeHeight } = cloudShading(out, vis, w, h, 2, true, geo, 128);

@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { DEG, MERCATOR_MAX_LAT, WGS84_A, WGS84_B, angleDiff, edgeLoop, ecefToGeodetic, geodeticToEcef, mercatorX, mercatorY, surfaceNormal, tileBounds, tileLat, tileLon } from './geo.js';
 import { BUILDINGS, ELEVATION, IMAGERY, NIGHT_LIGHTS } from './sources.js';
 import { fetchTile } from './tileCache.js';
+import { FilmWorkers } from './cloudFilm.js';
 import { makeClouds } from './clouds.js';
-import { TileStatus, mercatorShape } from './tileStatus.js';
+import { TileStatus, mercatorShape, moonShape } from './tileStatus.js';
+import { EARTH } from './bodies.js';
 import { Buildings } from './buildings.js';
 import { Places } from './places.js';
 import { Wind } from './wind.js';
@@ -340,9 +342,10 @@ export class Globe {
     for (const w of this.worlds?.values() ?? []) {
       if (w.stats === skyStats) continue; // (below: the Sky Map's show at every world)
       const m = w.stats;
-      rows.push({ name: `${w.body.name} tiles`, drawn: w.active ? m.drawn : 0, ready: m.ready, loading: m.loading, deepest: w.active ? m.deepest : null, extra: w.active && w.places ? `${w.places.shown.length} markers shown` : undefined });
+      rows.push({ name: `${w.body.name} tiles`, drawn: w.active ? m.drawn : 0, ready: m.ready, loading: m.loading, ...(w.loads && states(w.loads())), deepest: w.active ? m.deepest : null, extra: w.active && w.places ? `${w.places.shown.length} markers shown` : undefined });
     }
     rows.push({ name: 'Sky tiles', drawn: skyStats.drawn, ready: skyStats.ready, loading: skyStats.loading, deepest: skyStats.deepest });
+    if (this.clouds && atEarth) rows.push({ name: 'Cloud images', drawn: null, ...states(this.clouds.userData.loads()) });
     if (this.buildings) rows.push({ name: 'Building tiles', drawn: this.buildings.stats.tiles, ...states(this.buildings.tiles.values()), extra: `${this.buildings.stats.buildings.toLocaleString()} buildings` });
     if (this.places) rows.push({ name: 'Marker tiles', drawn: null, ...states(this.places.tiles.values()), extra: `${this.places.shown.length} markers shown` });
     // (those with any, and always the ground of the body you're at)
@@ -350,12 +353,13 @@ export class Globe {
     return rows.filter((r) => r.name === here || r.drawn || r.ready || r.loading);
   }
 
-  /** The tiles this view needs that aren't loaded yet, of the world you're at (`ground`: see ground()) and of the sky: Performance's Tile Loading (viewLoad.js). */
-  tilesNeeded(ground) {
+  /** The tiles this view needs that aren't loaded yet, of the world you're at (`ground`: see ground()) and of the sky, and with `images` the clouds' and the Sun's, a time-lapse's every frame: Performance's Tile Loading (viewLoad.js). */
+  tilesNeeded(ground, images = true) {
     const needed = new Set();
     for (const t of groundNeeds(ground)) needed.add(t);
     for (const kind of [ground.buildings, ground.places]) for (const t of kind?.tiles?.values() ?? []) if (t.lastUsed === kind.frame && (t.state === 'idle' || t.state === 'loading')) needed.add(t);
     if (performance.now() - skyStats.at < 200) for (const t of skyStats.needed) if (t.state === 'idle' || t.state === 'loading') needed.add(t); // (the Sky Map's, while it's drawn)
+    if (images) for (const t of (ground === this ? this.clouds?.userData.loads() : ground.loads?.()) ?? []) if (t.state === 'loading') needed.add(t);
     return needed;
   }
 
@@ -385,6 +389,9 @@ export class Globe {
     };
     if (this.buildings) kind(this.buildings.tiles.values(), this.buildings.frame, BUILDING_STATUS, 3, BUILDINGS.zoom);
     if (this.places) kind(this.places.tiles.values(), this.places.frame, MARKER_STATUS, 6);
+    // (the Cloud Time-Lapse's images: white, a square for each frame)
+    const clouds = (this.statusClouds ??= moonShape(EARTH, (node, u, w, lat, lon) => this.heightAt(lat, lon)));
+    for (const tile of this.clouds?.userData.filmTiles?.() ?? []) ts.addFrames(tile, clouds, _statusWhite, tile.states, near, tile.steps);
     ts.end();
   }
 
@@ -407,6 +414,7 @@ export class Globe {
     // (switched Off, the clouds fade out before they go: see update)
     const cloudMode = this.options.clouds ?? 'off';
     if (cloudMode !== 'off' && !this.clouds) this.showClouds(true);
+    this.clouds?.userData.setMotion(this.options.cloudMotion ?? 'off');
     this.clouds?.userData.setModes({ layered: cloudMode === 'layered', surface: cloudMode === 'surface' });
     if ((this.options.wind ?? 'off') !== (this.wind?.mode ?? 'off')) this.showWind(this.options.wind ?? 'off');
     if (Boolean(this.options.rain) !== Boolean(this.rain)) this.showRain(this.options.rain);
@@ -536,6 +544,9 @@ export class Globe {
           this.cloudPatchJob = job.id;
           return job.promise;
         }),
+        // (Cloud Time-Lapse's; the ground's heights come with the world's map)
+        new FilmWorkers(this.light ? 1 : 2),
+        ELEVATION.url('{z}', '{x}', '{y}'),
       );
       this.root.add(this.clouds);
     } else if (!on && this.clouds) {

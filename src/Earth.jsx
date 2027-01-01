@@ -13,6 +13,7 @@ import { BODIES, EARTH, SKY, SUN, bodyCentre, bodyTurn } from './bodies.js';
 import { sunInWorld } from './SkyLayer.jsx';
 import { SkyWorld } from './skyWorld.js';
 import { ViewLoad, facing } from './viewLoad.js';
+import { starting, startupStep } from './startup.js';
 import { noContextMenu } from './noContextMenu.js';
 import { SunGlobe } from './sunGlobe.js';
 import { skyNames } from './constellations.js';
@@ -189,7 +190,8 @@ export function Earth({ pose, globeRef, options, onStatus }) {
     const load = (viewLoad.current ??= new ViewLoad());
     if (import.meta.env.DEV) window.__viewLoad = load;
     const height = pose.out ? pose.orbitDistance : inSky ? pose.skyDistance : pose.clearance / pose.scale;
-    load.step({ body: pose.body.id, eye: ground.viewer.ecef, height, way: facing(camera, pose.inverse), fov: xr ? 0 : state.camera.projectionMatrix.elements[5], xr }, globe.tilesNeeded(ground), { loading: pose.body.id === 'sun' ? ground.stats.loading : 0, done: ground.loadsDone ?? 0 }, performance.now());
+    load.step({ body: pose.body.id, eye: ground.viewer.ecef, height, way: facing(camera, pose.inverse), fov: xr ? 0 : state.camera.projectionMatrix.elements[5], xr }, globe.tilesNeeded(ground, !starting()), performance.now()); // (starting: by the ground's alone)
+    startupStep(load.loading, load.share); // (the page's bar, till the first view's there)
 
     const now = state.clock.elapsedTime;
     if (onStatus && now - told.current > REPORT_S) {
@@ -207,6 +209,7 @@ const WHEEL_EASE_S = 0.09; // the wheel's zoom eased in: what's left of it shrin
 const LOOK_RATE = 0.0025; // rad per px, dragged with the right button at Orbit: User
 const SPIN_RATE = 0.01; // rad per px at most, dragged with the right button at Orbit: Object: the world spun round its centre
 const OUT_SPIN_RATE = 0.005; // rad per px: among the 3D stars (Layers → Milky Way Stars), turned round the Sun or a star
+const MOVE_REACH = 3; // a drag moves you as if what it took were no further off than this many times your height, or by the horizon you'd be off at a bound
 const CLICK_PX = 5; // a press that moves less than this and...
 const CLICK_S = 0.4; // ...is let go within this is a click (Tile Status: a tile asked for again), not a drag
 const TAP_PX = 12; // a finger's tap may move this much
@@ -256,8 +259,10 @@ const unrolled = (x, y, roll) => (roll ? [x * Math.cos(roll) - y * Math.sin(roll
 
 /**
  * The window's controls (not in XR), as in Google Earth: drag to pan (the
- * point taken follows the mouse round the globe; the left or the middle
- * button), the wheel zooms toward the point under the mouse. The right button
+ * point taken follows the mouse round the globe), the wheel zooms toward the point under the mouse. Dragged with the
+ * middle button you move as the gamepad's left stick moves you, by as much as the mouse goes, what you took keeping about
+ * under it: over the ground, or far from the world straight past it, the way you face kept, wherever on the screen it's
+ * begun, the sky too. The right button
  * dragged, at Controls → Orbit: User, looks round where the camera stands, as
  * turning your head (moved right: turned right; up: looking up); at Orbit:
  * Object, it spins the world (Earth, Moon) round its own centre, as a globe
@@ -269,7 +274,7 @@ const unrolled = (x, y, roll) => (roll ? [x * Math.cos(roll) - y * Math.sin(roll
  * (or a tap) on another world in the sky flies there. WASD /
  * arrows move, Q / E turn, R / F (or + / -) zoom in and out.
  *
- * Out among the 3D stars there (Layers → Milky Way Stars), a drag turns them round the Sun, or the star flown to, and the
+ * Out among the 3D stars there (Layers → Milky Way Stars), a drag turns them round the Sun, or the star flown to (the middle button's moves you past them), and the
  * wheel goes nearer or further from it.
  *
  * A drag that starts on the minimap (minimap.js), with any button or a finger, spins the world with it, as Orbit: Object does;
@@ -335,14 +340,19 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     zoomRef.current = { by: zoomBy, centre: centreAim };
     spinRef.current = (turn, lift) => spinBy(turn, lift); // (spinBy: below)
-    let drag = null; // { mode: 'pan' | 'sky' | 'spin' | 'look', id, point (ECEF: pan, the direction), radius, rate (spin: rad per px), x, y (the last) }
+    let drag = null; // { mode: 'move' (reach: how far off what's taken is, in your heights) | 'pan' | 'sky' | 'spin' | 'look', id, point (ECEF: pan, the direction), radius, rate (spin: rad per px), x, y (the last) }
     let press = null; // a left press on the scene, until let go: { id, x, y, t, menu (Options was open) }
     let flownAt = -Infinity; // when a click last flew you off (performance.now())
     let landed = false; // the press now down stopped a flight: it's no click on a world
-    /** A left or middle drag (or a finger's) begun at `e`: on the ground, it's moved over (pan); on the sky, the sky's grabbed (the view turned). */
+    /** A left drag (or a finger's) begun at `e`: on the ground, it's moved over (pan); on the sky, the sky's grabbed (the view turned). A middle one: you're moved (in Space's ball of stars, not out among them, as the left). */
     const grabAt = (e, id) => {
       const globe = minimapAt(e);
       if (globe) return { mode: 'minimap', id, x: e.clientX, y: e.clientY, rate: globe };
+      if (e.button === 1 && e.pointerType !== 'touch' && (pose.body !== SKY || pose.out)) {
+        const hit = pose.out ? null : hitAt(e);
+        const reach = hit ? THREE.MathUtils.clamp(camera.getWorldPosition(_o).distanceTo(hit.world) / pose.pace, 1, MOVE_REACH) : 1;
+        return { mode: 'move', id, x: e.clientX, y: e.clientY, reach };
+      }
       if (pose.out) return { mode: 'spin', id, x: e.clientX, y: e.clientY, rate: OUT_SPIN_RATE }; // (among the 3D stars: they're turned round what you're going round)
       const hit = hitAt(e);
       if (hit) return { mode: 'pan', id, body: pose.body, point: hit.ecef.clone().normalize(), radius: hit.ecef.length(), touch: e.pointerType === 'touch' };
@@ -463,6 +473,7 @@ export function DesktopControls({ pose, globeRef, onScale }) {
     };
     const applyTurn = (drag, dx, dy) => {
       if (drag.mode !== 'minimap') [dx, dy] = unrolled(dx, dy, -pose.roll); // (y down)
+      if (drag.mode === 'move') return void moveBy(dx, dy, drag.reach);
       if (drag.mode === 'sky') {
         // the sky held: what's under the pointer kept under it (moved right: turned left; down: looking up)
         const perPx = viewSpan(camera) / Math.max(1, canvas.clientHeight);
@@ -479,6 +490,17 @@ export function DesktopControls({ pose, globeRef, onScale }) {
         spinBy(side * dx * drag.rate.x, side * dy * drag.rate.y);
         if (before != null) pose.rise((before - heightNow()) * pose.scale); // (so far round, the Earth's bulge would take you kilometres nearer its ground, or further)
       } else spinBy(dx * drag.rate, dy * drag.rate);
+    };
+    /** You moved as by the left stick (EarthPose.move), the other way from a drag of (dx, dy) px, what's `reach` × your height off going as far on the screen. */
+    const moveBy = (dx, dy, reach) => {
+      if (pose.body === SKY && !pose.out) return; // (gone back to the Sun's ball of stars meanwhile)
+      const p = pitch.current;
+      const perPx = (viewSpan(camera) / Math.max(1, canvas.clientHeight)) * reach * pose.pace;
+      const [right, up] = [-dx * perPx, dy * perPx];
+      if (pose.out || pose.aloft || pose.settling) return void pose.move(new THREE.Vector3(right, up * Math.cos(p), up * Math.sin(p)), Infinity); // (across the view)
+      // over the ground: ahead on it for up the screen (further, as aslant as it's seen); as fast over it however high you go round it
+      const ahead = (p > Math.PI / 2 || p < -0.75 * Math.PI ? -up : up) * reach;
+      pose.move(new THREE.Vector3(right, 0, -ahead).multiplyScalar(1 + pose.clearance / (pose.body.radius * pose.scale)), Infinity);
     };
     /**
      * The world (Earth, Moon) spun about its own centre: `turn` rad about the line up the view (more: its near side

@@ -259,8 +259,10 @@ const drawn = (d) =>
 // Satellite: a body with two solar panels; Map: a sheet folded in three
 const satellite = drawn('M9.5 9.5l5 5M12 7l5 5-2.5 2.5-5-5ZM4.25 9.25 7.75 5.75l2.5 2.5-3.5 3.5ZM13.75 18.75l3.5-3.5 2.5 2.5-3.5 3.5ZM17 4.75a2.25 2.25 0 0 1 2.25 2.25');
 const map = drawn('M3.75 6.25 9 4.25l6 2 5.25-2v13.5L15 19.75l-6-2-5.25 2ZM9 4.25v13.5M15 6.25v13.5');
-// World: a planet in its tilted ring (Lineicons has none)
+// World: a planet in its tilted ring, one without, and a moon's crescent (Lineicons has none)
 const world = drawn('M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0ZM7.9 14.1c-2.7 1.9-4.2 3.7-3.6 4.6.9 1.5 5.9-.3 10.6-3.6s7.7-7.4 6.8-8.8c-.6-.9-2.6-.6-5.1.6');
+const planet = drawn('M18.75 12a6.75 6.75 0 1 1-13.5 0 6.75 6.75 0 1 1 13.5 0Z');
+const moon = drawn('M19.5 14.2A8 8 0 1 1 9.8 4.5a6.4 6.4 0 0 0 9.7 9.7Z');
 
 // Wind: three gusts, two curling at their ends (Lineicons has none)
 const rain = drawn('M7 14.5a4 4 0 0 1 .4-7.98A5.5 5.5 0 0 1 17.9 8.6 3.5 3.5 0 0 1 17 14.5H7M8.5 17.5l-1 2.5M12.5 17.5l-1 2.5M16.5 17.5l-1 2.5');
@@ -320,6 +322,8 @@ const ICONS = {
   satellite,
   map,
   world,
+  planet,
+  moon,
   terrainOn: recolour(mountains),
   terrainOff: struck(recolour(mountains)),
   buildingsOn: recolour(buildings),

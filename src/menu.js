@@ -6,9 +6,10 @@
 
 import { ABOUT_LINKS, LINK_PREFIX, aboutRows } from './about.js';
 import { XR_RESOLUTION } from './xrResolution.js';
+import { CLOUD_MOTIONS } from './clouds.js';
 import { SOLAR_MOTIONS } from './solar.js';
 import { IMAGERY, IMAGERY_IDS, MAGNETIC, SKY_MAPS, WORLD_MAPS, skyMapOn, worldMap } from './sources.js';
-import { BODIES, SKY, WORLDS } from './bodies.js';
+import { BODIES, SKY, WORLDS, planetOf } from './bodies.js';
 import { CAMERA_ITEMS, cameraItems } from './eye/options.js';
 import { gamepadItem } from './gamepads.js';
 import { controlsGuide } from './controlsGuide.js';
@@ -227,6 +228,9 @@ const metres = (v) => `${v.toFixed(1)} m`;
  * `remove`: { id, title }, an X at its right end, pressed by itself (as physics-sandbox-threejs's imported models).
  */
 /** "the Moon", or another world's name (bodies.js), for a sentence. */
+const RINGED = new Set(['jupiter', 'saturn', 'uranus', 'neptune']);
+/** World `w`'s icon: the Sun, a planet in its ring, or without one, a moon's crescent; Space's stars. */
+const worldIcon = (w) => (w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : planetOf(w) ? 'moon' : RINGED.has(w.id) ? 'world' : 'planet');
 const worldName = (id) => (id === 'moon' || !BODIES[id] ? 'the Moon' : BODIES[id].name);
 
 function dropdown(state, id, choices, current) {
@@ -352,7 +356,7 @@ export function menuItems(state, env) {
         ]
       : [
           group('location', 'Location', 'location', ['locationInfo', 'world', 'search', 'savedLocations', 'saveLocation', ['myLocation', 'approximate']]),
-          group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'rain', 'wind', 'temperatureSaturation', 'auroras', ...(MAGNETIC.offered ? ['magneticField'] : []), 'lighting', 'nightLights', 'constellations', 'minimap', 'tileStatus', 'detail', 'tileMemory', 'clearCache']),
+          group('map', 'Layers', 'layers', ['imagery', 'skyMap', 'terrain', 'buildings', 'locationMarkers', 'borders', 'clouds', 'cloudMotion', 'rain', 'wind', 'temperatureSaturation', 'auroras', ...(MAGNETIC.offered ? ['magneticField'] : []), 'lighting', 'nightLights', 'constellations', 'minimap', 'tileStatus', 'detail', 'tileMemory', 'clearCache']),
         ]),
     controls,
     group('display', 'Display', 'display', ['theme', 'view', 'stereoDepth', 'stereoConvergence', 'background', 'vsync', 'xrResolution', 'fov', 'scaleMode']),
@@ -540,8 +544,8 @@ function settingsById(state, env) {
     {
       id: 'world',
       label: `World: ${BODIES[state.body ?? 'earth']?.name ?? 'Earth'}`,
-      icon: 'world',
-      dropdown: dropdown(state, 'world', [...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: w === SKY ? 'skybox' : w.id === 'sun' ? 'sun' : 'world' })), state.body ?? 'earth'),
+      icon: worldIcon(BODIES[state.body] ?? BODIES.earth),
+      dropdown: dropdown(state, 'world', [...WORLDS, SKY].map((w) => ({ value: w.id, label: w.name, icon: worldIcon(w) })), state.body ?? 'earth'),
       title: 'Fly to another world, over the side of it facing you: the Sun, as it is now, the Moon, the planets (the giants over their clouds, with their rings) and some of their moons, and two asteroids; or Space, to go in among the stars, and the Sun in its middle. A click on a world in the sky flies there too, or on a constellation’s name, to it',
     },
     {
@@ -580,6 +584,14 @@ function settingsById(state, env) {
       ),
       title:
         "The world's clouds as they are now, each at its height: NOAA's hourly mosaic of the geostationary satellites' infrared, and round you, finer (1 to 2 km, every 10 minutes), the satellite nearest overhead's own (GOES, Himawari or Meteosat). Layered: stacked layers you can fly under and through; Surface: one sheet over their tops (as osirisai.live draws them)",
+    },
+    {
+      id: 'cloudMotion',
+      label: `Cloud Time-Lapse: ${CLOUD_MOTIONS[state.cloudMotion ?? 'off'].label}`,
+      icon: 'timeLapse',
+      disabled: (state.clouds ?? 'off') === 'off',
+      dropdown: dropdown(state, 'cloudMotion', Object.entries(CLOUD_MOTIONS).map(([value, m]) => ({ value, label: m.label, icon: 'timeLapse' })), state.cloudMotion ?? 'off'),
+      title: (state.clouds ?? 'off') === 'off' ? 'Needs Clouds' : "The clouds of the last full hour there's data for, played over and over, each image fading into the next: the world's hourly, two of them; round you every 10 minutes, seven, joining in as they load",
     },
     {
       id: 'rain',
@@ -658,13 +670,13 @@ function settingsById(state, env) {
       label: `Time-Lapse: ${SOLAR_MOTIONS[solarMotion(state)].label}`,
       icon: 'timeLapse',
       dropdown: dropdown(state, 'solarMotion', Object.entries(SOLAR_MOTIONS).map(([value, m]) => ({ value, label: m.label, icon: 'timeLapse', ...(m.days && !worldMap('sun', state.worldImagery).archive && { disabled: true, title: 'Only the past day of Sunspots pictures is kept where a page may read it' }) })), solarMotion(state)),
-      title: "The Sun's pictures of the last hours played over and over, so its plasma's seen to move: loops, prominences, flares (about 10 to 40 MB). Last 30 Days plays what's loaded so far, finer the longer you watch (up to about 400 MB)",
+      title: "The Sun's pictures of the last hours or days played over and over: what's loaded so far, finer the longer you watch. The corona and prominences are drawn all round, from every picture there is, each at the angle it was seen from. The lengths share their pictures, kept on this device (3 Hours about 20 MB to fetch, 30 Days about 300 MB)",
     },
     {
       id: 'solarFeatures',
       label: `Solar Features: ${state.solarFeatures ? 'On' : 'Off'}`,
       icon: state.solarFeatures ? 'solarFeaturesOn' : 'solarFeaturesOff',
-      title: "What's what, as NOAA's computers tell it from the pictures, in colour: prominences pink, filaments purple, active regions yellow, coronal holes green, flares white; the biggest prominences named",
+      title: "What's what, as NOAA's computers tell it, each kind drawn from the light that shows it best: active regions as golden loops, prominences and filaments as cool red gas, coronal holes dark, flares bright; the biggest prominences named. With a Time-Lapse of hours they change with it (up to about 40 MB more); of days, for which there are no maps, the latest stay on and turn with the Sun",
     },
     {
       id: 'galaxyModel',
@@ -791,7 +803,7 @@ function settingsById(state, env) {
       id: 'tileStatus',
       label: `Tile Status: ${state.tileStatus ? 'On' : 'Off'}`,
       icon: state.tileStatus ? 'tileStatusOn' : 'tileStatusOff',
-      title: "An outline round each tile, on the ground and in the sky. The ground's tiles, and the Sky Map's: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Building tiles sky blue, marker tiles magenta, further in; a stretch runs round while one loads, dim while it's empty. Click an Earth tile to ask for its finer tiles again (a load stalled)",
+      title: "An outline round each tile, on the ground and in the sky. The ground's tiles, and the Sky Map's: red for the coarsest zoom to green for the finest; while finer tiles load, a stretch in the next zoom's colour runs round it. Building tiles sky blue, marker tiles magenta, further in; a stretch runs round while one loads, dim while it's empty. What's loaded as several frames in time (Cloud Time-Lapse's images, the Sun's pictures) white, a square for each frame, the latest outermost and each further in the one before it. Click an Earth tile to ask for its finer tiles again (a load stalled)",
     },
     {
       id: 'vsync',
@@ -875,6 +887,7 @@ function labelSets(env) {
   labels.add('Saved Locations: 100');
   for (const w of [...WORLDS, SKY]) labels.add(`World: ${w.name}`);
   for (const maps of Object.values(WORLD_MAPS)) for (const m of Object.values(maps)) labels.add(`Imagery: ${m.label}`);
+  for (const m of Object.values(CLOUD_MOTIONS)) labels.add(`Cloud Time-Lapse: ${m.label}`);
   for (const m of Object.values(SOLAR_MOTIONS)) labels.add(`Time-Lapse: ${m.label}`);
   for (const m of Object.values(SKY_MAPS)) labels.add(`Sky Map: ${m.label}`); // (in Space, "Imagery: …": shorter)
   labels.add('Forget Location');

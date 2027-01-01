@@ -196,6 +196,7 @@ export class MoonPlaces {
     // (already biggest first: the first that fit are kept)
     for (const f of this.features) {
       if (shown.length >= MAX_SHOWN) break;
+      if (f.other && shown.includes(f.other)) continue; // (its name's on its mark's other side)
       // big enough from here? (its distance at least the height over the plain sphere)
       const d = v.ecef.distanceTo(f.ecef);
       if (f.size < MIN_ANGLE * Math.max(d, r - MOON.radius)) continue;
@@ -213,9 +214,10 @@ export class MoonPlaces {
       if (outgrown(f)) this.freeSprite(f);
       const label = f.sprite ? null : { name: f.name, style: f.style ?? styleOf(f.code, f.km) };
       const { w, h, anchorX } = label ? measureMarker(label) : f;
-      const box = { x0: sx - anchorX - GAP_PX, y0: sy - h / 2 - GAP_PX, x1: sx - anchorX + w + GAP_PX, y1: sy + h / 2 + GAP_PX };
-      if (boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
-      boxes.push(box);
+      const gap = f.close ? -h / 4 : GAP_PX; // (`close`: names may come as near, up and down, as they can and be read)
+      const box = { x0: sx - anchorX - GAP_PX, y0: sy - h / 2 - gap, x1: sx - anchorX + w + GAP_PX, y1: sy + h / 2 + gap };
+      if (!f.always && boxes.some((b) => box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0)) continue;
+      if (!f.always) boxes.push(box); // (a mark alone: names may come by it)
       if (label) Object.assign(f, makeMarker(label));
       shown.push(f);
     }

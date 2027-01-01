@@ -37,8 +37,8 @@ varying vec2 vUv;
 varying vec3 vEcef;
 varying vec3 vWorld;
 // a place's cloud, read about as coarse as \`km\` (the grid's spacing there)
-vec2 columnAt(sampler2D world, sampler2D fineMap, vec4 box, float on, vec2 uv, float km) {
-  vec4 t = textureLod(world, uv, log2(max(km / worldTexelKm, 1.0)));
+vec4 worldAt(sampler2D world, vec2 uv, float km) { return textureLod(world, uv, log2(max(km / worldTexelKm, 1.0))); }
+vec2 columnAt(vec4 t, sampler2D fineMap, vec4 box, float on, vec2 uv, float km) {
   vec2 pu;
   float inPatch = cloudInPatch(box, on, uv, pu);
   float fineKm = box.w * 20015.0 / float(textureSize(fineMap, 0).y);
@@ -49,8 +49,10 @@ void main() {
   // the grid's point (see radialGrid.js), raised to the cloud there
   vec2 uv;
   float spacing = radialPoint(${SPOKES}.0, uv);
-  vec2 c = columnAt(cloudMap, cloudPatchMap, cloudPatchBox, cloudPatchOn, uv, spacing);
-  if (cloudFade < 1.0) c = cloudBlend(columnAt(cloudPrevMap, cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv, spacing), c);
+  vec4 world = worldAt(cloudMap, uv, spacing);
+  vec4 before = worldAt(cloudPrevMap, uv, spacing);
+  vec2 c = columnAt(cloudSpan.y < 1.0 ? cloudWorldMix(before, world, cloudSpan.y) : world, cloudPatchMap, cloudPatchBox, cloudPatchOn, uv, spacing);
+  if (cloudFade < 1.0) c = cloudBlend(columnAt(cloudSpan.x > 0.0 ? cloudWorldMix(before, world, cloudSpan.x) : before, cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv, spacing), c);
   float h = cloudStack(c).y; // (as high as the layers look, seen from above)
   vUv = uv;
   vEcef = radialEcef(uv, h * 1000.0);

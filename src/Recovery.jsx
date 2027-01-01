@@ -1,4 +1,5 @@
 import { Component } from 'react';
+import { endStartup } from './startup.js';
 import { readSetting, removeSetting, writeSetting } from './settings.js';
 
 // When the app stops (an error React can't render past, or the graphics card
@@ -51,6 +52,7 @@ export class Recovery extends Component {
   }
   componentDidCatch(error) {
     console.error('[earth] stopped:', error);
+    endStartup();
     rememberError(error?.message ?? error);
   }
   render() {

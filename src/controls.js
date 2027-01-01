@@ -43,7 +43,7 @@ export const CONTROLS = {
   mk: {
     mouse: {
       left: 'Drag: move over the Earth\n(on the sky: turn the view;\non the minimap: spin the world)\nClick a place\'s name, or a world\nin the sky: fly there\nClick the minimap: fly to that place\nTile Status on, click: a tile\'s\nfiner tiles asked for again',
-      middle: 'Drag: move over the Earth\n(on the sky: turn the view)',
+      middle: 'Drag: move, as the gamepad\'s\nleft stick',
       right: 'Drag: look round, on the spot\nShift + drag: spin the world\nround its centre',
       wheel: 'Scale, about the mouse',
     },

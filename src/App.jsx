@@ -27,10 +27,12 @@ import { gyroUse, orbitMode, padHoldsArrow } from './gamepad.js';
 import { EarthPose, START_PITCH } from './EarthPose.js';
 import { BODIES, EARTH, SKY, WORLDS } from './bodies.js';
 import { DEG, angleDiff, formatLatLon, formatRaDec, formatSolar } from './geo.js';
+import { CLOUD_MOTIONS } from './clouds.js';
 import { SOLAR_MOTIONS, solarRows } from './solar.js';
 import { nearestFor } from './skyMap.js';
 import { AURORA, IMAGERY, MAGNETIC, SKY_MAPS, WORLD_MAPS, WORLD_TILES, creditRow, credits, imageryDate, skyMapOn, worldCredits, worldMap } from './sources.js';
 import { clearTileCache } from './tileCache.js';
+import { clearPictures } from './sunCache.js';
 import { approximateLocation, keepView, lastView, preciseLocation } from './location.js';
 import {
   DETAIL,
@@ -197,6 +199,7 @@ function loadMap() {
     quasars: saved.quasars !== false,
     cosmicFlows: saved.cosmicFlows === true,
     cmb: snapToSlider(CMB, saved.cmb),
+    cloudMotion: CLOUD_MOTIONS[saved.cloudMotion] ? saved.cloudMotion : 'off',
     solarMotion: SOLAR_MOTIONS[saved.solarMotion] ? saved.solarMotion : 'off',
     solarFeatures: saved.solarFeatures === true,
     minimap: saved.minimap === true,
@@ -1673,7 +1676,7 @@ export default function App() {
       actions.setMap({ stars3d: !state.stars3d });
     }
     else if (id === 'clearCache')
-      clearTileCache().then(
+      Promise.all([clearTileCache(), clearPictures()]).then(
         () => actions.setCacheCleared(true),
         (e) => setError(`Couldn't clear the tile cache: ${describe(e)}`),
       );
@@ -1726,6 +1729,7 @@ export default function App() {
     else if (id === 'skyMap') actions.setMap({ skyMap: value });
     else if (id === 'wind') actions.setMap({ wind: value });
     else if (id === 'solarMotion') actions.setMap({ solarMotion: value });
+    else if (id === 'cloudMotion') actions.setMap({ cloudMotion: value });
     else if (id === 'clouds') actions.setMap({ clouds: value });
     else if (id === 'theme') setTheme(value);
     else if (id === 'gamepad') actions.setGamepad(value);
@@ -1780,8 +1784,8 @@ export default function App() {
   useEffect(() => setTemperatureSaturation(state.temperatureSaturation), [state.temperatureSaturation]);
   useEffect(() => setLighting(state.lighting), [state.lighting]);
   const globeOptions = useMemo(
-    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, solarMotion: state.solarMotion, solarFeatures: state.solarFeatures, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, rain: state.rain, auroras: state.auroras, magneticField: state.magneticField, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
-    [state.imagery, state.worldImagery, state.solarMotion, state.solarFeatures, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.rain, state.auroras, state.magneticField, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
+    () => ({ imagery: state.imagery, worldImagery: state.worldImagery, solarMotion: state.solarMotion, solarFeatures: state.solarFeatures, terrain: state.terrain, buildings: state.buildings, locationMarkers: state.locationMarkers, borders: state.borders, clouds: state.clouds, cloudMotion: state.cloudMotion, rain: state.rain, auroras: state.auroras, magneticField: state.magneticField, wind: state.wind, nightLights: state.nightLights, tileStatus: state.tileStatus, detail: state.detail, maxTiles: state.tileMemory }),
+    [state.imagery, state.worldImagery, state.solarMotion, state.solarFeatures, state.terrain, state.buildings, state.locationMarkers, state.borders, state.clouds, state.cloudMotion, state.rain, state.auroras, state.magneticField, state.wind, state.nightLights, state.tileStatus, state.detail, state.tileMemory],
   );
   const onStatus = (s) => {
     setWhere(s);

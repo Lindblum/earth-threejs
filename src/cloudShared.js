@@ -45,6 +45,7 @@ export const cloudUniforms = {
   cloudPrevPatchBox: { value: new THREE.Vector4(0, 0, 1, 1) },
   cloudPrevPatchOn: { value: 0 },
   cloudFade: { value: 1 },
+  cloudSpan: { value: new THREE.Vector2(0, 1) }, // (a time-lapse: the world's map before, and now, each this far from the one map to the other)
   cloudShadowOn: { value: 0 }, // the ground shaded by them, 0 to 1 (0: none: clouds off, or no data yet; between: fading in or out)
   temperatureSaturation, // (Layers → Temperature Saturation)
 };
@@ -77,6 +78,7 @@ uniform sampler2D cloudPrevPatchShade;
 uniform vec4 cloudPrevPatchBox;
 uniform float cloudPrevPatchOn;
 uniform float cloudFade;
+uniform vec2 cloudSpan;
 uniform float cloudShadowOn;
 // how much of the patch shows at uv (0 to 1), and where in it
 float cloudInPatch(vec4 box, float on, vec2 uv, out vec2 pu) {
@@ -85,16 +87,29 @@ float cloudInPatch(vec4 box, float on, vec2 uv, out vec2 pu) {
   pu = vec2(du / box.z + 0.5, (uv.y - box.y) / box.w);
   return on * smoothstep(0.0, ${PATCH_EDGE.toFixed(2)}, min(min(pu.x, 1.0 - pu.x), min(pu.y, 1.0 - pu.y)));
 }
+// the world's map, now and before (a uniform's branches: the same way for every pixel)
+vec4 cloudWorldMix(vec4 a, vec4 b, float k) {
+  vec4 t = mix(a, b, k);
+  t.g = t.r > 1e-4 ? mix(a.r * a.g, b.r * b.g, k) / t.r : max(a.g, b.g); // (the top weighted by each one's cover)
+  return t;
+}
+vec4 cloudWorldNow(vec2 uv) {
+  vec4 t = texture2D(cloudMap, uv);
+  return cloudSpan.y < 1.0 ? cloudWorldMix(texture2D(cloudPrevMap, uv), t, cloudSpan.y) : t;
+}
+vec4 cloudWorldWas(vec2 uv) {
+  vec4 t = texture2D(cloudPrevMap, uv);
+  return cloudSpan.x > 0.0 ? cloudWorldMix(t, texture2D(cloudMap, uv), cloudSpan.x) : t;
+}
 // the patch over the world's map, where it is and has data
-vec2 cloudColumnOf(sampler2D world, sampler2D fineMap, vec4 box, float on, vec2 uv) {
-  vec4 t = texture2D(world, uv);
+vec2 cloudColumnOf(vec4 t, sampler2D fineMap, vec4 box, float on, vec2 uv) {
   vec2 pu;
   float inPatch = cloudInPatch(box, on, uv, pu);
   vec4 fine = texture2D(fineMap, clamp(pu, 0.0, 1.0)); // (not in a branch: its mipmap's chosen by the neighbours' uvs)
   return mix(t.rg, fine.rg, inPatch * fine.b);
 }
-vec2 cloudColumnNow(vec2 uv) { return cloudColumnOf(cloudMap, cloudPatchMap, cloudPatchBox, cloudPatchOn, uv); }
-vec2 cloudColumnWas(vec2 uv) { return cloudColumnOf(cloudPrevMap, cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv); }
+vec2 cloudColumnNow(vec2 uv) { return cloudColumnOf(cloudWorldNow(uv), cloudPatchMap, cloudPatchBox, cloudPatchOn, uv); }
+vec2 cloudColumnWas(vec2 uv) { return cloudColumnOf(cloudWorldWas(uv), cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv); }
 vec2 cloudBlend(vec2 was, vec2 now) {
   float cover = mix(was.x, now.x, cloudFade);
   float top = mix(was.x * was.y, now.x * now.y, cloudFade) / max(cover, 1e-4);
@@ -106,8 +121,7 @@ vec2 cloudColumn(vec2 uv) {
   return cloudBlend(cloudColumnWas(uv), now);
 }
 // the shading: the patch's over the world's, its visible detail only where it has some (A > 0)
-vec4 cloudShadeOf(sampler2D world, sampler2D worldShade, sampler2D fineMap, sampler2D fineShade, vec4 box, float on, vec2 uv) {
-  vec4 s = texture2D(worldShade, uv);
+vec4 cloudShadeOf(vec4 s, sampler2D fineMap, sampler2D fineShade, vec4 box, float on, vec2 uv) {
   vec2 pu;
   float inPatch = cloudInPatch(box, on, uv, pu);
   vec2 at = clamp(pu, 0.0, 1.0);
@@ -117,21 +131,24 @@ vec4 cloudShadeOf(sampler2D world, sampler2D worldShade, sampler2D fineMap, samp
   return r;
 }
 vec4 cloudShadeAt(vec2 uv) {
-  vec4 now = cloudShadeOf(cloudMap, cloudShade, cloudPatchMap, cloudPatchShade, cloudPatchBox, cloudPatchOn, uv);
+  vec4 worldNow = texture2D(cloudShade, uv);
+  if (cloudSpan.y < 1.0) worldNow = mix(texture2D(cloudPrevShade, uv), worldNow, cloudSpan.y);
+  vec4 now = cloudShadeOf(worldNow, cloudPatchMap, cloudPatchShade, cloudPatchBox, cloudPatchOn, uv);
   if (cloudFade >= 1.0) return now;
-  return mix(cloudShadeOf(cloudPrevMap, cloudPrevShade, cloudPrevPatchMap, cloudPrevPatchShade, cloudPrevPatchBox, cloudPrevPatchOn, uv), now, cloudFade);
+  vec4 worldWas = texture2D(cloudPrevShade, uv);
+  if (cloudSpan.x > 0.0) worldWas = mix(worldWas, texture2D(cloudShade, uv), cloudSpan.x);
+  return mix(cloudShadeOf(worldWas, cloudPrevPatchMap, cloudPrevPatchShade, cloudPrevPatchBox, cloudPrevPatchOn, uv), now, cloudFade);
 }
-float cloudWarmthOf(sampler2D world, sampler2D fineMap, vec4 box, float on, vec2 uv) {
-  float t = texture2D(world, uv).a;
+float cloudWarmthOf(float t, sampler2D fineMap, vec4 box, float on, vec2 uv) {
   vec2 pu;
   float inPatch = cloudInPatch(box, on, uv, pu);
   vec4 fine = texture2D(fineMap, clamp(pu, 0.0, 1.0));
   return mix(t, fine.a, inPatch * fine.b);
 }
 float cloudWarmth(vec2 uv) {
-  float t = cloudWarmthOf(cloudMap, cloudPatchMap, cloudPatchBox, cloudPatchOn, uv);
+  float t = cloudWarmthOf(cloudWorldNow(uv).a, cloudPatchMap, cloudPatchBox, cloudPatchOn, uv);
   if (cloudFade < 1.0) {
-    float was = cloudWarmthOf(cloudPrevMap, cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv);
+    float was = cloudWarmthOf(cloudWorldWas(uv).a, cloudPrevPatchMap, cloudPrevPatchBox, cloudPrevPatchOn, uv);
     t = was > 0.0 ? mix(was, t, cloudFade) : t; // (0: there was no map)
   }
   return ${TOP_K[0].toFixed(1)} + ${(TOP_K[1] - TOP_K[0]).toFixed(1)} * t - 273.15;
