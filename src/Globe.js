@@ -389,9 +389,9 @@ export class Globe {
     };
     if (this.buildings) kind(this.buildings.tiles.values(), this.buildings.frame, BUILDING_STATUS, 3, BUILDINGS.zoom);
     if (this.places) kind(this.places.tiles.values(), this.places.frame, MARKER_STATUS, 6);
-    // (the Cloud Time-Lapse's images: white, a square for each frame)
+    // (the clouds' images: white, a square for each of a time-lapse's frames)
     const clouds = (this.statusClouds ??= moonShape(EARTH, (node, u, w, lat, lon) => this.heightAt(lat, lon)));
-    for (const tile of this.clouds?.userData.filmTiles?.() ?? []) ts.addFrames(tile, clouds, _statusWhite, tile.states, near, tile.steps);
+    for (const tile of this.clouds?.userData.statusTiles?.() ?? []) ts.addFrames(tile, clouds, _statusWhite, tile.states, near, tile.steps);
     ts.end();
   }
 

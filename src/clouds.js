@@ -66,7 +66,7 @@ const SWITCH_S = 1; // Off, Layered and Surface crossfade into each other over t
 export const CLOUD_MOTIONS = { off: { label: 'Off' }, hour: { label: 'Last Hour' } };
 const HOUR_MS = 3600e3;
 const STEP_MS = 600e3;
-const FILM = { playS: 6, holdS: 1, lateMs: 50 * 60e3, lookS: 5 }; // (`lateMs`: by when an hour's images are out; asked too early, the hour before's come back)
+const FILM = { playS: 6, holdS: 1, lateMs: 50 * 60e3, lookS: 5, retryMs: 60e3, tries: 4 }; // (`lateMs`: by when an hour's images are out; asked too early, the hour before's come back; `retryMs`: one that failed is asked again after this, `tries` in all)
 const PATCH = { spanDeg: 30, belowM: 4e6, snapDeg: 5, moveDeg: 7.5 };
 
 const vertexShader = /* glsl */ `
@@ -449,9 +449,12 @@ export function makeClouds(width, analyse, localGround, analysePatch, film, elev
       if (!patch) return;
       const { lat, lon } = patch;
       const key = `${lat} ${lon} ${to}`;
-      if (near?.key !== key) near = { key, box: null, frames: [], asked: new Set(), loading: new Set() };
+      if (near?.key !== key) near = { key, box: null, frames: [], asked: new Set(), loading: new Set(), failed: new Map() }; // (failed: time -> { tries, at })
       const mine = near;
-      const left = [6, 0, 3, 1, 5, 2, 4].map((i) => to - HOUR_MS + i * STEP_MS).filter((t) => !mine.asked.has(t));
+      const left = [6, 0, 3, 1, 5, 2, 4].map((i) => to - HOUR_MS + i * STEP_MS).filter((t) => {
+        const f = mine.failed.get(t);
+        return f ? f.tries < FILM.tries && performance.now() - f.at > FILM.retryMs : !mine.asked.has(t);
+      });
       const lane = async () => {
         const time = left.shift();
         // (gone on somewhere else: there's next)
@@ -461,11 +464,14 @@ export function makeClouds(width, analyse, localGround, analysePatch, film, elev
         mine.asked.add(time);
         mine.loading.add(time);
         const d = await film.ask({ type: 'cloudPatch', ...job.message }).catch((e) => {
-          if (!stale()) console.warn(`[earth] a cloud time-lapse image (${job.source.id}) unavailable:`, e?.message ?? e);
+          if (stale()) return;
+          mine.failed.set(time, { tries: (mine.failed.get(time)?.tries ?? 0) + 1, at: performance.now() });
+          console.warn(`[earth] a cloud time-lapse image (${job.source.id}) unavailable:`, e?.message ?? e);
         });
         mine.loading.delete(time);
         if (stale() || near !== mine) return;
         if (d) {
+          mine.failed.delete(time);
           mine.box = job.box;
           mine.frames.push({ time, box: job.box, map: own(d.clouds, d.width, d.height, false), shade: own(d.shade, d.shadeWidth, d.shadeHeight, false) });
           mine.frames.sort((a, b) => a.time - b.time);
@@ -539,10 +545,10 @@ export function makeClouds(width, analyse, localGround, analysePatch, film, elev
     if (restart) sweep();
   };
   // what the time-lapse's frames are at: the world's at `time`; the patch's at each of `times`
-  const worldState = (time) => (worlds.has(time) ? 'ready' : filmBusy ? 'loading' : 'waiting');
+  const worldState = (time) => (worlds.has(time) ? 'ready' : filmBusy ? 'loading' : lookedAt > performance.now() ? 'failed' : 'waiting');
   const patchStates = (to, times) => {
     const mine = near?.key === `${patch.lat} ${patch.lon} ${to}` ? near : null;
-    return times.map((t) => (mine?.frames.some((f) => f.time === t) ? 'ready' : mine?.loading.has(t) ? 'loading' : mine?.asked.has(t) ? 'failed' : 'waiting'));
+    return times.map((t) => (mine?.frames.some((f) => f.time === t) ? 'ready' : mine?.loading.has(t) ? 'loading' : mine?.failed.has(t) ? 'failed' : 'waiting'));
   };
   const patchTimes = (to) => Array.from({ length: HOUR_MS / STEP_MS + 1 }, (_, i) => to - i * STEP_MS);
   /** For Performance → Tile Loading: every image there is, or is to be, with what it's at (viewLoad.js ImageLoads): the clouds' now, and the time-lapse's frames. */
@@ -558,21 +564,23 @@ export function makeClouds(width, analyse, localGround, analysePatch, film, elev
     return [...all, ...patchStates(to, times).map((state, i) => images.at(`${patch.lat} ${patch.lon} ${times[i]}`, counted(state)))];
   };
   /**
-   * For Layers → Tile Status, while a time-lapse is on: its images, each { bounds (rad; the world's to 85°, as the ground's tiles go: at the poles it would close up), states (of its frames, the latest
-   * first: see tileStatus.js addFrames), steps }: the world's, and the patch's as it's fetched, in quarters (a frame's four come together).
+   * For Layers → Tile Status: the clouds' images, each { bounds (rad; the world's to 85°, as the ground's tiles go: at the poles it would close up), states (of a time-lapse's frames, the latest
+   * first, or of the one that's now: see tileStatus.js addFrames), steps }: the world's, and the patch's as it's fetched, in quarters (an image's four come together).
    */
-  group.userData.filmTiles = () => {
-    if (motion === 'off' || !(modes.layered || modes.surface)) return [];
+  group.userData.statusTiles = () => {
+    if (!(modes.layered || modes.surface)) return [];
+    const filming = motion !== 'off';
     const to = filmEnd();
-    const tiles = [{ z: 0, bounds: { north: 1.48, south: -1.48, west: -Math.PI, east: Math.PI }, states: [to, to - HOUR_MS].map(worldState), steps: 48 }];
-    if (!patch) return tiles;
-    const key = `${patch.lat} ${patch.lon}`;
+    const tiles = [{ z: 0, bounds: { north: 1.48, south: -1.48, west: -Math.PI, east: Math.PI }, states: filming ? [to, to - HOUR_MS].map(worldState) : [live[0].state], steps: 48 }];
+    const spot = filming ? patch : (asking ?? patch); // (the one on its way, before it's there)
+    if (!spot) return tiles;
+    const key = `${spot.lat} ${spot.lon}`;
     if (filmed?.key !== key) {
-      const [s, w, n, e] = (patchJob(patch.lat, patch.lon, 0, to)?.message.box ?? [0, 0, 0, 0]).map((d) => d * THREE.MathUtils.DEG2RAD);
+      const [s, w, n, e] = (patchJob(spot.lat, spot.lon, 0, to)?.message.box ?? [0, 0, 0, 0]).map((d) => d * THREE.MathUtils.DEG2RAD);
       const [lat, lon] = [(s + n) / 2, (w + e) / 2];
       filmed = { key, tiles: e > w ? [[lat, n, w, lon], [lat, n, lon, e], [s, lat, w, lon], [s, lat, lon, e]].map(([south, north, west, east]) => ({ z: 0, bounds: { south, north, west, east }, steps: 16 })) : [] };
     }
-    const states = patchStates(to, patchTimes(to));
+    const states = filming ? patchStates(to, patchTimes(to)) : [asking ? 'loading' : 'ready'];
     return [...tiles, ...filmed.tiles.map((t) => ({ ...t, states }))];
   };
   /** Layers → Cloud Time-Lapse: a CLOUD_MOTIONS id. */

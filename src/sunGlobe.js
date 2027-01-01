@@ -1214,7 +1214,7 @@ export class SunGlobe {
       },
       width: () => size,
     };
-    const states = this.wanted.map((t) => (this.movie.some((f) => f.slot === t) ? 'ready' : this.asked.has(t) ? 'loading' : 'waiting'));
+    const states = this.wanted.map((t) => (this.movie.some((f) => f.slot === t) ? 'ready' : this.asked.has(t) ? 'loading' : this.missed.has(t) ? 'failed' : 'waiting')); // (failed: the archive has none)
     this.tileStatus.begin(ecef);
     this.tileStatus.addFrames({}, shape, STATUS, [this.now?.map === this.map ? 'ready' : 'loading', ...states], Math.max(50, h));
     this.tileStatus.end();

@@ -14,7 +14,7 @@ import { WGS84_A, geodeticToEcef, surfaceNormal, tileLat, tileLon } from './geo.
 // Drawn over the Earth (no depth test), so ground in front never hides it.
 //
 // What's loaded as several frames in time (the Cloud Time-Lapse's images, the Sun's pictures) has a square for each,
-// one inside another: the latest outermost, each further in the one before it in time (addFrames).
+// one inside another: the latest outermost, each further in the one before it in time (addFrames); red: it couldn't be had.
 //
 // Every kind of tile gets its outlines: the Earth's and the Moon's ground
 // (by zoom, as above), and the building and marker tiles, each in its own
@@ -42,6 +42,7 @@ const FRAMES_ROOM = 0.3; // ...together within this share of the tile from its e
 const _c = new THREE.Color();
 const _ring = new THREE.Color();
 const _white = new THREE.Color(1, 1, 1);
+const FAILED = new THREE.Color(0.9, 0.04, 0.03);
 const _p = [0, 0, 0];
 const _q = [0, 0, 0];
 
@@ -227,14 +228,15 @@ export class TileStatus {
 
   /**
    * A tile's frames in time, a square each, one inside another: `states` of them, the latest (outermost) first: 'ready' (in
-   * `colour`), 'loading' (dim, a light stretch running round it), or else (to come, or there's none) dim.
+   * `colour`), 'loading' (dim, a light stretch running round it), 'failed' (red), or else (to come) dim.
    */
   addFrames(node, shape, colour, states, basis = Infinity, steps = SIDE_STEPS) {
     const share = Math.min(1, basis / shape.width(node));
     const pitch = Math.min(FRAME_PITCH, FRAMES_ROOM / (states.length * WIDTH * share)); // (outline widths)
     states.forEach((state, i) => {
       _c.copy(colour);
-      if (state !== 'ready') _c.multiplyScalar(state === 'loading' ? 0.2 : 0.05); // (those to come hardly there: there may be a great many)
+      if (state === 'failed') _c.copy(FAILED);
+      else if (state !== 'ready') _c.multiplyScalar(state === 'loading' ? 0.2 : 0.05); // (those to come hardly there: there may be a great many)
       this.add(node, shape, _c, state === 'loading' ? _ring.copy(colour).lerp(_white, 0.6) : null, i * pitch, basis, pitch / FRAME_PITCH, steps);
     });
   }
